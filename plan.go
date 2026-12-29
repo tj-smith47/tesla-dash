@@ -211,3 +211,87 @@ func (a *api) handleChargers(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, out)
 }
+
+// handleSavedPlans serves GET /api/plans: the names of the saved trips.
+func (a *api) handleSavedPlans(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.Query(r.Context(), `SELECT name FROM saved_plans ORDER BY name`)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	names := []string{}
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) == nil {
+			names = append(names, name)
+		}
+	}
+	writeJSON(w, names)
+}
+
+// handleKeepPlan serves POST /api/plans: {"name": "Coast weekend"} keeps
+// the current stops under that name, replacing a saved trip of the same name.
+func (a *api) handleKeepPlan(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil || strings.TrimSpace(in.Name) == "" || len(in.Name) > 60 {
+		http.Error(w, "a saved trip needs a name of 1 to 60 characters", http.StatusBadRequest)
+		return
+	}
+	stops, err := a.plan(r.Context())
+	if err != nil || len(stops) == 0 {
+		http.Error(w, "There are no stops to save", http.StatusConflict)
+		return
+	}
+	for i := range stops {
+		stops[i].ID, stops[i].SentAt, stops[i].ArrivedAt = 0, nil, nil
+	}
+	raw, _ := json.Marshal(stops)
+	if _, err := a.db.Exec(r.Context(), `INSERT INTO saved_plans (name, stops) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET stops = EXCLUDED.stops`, strings.TrimSpace(in.Name), raw); err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	a.handleSavedPlans(w, r)
+}
+
+// handleLoadPlan serves POST /api/plans/{name}/load: the saved trip's stops
+// replace the current plan, with no progress.
+func (a *api) handleLoadPlan(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var raw []byte
+	if a.db.QueryRow(ctx, `SELECT stops FROM saved_plans WHERE name = $1`, r.PathValue("name")).Scan(&raw) != nil {
+		http.Error(w, "No saved trip of that name", http.StatusNotFound)
+		return
+	}
+	var stops []PlanStop
+	json.Unmarshal(raw, &stops)
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback(ctx)
+	tx.Exec(ctx, `DELETE FROM plan_stops`)
+	for i, s := range stops {
+		if _, err := tx.Exec(ctx, `INSERT INTO plan_stops (position, name, address, lat, lon) VALUES ($1, $2, $3, $4, $5)`, i, s.Name, s.Address, s.Lat, s.Lon); err != nil {
+			http.Error(w, "database error", http.StatusInternalServerError)
+			return
+		}
+	}
+	if tx.Commit(ctx) != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	a.handlePlan(w, r)
+}
+
+// handleDropPlan serves DELETE /api/plans/{name}.
+func (a *api) handleDropPlan(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.db.Exec(r.Context(), `DELETE FROM saved_plans WHERE name = $1`, r.PathValue("name")); err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	a.handleSavedPlans(w, r)
+}

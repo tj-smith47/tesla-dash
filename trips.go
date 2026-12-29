@@ -51,6 +51,8 @@ type Place struct {
 	Lon  float64 `json:"lon"`
 	// Alert asks for a notification when the car arrives here or leaves.
 	Alert bool `json:"alert"`
+	// Home marks the place trips are counted from. At most one place is home.
+	Home bool `json:"home"`
 }
 
 // End is where a drive started or finished. Name is empty when the spot
@@ -62,6 +64,8 @@ type End struct {
 	Address string  `json:"address"`
 	Lat     float64 `json:"lat"`
 	Lon     float64 `json:"lon"`
+	// Home reports that the spot is the saved place marked as home.
+	Home bool `json:"home"`
 }
 
 // Drive is one continuous trip, from pulling away to parking.
@@ -179,8 +183,7 @@ func newDrive(pts []Point, dests []Destination, counters []Counter, places []Pla
 	if d.Meters < minDriveMeters {
 		return Drive{}, false
 	}
-	d.From = End{Name: placeName(places, first.Lat, first.Lon), Lat: first.Lat, Lon: first.Lon}
-	d.To = End{Name: placeName(places, last.Lat, last.Lon), Lat: last.Lat, Lon: last.Lon}
+	d.From, d.To = endAt(places, first.Lat, first.Lon), endAt(places, last.Lat, last.Lon)
 	if d.To.Name == "" {
 		// The navigation destination names the arrival only if it was still
 		// set when the car stopped; the car clears it on arrival, so take the
@@ -209,6 +212,16 @@ func placeAt(places []Place, lat, lon float64) *Place {
 		}
 	}
 	return found
+}
+
+// endAt describes a position as the end of a drive: the saved place there,
+// if any.
+func endAt(places []Place, lat, lon float64) End {
+	e := End{Lat: lat, Lon: lon}
+	if p := placeAt(places, lat, lon); p != nil {
+		e.Name, e.Home = p.Name, p.Home
+	}
+	return e
 }
 
 func placeName(places []Place, lat, lon float64) string {

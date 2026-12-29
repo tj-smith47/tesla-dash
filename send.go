@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,6 +75,34 @@ func sendFailed(w http.ResponseWriter, err error) {
 	}
 }
 
+// pass hands a request to the sender and relays its answer.
+func (a *api) pass(method, path string, timeout time.Duration) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a.sender == "" {
+			http.Error(w, errNoSender.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, method, a.sender+path, http.MaxBytesReader(w, r.Body, 4096))
+		if err != nil {
+			http.Error(w, "Could not reach the car", http.StatusBadGateway)
+			return
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			http.Error(w, "Could not reach the car", http.StatusBadGateway)
+			return
+		}
+		defer res.Body.Close()
+		if t := res.Header.Get("Content-Type"); t != "" {
+			w.Header().Set("Content-Type", t)
+		}
+		w.WriteHeader(res.StatusCode)
+		io.Copy(w, io.LimitReader(res.Body, 1<<16))
+	}
+}
+
 // handleSend serves POST /api/send.
 func (a *api) handleSend(w http.ResponseWriter, r *http.Request) {
 	var req SendRequest
@@ -87,13 +117,16 @@ func (a *api) handleSend(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// sender holds the Tesla login and does two things with it: set the car's
-// navigation destination, and read its tire pressures. Tesla's refresh tokens are single use, so each
+// sender holds the Tesla login and everything done with it: setting the
+// car's navigation destination, reading its tire pressures, listing the
+// chargers near it, and changing how it charges. Tesla's refresh tokens are single use, so each
 // new one is written to stateDir before it is relied on.
 type sender struct {
 	clientID string
 	vin      string
 	api      string
+	// signed is the address of the signing proxy; empty when there is none.
+	signed   string
 	tokenURL string
 	state    string
 	seed     string
@@ -121,7 +154,21 @@ func runSender() {
 		seed:     env("TESLA_REFRESH_TOKEN"),
 		client:   &http.Client{Timeout: 20 * time.Second},
 	}
+	if s.signed = os.Getenv("COMMAND_API"); s.signed != "" {
+		// The proxy sits in the same pod behind its own certificate.
+		pool, _ := x509.SystemCertPool()
+		if pool == nil {
+			pool = x509.NewCertPool()
+		}
+		cert, err := os.ReadFile(env("COMMAND_CA"))
+		if err != nil || !pool.AppendCertsFromPEM(cert) {
+			log.Fatalf("COMMAND_CA is not a readable certificate: %v", err)
+		}
+		s.client.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}
+	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /charge", s.handleCharge)
+	mux.HandleFunc("GET /nearby", s.handleNearby)
 	mux.HandleFunc("POST /send", s.handle)
 	mux.HandleFunc("GET /tires", s.handleTires)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
@@ -170,11 +217,18 @@ func (s *sender) send(ctx context.Context, req SendRequest) error {
 			"value":        map[string]string{"android.intent.extra.TEXT": req.Address},
 		}
 	}
+	return s.command(ctx, s.api, command, body)
+}
+
+// command runs one vehicle command and reports the car's answer. base is
+// Tesla's API for the commands it takes as they are, and the signing proxy
+// for those the car only accepts signed.
+func (s *sender) command(ctx context.Context, base, command string, body any) error {
 	path := "/api/1/vehicles/" + s.vin + "/command/" + command
 	// A sleeping car answers 408 until it has been woken, which takes up to
 	// about half a minute.
 	for {
-		status, text, err := s.call(ctx, path, body)
+		status, text, err := s.requestAt(ctx, base, http.MethodPost, path, body)
 		if err != nil {
 			return err
 		}
@@ -240,17 +294,110 @@ func (s *sender) handleTires(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]*float64{"TpmsPressureFl": t.FL, "TpmsPressureFr": t.FR, "TpmsPressureRl": t.RL, "TpmsPressureRr": t.RR, "TpmsRecommendedFront": t.Front, "TpmsRecommendedRear": t.Rear})
 }
 
+// Site is a Supercharger near the car, with how many stalls are free.
+type Site struct {
+	Name      string  `json:"name"`
+	Lat       float64 `json:"lat"`
+	Lon       float64 `json:"lon"`
+	Miles     float64 `json:"miles"`
+	Available int     `json:"available"`
+	Total     int     `json:"total"`
+	Closed    bool    `json:"closed"`
+}
+
+// handleNearby serves GET /nearby: the Superchargers Tesla lists around the
+// car's current position. Tesla answers this only for an awake car, and a
+// sleeping one is left asleep.
+func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.vin+"/nearby_charging_sites", nil)
+	var out struct {
+		Response struct {
+			Superchargers []struct {
+				Name     string `json:"name"`
+				Location struct {
+					Lat  float64 `json:"lat"`
+					Long float64 `json:"long"`
+				} `json:"location"`
+				Miles     float64 `json:"distance_miles"`
+				Available int     `json:"available_stalls"`
+				Total     int     `json:"total_stalls"`
+				Closed    bool    `json:"site_closed"`
+			} `json:"superchargers"`
+		} `json:"response"`
+	}
+	if err != nil || status != http.StatusOK || json.Unmarshal(text, &out) != nil {
+		http.Error(w, "The car is asleep or did not answer", http.StatusServiceUnavailable)
+		return
+	}
+	sites := []Site{}
+	for _, c := range out.Response.Superchargers {
+		sites = append(sites, Site{Name: c.Name, Lat: c.Location.Lat, Lon: c.Location.Long, Miles: c.Miles, Available: c.Available, Total: c.Total, Closed: c.Closed})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(sites)
+}
+
+// ChargeRequest changes how the car charges: {"action": "limit", "percent":
+// 80}, or the action "start" or "stop".
+type ChargeRequest struct {
+	Action  string `json:"action"`
+	Percent int    `json:"percent"`
+}
+
+// handleCharge serves POST /charge. These commands are only accepted
+// signed, so they go through the signing proxy.
+func (s *sender) handleCharge(w http.ResponseWriter, r *http.Request) {
+	var req ChargeRequest
+	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
+	command, body := "", map[string]any{}
+	switch {
+	case req.Action == "limit" && req.Percent >= 50 && req.Percent <= 100:
+		command, body = "set_charge_limit", map[string]any{"percent": req.Percent}
+	case req.Action == "start":
+		command = "charge_start"
+	case req.Action == "stop":
+		command = "charge_stop"
+	default:
+		http.Error(w, "Not a valid charging request", http.StatusBadRequest)
+		return
+	}
+	if s.signed == "" {
+		http.Error(w, "Charging control is not set up", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 70*time.Second)
+	defer cancel()
+	if err := s.command(ctx, s.signed, command, body); err != nil {
+		log.Printf("charge: %v", err)
+		var said reply
+		if errors.As(err, &said) {
+			http.Error(w, string(said), http.StatusBadGateway)
+			return
+		}
+		http.Error(w, "Could not reach the car", http.StatusBadGateway)
+		return
+	}
+	log.Printf("charging command %s accepted", command)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *sender) call(ctx context.Context, path string, body any) (int, []byte, error) {
 	return s.request(ctx, http.MethodPost, path, body)
 }
 
 func (s *sender) request(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	return s.requestAt(ctx, s.api, method, path, body)
+}
+
+func (s *sender) requestAt(ctx context.Context, base, method, path string, body any) (int, []byte, error) {
 	token, err := s.token(ctx)
 	if err != nil {
 		return 0, nil, err
 	}
 	payload, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, method, s.api+path, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(payload))
 	if err != nil {
 		return 0, nil, err
 	}

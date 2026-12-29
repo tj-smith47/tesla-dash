@@ -41,6 +41,21 @@ CREATE TABLE IF NOT EXISTS places (
 	lon  double precision NOT NULL
 );
 ALTER TABLE places ADD COLUMN IF NOT EXISTS alert boolean NOT NULL DEFAULT false;
+ALTER TABLE places ADD COLUMN IF NOT EXISTS home boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS settings (
+	key   text PRIMARY KEY,
+	value text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS saved_plans (
+	name  text PRIMARY KEY,
+	stops jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shares (
+	token   text PRIMARY KEY,
+	from_ts timestamptz NOT NULL,
+	to_ts   timestamptz NOT NULL,
+	expires timestamptz NOT NULL
+);
 CREATE TABLE IF NOT EXISTS plan_stops (
 	id         bigserial PRIMARY KEY,
 	position   integer NOT NULL,
@@ -88,6 +103,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Trips were first counted from the place named Home; mark it once, so
+	// the owner's later choice of home is not overridden at every start.
+	if tag, err := db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('homeSeeded', 'true') ON CONFLICT DO NOTHING`); err == nil && tag.RowsAffected() == 1 {
+		db.Exec(ctx, `UPDATE places SET home = true WHERE id = (SELECT id FROM places WHERE lower(name) = 'home' ORDER BY id LIMIT 1)`)
+	}
+
 	source := os.Getenv("TILES_SOURCE")
 	if source == "" {
 		source = "https://build.protomaps.com"
@@ -100,7 +121,7 @@ func main() {
 
 	coverHistory(ctx, db, maps)
 
-	a := &api{db: db, sender: os.Getenv("SENDER_URL")}
+	a := &api{db: db, sender: os.Getenv("SENDER_URL"), alertURL: os.Getenv("ALERT_URL"), router: strings.TrimRight(os.Getenv("ROUTER_URL"), "/")}
 	if base := os.Getenv("GEOCODER_URL"); base != "" {
 		a.geo = newGeocoder(base, db)
 	}
@@ -121,11 +142,27 @@ func main() {
 	mux.HandleFunc("POST /api/send", a.handleSend)
 	mux.HandleFunc("POST /api/labels", a.handleLabel)
 	mux.HandleFunc("GET /api/plan", a.handlePlan)
+	mux.HandleFunc("GET /api/plan/legs", a.handlePlanLegs)
 	mux.HandleFunc("PUT /api/plan", a.handleSavePlan)
 	mux.HandleFunc("POST /api/plan/send", a.handleSendNext)
 	mux.HandleFunc("GET /api/chargers", a.handleChargers)
+	// Superchargers near the car with their free stalls, and charging
+	// control, both through the sender.
+	mux.HandleFunc("GET /api/nearby", a.pass(http.MethodGet, "/nearby", 16*time.Second))
+	mux.HandleFunc("POST /api/charge", a.pass(http.MethodPost, "/charge", 75*time.Second))
+	mux.HandleFunc("GET /api/plans", a.handleSavedPlans)
+	mux.HandleFunc("POST /api/plans", a.handleKeepPlan)
+	mux.HandleFunc("POST /api/plans/{name}/load", a.handleLoadPlan)
+	mux.HandleFunc("DELETE /api/plans/{name}", a.handleDropPlan)
+	mux.HandleFunc("GET /api/settings", a.handleSettings)
+	mux.HandleFunc("PUT /api/settings", a.handleSettings)
+	mux.HandleFunc("GET /api/series", a.handleSeries)
 	mux.HandleFunc("GET /api/export", a.handleExport)
 	mux.HandleFunc("GET /tiles/{z}/{x}/{y}", maps.handle)
+	mux.HandleFunc("GET /api/shares", a.handleShares)
+	mux.HandleFunc("POST /api/shares", a.handleShare)
+	mux.HandleFunc("DELETE /api/shares/{token}", a.handleRevoke)
+	mux.Handle("GET /s/", a.shared(pages, maps))
 	mux.Handle("GET /", http.FileServerFS(pages))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		// Only the database decides readiness: the broker client reconnects by
@@ -155,9 +192,11 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 	prefix := "telemetry/" + vin + "/v/"
 	// The broker client delivers messages one at a time, in order, so the
 	// watcher needs no lock.
-	alertURL, watch := os.Getenv("ALERT_URL"), &watcher{}
+	alertURL, watch := a.alertURL, &watcher{}
 	var last []byte
-	if db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'Location' AND jsonb_typeof(value) = 'object' ORDER BY ts DESC LIMIT 1`).Scan(&last) == nil {
+	// seen is when the last position arrived.
+	var seen time.Time
+	if db.QueryRow(ctx, `SELECT value, ts FROM readings WHERE field = 'Location' AND jsonb_typeof(value) = 'object' ORDER BY ts DESC LIMIT 1`).Scan(&last, &seen) == nil {
 		// Start from where the car already is, so a restart while it sits at
 		// a place does not miss its departure.
 		if p, ok := parsePosition(last); ok {
@@ -174,6 +213,15 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 		if m.Retained() || !json.Valid(m.Payload()) {
 			return
 		}
+		if p, ok := parsePosition(m.Payload()); field == "Location" && ok {
+			now := time.Now()
+			if watch.prev != nil && a.router != "" && now.Sub(seen) > gapSilence && meters(watch.prev.Lat, watch.prev.Lon, p.Lat, p.Lon) > gapMeters {
+				// Done before this position is stored, so the estimate
+				// lands between the two in time.
+				a.fillGap(ctx, *watch.prev, p, seen, now)
+			}
+			seen = now
+		}
 		if _, err := db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, $2)`, field, m.Payload()); err != nil {
 			slog.Error("store reading", "field", field, "err", err)
 		}
@@ -183,6 +231,9 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 			if p, ok := parsePosition(m.Payload()); ok {
 				maps.cover(p.Lat, p.Lon)
 			}
+		}
+		if key, msg := watch.carAlert(field, m.Payload()); msg != "" && alertURL != "" && a.setting(ctx, key) {
+			go notify(ctx, alertURL, msg)
 		}
 		if field != "Location" && field != "Gear" {
 			return

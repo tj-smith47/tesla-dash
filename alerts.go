@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -19,6 +20,8 @@ type watcher struct {
 	// announced is the place the last arrival alert was for, so that
 	// shuffling the car in a driveway does not announce it twice.
 	announced int64
+	// battery is the last battery level seen, in percent; 0 before the first.
+	battery float64
 }
 
 // A departure needs the car to be clearly gone, not parked across the street.
@@ -144,7 +147,8 @@ func csvCell(s string) string {
 	return s
 }
 
-// handleExport serves GET /api/export?from=&to=: the drives as a CSV file.
+// handleExport serves GET /api/export?from=&to=&format=: the drives as a
+// CSV file, or with format=gpx their tracks as a GPX file.
 func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 	from, to, ok := timeRange(w, r)
 	if !ok {
@@ -153,6 +157,10 @@ func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 	drives, err := a.drives(r.Context(), from, to)
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	if r.URL.Query().Get("format") == "gpx" {
+		writeGPX(w, drives)
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -178,4 +186,85 @@ func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	out.Flush()
+}
+
+// writeGPX writes each drive as one GPX track.
+func writeGPX(w http.ResponseWriter, drives []Drive) {
+	w.Header().Set("Content-Type", "application/gpx+xml")
+	w.Header().Set("Content-Disposition", `attachment; filename="drives.gpx"`)
+	fmt.Fprint(w, xml.Header, `<gpx version="1.1" creator="tesla-dash" xmlns="http://www.topografix.com/GPX/1/1">`+"\n")
+	for _, d := range drives {
+		var name strings.Builder
+		xml.EscapeText(&name, []byte(d.From.Name+" to "+d.To.Name))
+		fmt.Fprintf(w, "<trk><name>%s</name><trkseg>\n", name.String())
+		for _, p := range d.Track {
+			fmt.Fprintf(w, `<trkpt lat="%.6f" lon="%.6f"><time>%s</time></trkpt>`+"\n", p[1], p[2], time.Unix(int64(p[0]), 0).UTC().Format(time.RFC3339))
+		}
+		fmt.Fprint(w, "</trkseg></trk>\n")
+	}
+	fmt.Fprint(w, "</gpx>\n")
+}
+
+// settings are the owner's switches, each stored as "true" or "false".
+var settingKeys = []string{"alertChargeDone", "alertLowBattery", "alertLowTire"}
+
+func (a *api) setting(ctx context.Context, key string) bool {
+	var on bool
+	a.db.QueryRow(ctx, `SELECT value = 'true' FROM settings WHERE key = $1`, key).Scan(&on)
+	return on
+}
+
+// handleSettings serves GET and PUT /api/settings: a JSON object of switches.
+func (a *api) handleSettings(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if r.Method == http.MethodPut {
+		var in map[string]bool
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+			http.Error(w, "body must be a JSON object of true and false", http.StatusBadRequest)
+			return
+		}
+		for _, key := range settingKeys {
+			if v, ok := in[key]; ok {
+				if _, err := a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, key, fmt.Sprint(v)); err != nil {
+					http.Error(w, "database error", http.StatusInternalServerError)
+					return
+				}
+			}
+		}
+	}
+	out := map[string]bool{}
+	for _, key := range settingKeys {
+		out[key] = a.setting(ctx, key)
+	}
+	writeJSON(w, out)
+}
+
+// lowBatteryPercent is where the low-battery alert fires, once, on the way
+// down.
+const lowBatteryPercent = 20
+
+// carAlert returns the alert a reading calls for, if any: charging that has
+// just finished, or the battery dropping below the low mark.
+func (w *watcher) carAlert(field string, payload []byte) (setting, message string) {
+	switch field {
+	case "DetailedChargeState":
+		if string(payload) == `"DetailedChargeStateComplete"` {
+			message = "Charging finished"
+			if w.battery > 0 {
+				message += fmt.Sprintf(" at %.0f%%", w.battery)
+			}
+			return "alertChargeDone", message
+		}
+	case "BatteryLevel":
+		var level float64
+		if json.Unmarshal(payload, &level) != nil {
+			return "", ""
+		}
+		was := w.battery
+		w.battery = level
+		if was >= lowBatteryPercent && level < lowBatteryPercent {
+			return "alertLowBattery", fmt.Sprintf("Battery is down to %.0f%%", level)
+		}
+	}
+	return "", ""
 }

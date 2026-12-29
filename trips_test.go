@@ -211,3 +211,23 @@ func TestNearestPrefersABusinessRightThere(t *testing.T) {
 		t.Error("nothing around should give nothing")
 	}
 }
+
+func TestSpreadKeepsEveryPointOfTheRoad(t *testing.T) {
+	start := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+	// Due north: the second stretch is three times the first.
+	got := spread([][2]float64{{47.0, -122}, {47.1, -122}, {47.4, -122}}, start, start.Add(40*time.Second))
+	if len(got) != 3 {
+		t.Fatalf("points = %d, want 3", len(got))
+	}
+	for i, want := range []time.Duration{0, 10 * time.Second, 40 * time.Second} {
+		if d := got[i].T.Sub(start) - want; d > time.Millisecond || d < -time.Millisecond || !got[i].Estimated {
+			t.Errorf("point %d at %v, want %v", i, got[i].T.Sub(start), want)
+		}
+	}
+	if got[1].Lat != 47.1 {
+		t.Errorf("the middle point moved: %+v", got[1])
+	}
+	if spread(nil, start, start.Add(time.Minute)) != nil {
+		t.Error("no road should give no points")
+	}
+}

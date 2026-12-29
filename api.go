@@ -19,6 +19,11 @@ type api struct {
 	// sender is the address of the service that holds the car's login; empty
 	// when sending destinations is not set up.
 	sender string
+	// alertURL is the notification webhook; empty when alerts are not set up.
+	alertURL string
+	// router is the address of the self-hosted routing service; empty when
+	// there is none.
+	router string
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -42,7 +47,7 @@ func parsePosition(raw []byte) (p position, ok bool) {
 }
 
 func (a *api) places(ctx context.Context) ([]Place, error) {
-	rows, err := a.db.Query(ctx, `SELECT id, name, lat, lon, alert FROM places ORDER BY name`)
+	rows, err := a.db.Query(ctx, `SELECT id, name, lat, lon, alert, home FROM places ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +55,7 @@ func (a *api) places(ctx context.Context) ([]Place, error) {
 	places := []Place{}
 	for rows.Next() {
 		var p Place
-		if err := rows.Scan(&p.ID, &p.Name, &p.Lat, &p.Lon, &p.Alert); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Lat, &p.Lon, &p.Alert, &p.Home); err != nil {
 			return nil, err
 		}
 		places = append(places, p)
@@ -180,6 +185,33 @@ func nameDestinations(dests []Destination, targets []Point, places []Place) {
 	}
 }
 
+// handleSeries serves GET /api/series?from=&to=: the speed and battery
+// readings in that time as [unix seconds, value] pairs, for a drive's graphs.
+func (a *api) handleSeries(w http.ResponseWriter, r *http.Request) {
+	from, to, ok := timeRange(w, r)
+	if !ok {
+		return
+	}
+	if to.Sub(from) > 48*time.Hour {
+		http.Error(w, "the range must be at most two days", http.StatusBadRequest)
+		return
+	}
+	readings, err := a.series(r.Context(), from, to, "VehicleSpeed", "BatteryLevel")
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	out := map[string][][2]float64{}
+	for field, samples := range readings {
+		for _, s := range samples {
+			if !s.T.Before(from) {
+				out[field] = append(out[field], [2]float64{float64(s.T.Unix()), s.V})
+			}
+		}
+	}
+	writeJSON(w, out)
+}
+
 // handleDrives serves GET /api/drives?from=&to=&q=. from and to are RFC 3339
 // instants; without them the whole history is searched, which is what a name
 // search wants.
@@ -196,6 +228,10 @@ func (a *api) handleDrives(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []Drive{}
 	for _, d := range drives {
+		// A search across the whole history wants the list, not every track.
+		if q.Get("brief") != "" {
+			d.Track = [][4]float64{}
+		}
 		if name := strings.TrimSpace(q.Get("q")); name == "" || d.matches(name) {
 			out = append(out, d)
 		}
@@ -251,10 +287,12 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 		var target []byte
 		a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'DestinationLocation' ORDER BY ts DESC LIMIT 1`).Scan(&target)
 		if t, ok := parsePosition(target); ok && now.Heading != "" {
-			now.Dest = &End{Name: now.Heading, Lat: t.Lat, Lon: t.Lon}
-			if name := placeName(places, t.Lat, t.Lon); name != "" {
-				now.Heading, now.Dest.Name = name, name
+			dest := endAt(places, t.Lat, t.Lon)
+			if dest.Name == "" {
+				dest.Name = now.Heading
 			}
+			dest.Address = a.geo.at(ctx, t.Lat, t.Lon)
+			now.Heading, now.Dest = dest.Name, &dest
 			if left, err := a.series(ctx, at.Add(-10*time.Minute), time.Now(), "MilesToArrival", "MinutesToArrival", "ExpectedEnergyPercentAtTripArrival", "RouteTrafficMinutesDelay"); err == nil {
 				now.Miles, now.Minutes = valueAt(left["MilesToArrival"], time.Now()), valueAt(left["MinutesToArrival"], time.Now())
 				now.Arrive, now.Delay = valueAt(left["ExpectedEnergyPercentAtTripArrival"], time.Now()), valueAt(left["RouteTrafficMinutesDelay"], time.Now())
@@ -265,6 +303,13 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 				// destination; it counts only if it ends at this one.
 				if route := routeLine(line); len(route) > 0 && meters(route[len(route)-1][0], route[len(route)-1][1], t.Lat, t.Lon) <= arrivedMeters {
 					now.Route = ahead(route, p.Lat, p.Lon)
+				}
+			}
+			if len(now.Route) == 0 {
+				// Without the car's own planned route, the router's road to
+				// the destination stands in for it.
+				if leg, err := a.route(ctx, [2]float64{p.Lat, p.Lon}, [2]float64{t.Lat, t.Lon}); err == nil {
+					now.Route = leg.Line
 				}
 			}
 		}
@@ -279,9 +324,21 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	} else {
 		now.Since = parked
 	}
-	now.Name = placeName(places, p.Lat, p.Lon)
+	here := endAt(places, p.Lat, p.Lon)
+	now.Name, now.Home = here.Name, here.Home
 	if !now.Driving {
 		now.Address = a.geo.at(ctx, p.Lat, p.Lon)
+		if now.Name == "" {
+			// The car knows its own work and favorite spots, though not what
+			// they are called.
+			for _, known := range [][2]string{{"LocatedAtWork", "Work"}, {"LocatedAtFavorite", "a favorite"}} {
+				var there bool
+				if a.db.QueryRow(ctx, `SELECT value = 'true' FROM readings WHERE field = $1 ORDER BY ts DESC LIMIT 1`, known[0]).Scan(&there); there {
+					now.Name = known[1]
+					break
+				}
+			}
+		}
 	}
 	writeJSON(w, now)
 }
@@ -320,9 +377,13 @@ func (a *api) handleNamePlace(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.ID != 0 {
-		_, err = a.db.Exec(r.Context(), `UPDATE places SET name = $1, alert = $2 WHERE id = $3`, in.Name, in.Alert, in.ID)
+		_, err = a.db.Exec(r.Context(), `UPDATE places SET name = $1, alert = $2, home = $3 WHERE id = $4`, in.Name, in.Alert, in.Home, in.ID)
 	} else {
-		err = a.db.QueryRow(r.Context(), `INSERT INTO places (name, lat, lon, alert) VALUES ($1, $2, $3, $4) RETURNING id`, in.Name, in.Lat, in.Lon, in.Alert).Scan(&in.ID)
+		err = a.db.QueryRow(r.Context(), `INSERT INTO places (name, lat, lon, alert, home) VALUES ($1, $2, $3, $4, $5) RETURNING id`, in.Name, in.Lat, in.Lon, in.Alert, in.Home).Scan(&in.ID)
+	}
+	if err == nil && in.Home {
+		// Trips are counted from one home.
+		_, err = a.db.Exec(r.Context(), `UPDATE places SET home = false WHERE id <> $1`, in.ID)
 	}
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
@@ -431,10 +492,11 @@ func (a *api) handleReverse(w http.ResponseWriter, r *http.Request) {
 	places, _ := a.places(r.Context())
 	out := struct {
 		End
-		Alert bool `json:"alert"`
+		ID    int64 `json:"id"`
+		Alert bool  `json:"alert"`
 	}{End: End{Address: a.geo.at(r.Context(), lat, lon), Lat: lat, Lon: lon}}
 	if p := placeAt(places, lat, lon); p != nil {
-		out.Name, out.Alert = p.Name, p.Alert
+		out.Name, out.Alert, out.Home, out.ID = p.Name, p.Alert, p.Home, p.ID
 	}
 	writeJSON(w, out)
 }

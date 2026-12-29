@@ -209,7 +209,7 @@ type Car struct {
 	DrainPerDay *float64 `json:"drainPerDay"`
 }
 
-var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge"}
+var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower"}
 
 // handleCar serves GET /api/car.
 func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {
@@ -280,6 +280,29 @@ func (a *api) tires(ctx context.Context) {
 			a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, to_jsonb($2::float8))`, field, *v)
 		}
 	}
+	if low := lowTires(values); low != "" && a.alertURL != "" && a.setting(ctx, "alertLowTire") {
+		// At most one tire alert a day.
+		tag, err := a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('lastTireAlert', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value WHERE settings.value <> EXCLUDED.value`, time.Now().Format(time.DateOnly))
+		if err == nil && tag.RowsAffected() == 1 {
+			go notify(context.WithoutCancel(ctx), a.alertURL, low)
+		}
+	}
+}
+
+// lowTires names the tires more than 15 percent under the pressure the car
+// recommends, or returns "" when all are fine.
+func lowTires(values map[string]*float64) string {
+	var low []string
+	for _, tire := range [][3]string{{"TpmsPressureFl", "TpmsRecommendedFront", "front left"}, {"TpmsPressureFr", "TpmsRecommendedFront", "front right"}, {"TpmsPressureRl", "TpmsRecommendedRear", "rear left"}, {"TpmsPressureRr", "TpmsRecommendedRear", "rear right"}} {
+		have, want := values[tire[0]], values[tire[1]]
+		if have != nil && want != nil && *have < *want*0.85 {
+			low = append(low, tire[2])
+		}
+	}
+	if len(low) == 0 {
+		return ""
+	}
+	return "Low tire pressure: " + strings.Join(low, ", ")
 }
 
 // drain is the battery lost per day across the stretches the car sat parked

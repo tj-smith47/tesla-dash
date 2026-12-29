@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,10 @@ const (
 	detailZoom = 15
 	// worldZoom is the zoom level of the whole-world archive, about 45 MB.
 	worldZoom = 6
+	// regionZoom is the zoom level of the wide archives that fill in between
+	// the world and the street-level cells, each regionDegrees on a side.
+	regionZoom    = 11
+	regionDegrees = 6
 )
 
 // archive is one PMTiles file in the tiles directory.
@@ -41,9 +46,11 @@ func (a archive) contains(lat, lon float64) bool {
 // tile set, and downloads street-level tiles for areas the car reaches that
 // no archive covers yet.
 type tiles struct {
-	dir    string
-	source string // base URL of the daily planet builds
-	server *pmtiles.Server
+	// regions is held while the wide blocks download.
+	regions sync.Mutex
+	dir     string
+	source  string // base URL of the daily planet builds
+	server  *pmtiles.Server
 
 	mu       sync.Mutex
 	archives []archive
@@ -169,6 +176,7 @@ func (t *tiles) handle(w http.ResponseWriter, r *http.Request) {
 // cover makes sure street-level tiles exist for a position, downloading the
 // one-degree cell around it in the background when they do not.
 func (t *tiles) cover(lat, lon float64) {
+	go t.coverRegion(lat, lon)
 	cellLat, cellLon := math.Floor(lat), math.Floor(lon)
 	name := fmt.Sprintf("cell_%d_%d", int(cellLat), int(cellLon))
 	t.mu.Lock()
@@ -188,6 +196,36 @@ func (t *tiles) cover(lat, lon float64) {
 	t.mu.Unlock()
 
 	go t.fetch(name, fmt.Sprintf("%g,%g,%g,%g", cellLon, cellLat, cellLon+1, cellLat+1), detailZoom)
+}
+
+// coverRegion makes sure the middle zooms exist for the wide blocks around
+// a position: its own and the eight next to it, which from western
+// Washington is the whole state and its neighbors. Without them, zooming
+// out from a street-level cell shows nothing between the cell's edge and
+// the whole-world archive's zoom. Blocks download one at a time.
+func (t *tiles) coverRegion(lat, lon float64) {
+	if !t.regions.TryLock() {
+		return
+	}
+	defer t.regions.Unlock()
+	for _, dLat := range []float64{0, -regionDegrees, regionDegrees} {
+		for _, dLon := range []float64{0, -regionDegrees, regionDegrees} {
+			blockLat, blockLon := math.Floor((lat+dLat)/regionDegrees)*regionDegrees, math.Floor((lon+dLon)/regionDegrees)*regionDegrees
+			name := fmt.Sprintf("region_%d_%d", int(blockLat), int(blockLon))
+			t.mu.Lock()
+			have := slices.ContainsFunc(t.archives, func(a archive) bool { return a.name == name })
+			last, tried := t.tried[name]
+			if !have && !(tried && time.Since(last) < time.Hour) {
+				t.tried[name] = time.Now()
+			} else {
+				have = true
+			}
+			t.mu.Unlock()
+			if !have {
+				t.fetch(name, fmt.Sprintf("%g,%g,%g,%g", blockLon, blockLat, blockLon+regionDegrees, blockLat+regionDegrees), regionZoom)
+			}
+		}
+	}
 }
 
 // fetch downloads one archive and makes it available. An empty bbox means

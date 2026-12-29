@@ -1,5 +1,12 @@
 "use strict";
 
+// Every address the page uses is relative to where it was opened, so the
+// same page works at the site's root and under a share link.
+const BASE = new URL(".", location.href).href;
+// A share link shows one fixed set of drives and nothing else.
+const SHARED = location.pathname.startsWith("/s/");
+document.body.classList.toggle("shared", SHARED);
+
 const $ = (id) => document.getElementById(id);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const phone = matchMedia("(max-width: 760px)");
@@ -42,12 +49,12 @@ const map = new maplibregl.Map({
   maxZoom: 18,
   style: {
     version: 8,
-    glyphs: location.origin + "/fonts/{fontstack}/{range}.pbf",
-    sprite: location.origin + "/sprites/dark",
+    glyphs: BASE + "fonts/{fontstack}/{range}.pbf",
+    sprite: BASE + "sprites/dark",
     sources: {
       protomaps: {
         type: "vector",
-        tiles: [location.origin + "/tiles/{z}/{x}/{y}"],
+        tiles: [BASE + "tiles/{z}/{x}/{y}"],
         maxzoom: 15,
         attribution: '<a href="https://protomaps.com">Protomaps</a> © <a href="https://openstreetmap.org">OpenStreetMap</a>',
       },
@@ -110,7 +117,7 @@ const state = {
   charges: [],    // charging sessions in the shown range
   car: null,      // the car's latest readings
   plan: [],       // the planned trip's stops, in order
-  chargers: false, // whether chargers are drawn on the map
+  chargers: !SHARED, // whether chargers are drawn on the map
   playing: false,
   playSet: [],    // the drives the player runs over
   sel: null,      // the selected drive, when one is picked from the feed
@@ -265,6 +272,15 @@ async function load(quiet) {
   $("custom").hidden = state.range !== "custom";
   let drives, sessions;
   const range = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+  if (SHARED) {
+    try { drives = await getJSON("api/drives"); } catch (err) { $("count").textContent = "Could not load"; return; }
+    state.drives = drives;
+    state.charges = [];
+    await ready;
+    render();
+    drawRoutes(drives);
+    return fit(drives);
+  }
   try {
     // The charging log is extra: the drives still show if it fails.
     [drives, sessions] = await Promise.all([getJSON("api/drives?" + range), getJSON("api/charges?" + range).catch(() => [])]);
@@ -351,8 +367,27 @@ function drawPlan(message, bad) {
   const left = p.filter((s) => !s.arrivedAt), current = left[0];
   $("totals").textContent = !p.length ? "No stops yet" : !left.length ? "Trip finished" : left.length + (left.length === 1 ? " stop to go" : " stops to go");
   list.replaceChildren();
-  const actions = el(`<div class="plan-actions"><button class="chip primary"></button><button class="chip" aria-pressed="false">Chargers</button><button class="chip">Clear</button></div>`);
-  const [send, chargers, clear] = actions.children;
+  const actions = el(`<div class="plan-actions"><button class="chip primary"></button><button class="chip" aria-pressed="false">Chargers</button><button class="chip">Free stalls near the car</button><button class="chip">Clear</button></div>`);
+  const [send, chargers, stalls, clear] = actions.children;
+  stalls.addEventListener("click", async () => {
+    drawStatus("Asking Tesla");
+    try {
+      const res = await fetch("api/nearby");
+      if (!res.ok) throw new Error((await res.text()).trim() || res.status);
+      const sites = await res.json();
+      document.querySelectorAll(".near").forEach((n) => n.remove());
+      drawStatus(sites.length ? "" : "Tesla lists no Superchargers near the car");
+      for (const c of sites) {
+        const row = el(`<button class="stop near"><span class="marker"><i></i></span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></button>`);
+        row.querySelector(".stop-name").textContent = c.name;
+        row.querySelector(".mono").textContent = (c.closed ? "Closed" : c.available + " of " + c.total + " free") + " · " + miles(c.miles * 1609.344);
+        row.addEventListener("click", () => openPlace({ name: "", address: c.name, lat: c.lat, lon: c.lon, saved: false }));
+        $("plan-status").after(row);
+      }
+    } catch (err) {
+      drawStatus(String(err.message || err).slice(0, 120));
+    }
+  });
   send.textContent = !current ? "Start trip" : current.sentAt ? "Send again" : p.some((s) => s.sentAt) ? "Send next stop" : "Start trip";
   send.disabled = !current;
   clear.disabled = !p.length;
@@ -390,8 +425,38 @@ function drawPlan(message, bad) {
     remove.addEventListener("click", () => savePlan(p.filter((o) => o !== s)).catch(() => drawPlan("Could not save", true)));
     row.querySelector(".stop-main").addEventListener("click", () => map.flyTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 13), duration: reducedMotion ? 0 : 900 }));
     row.append(up, down, remove);
+    row.dataset.stop = s.id;
     list.append(row);
   });
+  // The drive to each stop still ahead, from the router at home. It only
+  // knows the region it was built for, so a leg can be missing.
+  if (left.length) getJSON("api/plan/legs").then((legs) => {
+    if (state.plan !== p || state.tab !== "plan") return;
+    let meters = 0, secs = 0, known = 0;
+    for (const s of left) {
+      const leg = legs[s.id], line = list.querySelector(`[data-stop="${s.id}"] .mono`);
+      if (!leg || !line) continue;
+      line.textContent += " · " + miles(leg.meters) + ", " + duration(leg.seconds);
+      meters += leg.meters; secs += leg.seconds; known++;
+    }
+    if (known) $("totals").textContent += " · " + miles(meters) + ", " + duration(secs) + (known < left.length ? " (some legs unknown)" : "");
+  }).catch(() => {});
+  const saved = el(`<div class="plan-save"><input maxlength="60" placeholder="Name this trip to save it" aria-label="Name for the saved trip"><button class="chip">Save</button><select aria-label="Saved trips"><option value="">Saved trips</option></select><button class="chip">Load</button><button class="chip">Delete</button></div>`);
+  const [nameBox, keep, pick, loadSaved, drop] = saved.children;
+  const fill = (names) => { pick.replaceChildren(pick.firstElementChild, ...names.map((n) => Object.assign(document.createElement("option"), { value: n, textContent: n }))); };
+  getJSON("api/plans").then(fill).catch(() => {});
+  keep.disabled = !p.length;
+  keep.addEventListener("click", () => {
+    if (!nameBox.value.trim()) return nameBox.focus();
+    getJSON("api/plans", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: nameBox.value.trim() }) }).then((names) => { fill(names); drawStatus("Saved"); }).catch(() => drawPlan("Could not save", true));
+  });
+  loadSaved.addEventListener("click", () => {
+    if (pick.value) getJSON("api/plans/" + encodeURIComponent(pick.value) + "/load", { method: "POST" }).then((stops) => { state.plan = stops; drawPlan("Loaded " + pick.value); }).catch(() => drawPlan("Could not load", true));
+  });
+  drop.addEventListener("click", () => {
+    if (pick.value) getJSON("api/plans/" + encodeURIComponent(pick.value), { method: "DELETE" }).then(fill).catch(() => drawPlan("Could not delete", true));
+  });
+  list.append(el(`<div class="section mono dim">Saved trips</div>`), saved);
   if (!p.length) list.append(el(`<p class="empty">Search a place or drop a pin, then choose Add to trip. The first stop goes to the car when you start; each next one is sent when the car parks at the stop before it.</p>`));
 }
 function drawStatus(text) { const s = $("plan-status"); if (s) { s.className = "mono dim"; s.textContent = text; } }
@@ -417,11 +482,43 @@ async function loadChargers() {
   });
 }
 map.on("moveend", () => { if (state.chargers) loadChargers(); });
+ready.then(loadChargers);
+
+// The charge limit and start and stop, sent to the car. The limit shown is
+// the car's last report.
+function chargeControl() {
+  const box = el(`<div class="charge-control"><label class="mono dim" for="limit">Charge limit</label><div class="limit-row"><input id="limit" type="range" min="50" max="100" step="1"><b></b><button class="chip primary">Set</button></div><div class="plan-actions"><button class="chip">Start charging</button><button class="chip">Stop charging</button></div><p class="mono dim" role="status"></p></div>`);
+  const slider = box.querySelector("input"), shown = box.querySelector("b"), status = box.querySelector("p");
+  const [set, start, stop] = box.querySelectorAll("button");
+  const show = () => { shown.textContent = slider.value + "%"; };
+  slider.value = state.limit ?? 80;
+  show();
+  slider.addEventListener("input", show);
+  const run = async (body, done) => {
+    status.className = "mono dim";
+    status.textContent = "Sending to the car";
+    try {
+      const res = await fetch("api/charge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error((await res.text()).trim() || res.status);
+      status.textContent = done;
+      if (body.action === "limit") state.limit = body.percent;
+      setTimeout(refreshVitals, 5000);
+    } catch (err) {
+      status.className = "mono bad";
+      status.textContent = String(err.message || err).slice(0, 140);
+    }
+  };
+  set.addEventListener("click", () => run({ action: "limit", percent: +slider.value }, "Limit set to " + slider.value + "%"));
+  start.addEventListener("click", () => run({ action: "start" }, "Charging started"));
+  stop.addEventListener("click", () => run({ action: "stop" }, "Charging stopped"));
+  return box;
+}
 
 function renderCharges() {
   const c = state.charges, list = $("list");
   $("count").textContent = c.length ? c.length + (c.length === 1 ? " charge" : " charges") : "No charging";
   $("totals").textContent = c.length ? kwh(c.reduce((s, x) => s + x.added, 0)) + " added" : "Nothing recorded in this range";
+  list.append(chargeControl());
   let lastDay = "";
   for (const x of [...c].reverse()) {
     const start = new Date(x.start), end = x.end ? new Date(x.end) : null;
@@ -478,7 +575,24 @@ function renderTotals() {
   const [from, to] = bounds();
   const file = el(`<a class="chip export" download="drives.csv">Export these drives</a>`);
   file.href = "api/export?" + new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
-  if (state.range === "day") return list.append(file);
+  // Sharing: a link that shows these drives to anyone who has it.
+  const sharing = el(`<div class="sharing"><div class="section mono dim">Share</div><div class="plan-actions"><button class="chip">Share these drives for 7 days</button></div><div class="links"></div></div>`);
+  const drawLinks = (links) => sharing.querySelector(".links").replaceChildren(...links.map((s) => {
+    const row = el(`<div class="link"><input readonly aria-label="Share link"><button class="chip">Copy</button><button class="chip">Revoke</button><span class="mono dim"></span></div>`);
+    const [box, copy, revoke, note] = row.children;
+    box.value = location.origin + "/s/" + s.token + "/";
+    note.textContent = fmtShort.format(new Date(s.from)) + " – " + fmtShort.format(new Date(s.to)) + " · works until " + fmtShort.format(new Date(s.expires));
+    copy.addEventListener("click", () => navigator.clipboard.writeText(box.value).then(() => { copy.textContent = "Copied"; }, () => box.select()));
+    revoke.addEventListener("click", () => fetch("api/shares/" + s.token, { method: "DELETE" }).then(() => getJSON("api/shares")).then(drawLinks).catch(() => {}));
+    return row;
+  }));
+  sharing.querySelector(".chip").disabled = !d.length;
+  sharing.querySelector(".chip").addEventListener("click", () => getJSON("api/shares", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from: from.toISOString(), to: to.toISOString(), days: 7 }) }).then(() => getJSON("api/shares")).then(drawLinks).catch(() => {}));
+  getJSON("api/shares").then(drawLinks).catch(() => {});
+  const gpx = el(`<a class="chip export" download="drives.gpx">Export the routes (GPX)</a>`);
+  gpx.href = file.href + "&format=gpx";
+  file.textContent = "Export these drives (CSV)";
+  if (state.range === "day") return list.append(file, gpx, sharing);
   const perDay = new Map();
   for (const x of d) {
     const key = +startOfDay(new Date(x.start)), day = perDay.get(key) || { meters: 0, n: 0 };
@@ -501,7 +615,51 @@ function renderTotals() {
     });
     cal.append(cell);
   }
-  list.append(el(`<div class="section mono dim">By day</div>`), cal, file);
+  list.append(el(`<div class="section mono dim">By day</div>`), cal, file, gpx, sharing);
+}
+
+// The car's figures an owner checks most, kept above the feed: battery and
+// range, charging, tires, temperature.
+async function refreshVitals() {
+  let car;
+  try { car = await getJSON("api/car"); } catch (err) { return; }
+  const r = car.readings, num = (k) => (typeof r[k] === "number" ? r[k] : null);
+  const cells = [];
+  const cell = (label, value, note, warn, bar) => {
+    const c = el(`<div class="vital"><span class="mono dim"></span><b></b><span class="mono dim"></span></div>`);
+    c.children[0].textContent = label;
+    c.children[1].textContent = value;
+    c.children[2].textContent = note || "\u00a0";
+    c.classList.toggle("warn", !!warn);
+    if (bar != null) c.children[1].after(el(`<span class="bar"><i style="width:${Math.max(0, Math.min(100, bar))}%"></i></span>`));
+    cells.push(c);
+  };
+  if (num("ChargeLimitSoc") != null) state.limit = Math.round(num("ChargeLimitSoc"));
+  const battery = num("BatteryLevel");
+  if (battery != null) cell("Battery", Math.round(battery) + "%", num("RatedRange") != null ? Math.round(num("RatedRange")) + " mi of range" : "", battery < 20, battery);
+  const charge = { DetailedChargeStateCharging: "Charging", DetailedChargeStateStarting: "Starting", DetailedChargeStateComplete: "Charged", DetailedChargeStateStopped: "Plugged in", DetailedChargeStateNoPower: "No power", DetailedChargeStateDisconnected: "Unplugged" }[r.DetailedChargeState];
+  if (charge) {
+    const power = (num("ACChargingPower") || 0) + (num("DCChargingPower") || 0), left = num("TimeToFullCharge");
+    const note = charge === "Charging" ? [power ? Math.round(power) + " kW" : "", left ? duration(left * 3600) + " left" : ""].filter(Boolean).join(" · ") : num("ChargeLimitSoc") != null ? "limit " + Math.round(num("ChargeLimitSoc")) + "%" : "";
+    cell("Charging", charge, note);
+    const c = cells[cells.length - 1];
+    c.setAttribute("role", "button");
+    c.tabIndex = 0;
+    c.title = "Charging and the charge limit";
+    c.addEventListener("click", () => document.querySelector('.tabs [data-tab="charging"]').click());
+    c.addEventListener("keydown", (e) => { if (e.key === "Enter") c.click(); });
+  }
+  // The car reports tire pressure in bar.
+  const tires = ["Fl", "Fr", "Rl", "Rr"].map((k) => num("TpmsPressure" + k)).filter((v) => v != null);
+  if (tires.length) {
+    const want = num("TpmsRecommendedFront"), low = Math.min(...tires);
+    const psi = (v) => Math.round(v * 14.5038);
+    cell("Tires", psi(low) === psi(Math.max(...tires)) ? psi(low) + " psi" : psi(low) + "–" + psi(Math.max(...tires)) + " psi", want ? "recommended " + psi(want) : "", want && low < want * 0.85);
+  }
+  if (num("InsideTemp") != null || num("OutsideTemp") != null) cell("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : "No data", num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) + " outside" : "");
+  if (typeof r.Locked === "boolean") cells[cells.length - 1].children[2].textContent += (cells[cells.length - 1].children[2].textContent.trim() ? " · " : "") + (r.Locked ? "locked" : "unlocked");
+  $("vitals").replaceChildren(...cells);
+  $("vitals").hidden = !cells.length;
 }
 
 async function renderCar() {
@@ -536,11 +694,22 @@ async function renderCar() {
   }
   grid.append(tires);
   show("Software", typeof r.Version === "string" && r.Version ? r.Version : null, "", true);
-  list.replaceChildren(grid);
+  list.replaceChildren(grid, el(`<div class="section mono dim">Notify me when</div>`));
+  const switches = el(`<div class="switches"></div>`);
+  list.append(switches);
+  const names = { alertChargeDone: "Charging finishes", alertLowBattery: "Battery drops below 20%", alertLowTire: "A tire is low" };
+  const draw = (settings) => switches.replaceChildren(...Object.entries(names).map(([key, label]) => {
+    const b = el(`<button class="chip"></button>`);
+    b.textContent = label;
+    b.setAttribute("aria-pressed", !!settings[key]);
+    b.addEventListener("click", () => getJSON("api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [key]: !settings[key] }) }).then(draw).catch(() => {}));
+    return b;
+  }));
+  getJSON("api/settings").then(draw).catch(() => {});
 }
 
-// Home is the saved place of that name. Trips are counted from it.
-function isHome(end) { return (end.name || "").trim().toLowerCase() === "home"; }
+// Home is the saved place marked as home. Trips are counted from it.
+function isHome(end) { return !!end.home; }
 
 // A trip runs from Home to Home: it starts with the drive that leaves Home
 // and ends with the drive that returns. Without a place called Home there
@@ -577,10 +746,12 @@ function renderFeed() {
     const first = drives[0], last = drives[drives.length - 1];
     // A drive still under way has not brought the car home yet, even when
     // home is where it is headed.
-    const closed = isHome(last.to) && !(last === newest && state.now && state.now.driving);
+    const active = last === newest && state.now && state.now.driving;
+    const closed = isHome(last.to) && !active;
     let into = list;
     if (grouped) {
-      const stopCount = drives.filter((x) => !isHome(x.to)).length;
+      // The drive under way counts by where it is going.
+      const stopCount = drives.filter((x) => !isHome(x === last && active && state.now.dest ? state.now.dest : x.to)).length;
       into = el(`<div class="trip"><div class="trip-head"><span class="stop-main"><b></b><span class="mono dim"></span></span><button class="chip">Play</button></div></div>`);
       into.querySelector("b").textContent = "Trip · " + stopCount + (stopCount === 1 ? " stop" : " stops");
       into.querySelector(".mono").textContent = miles(drives.reduce((s, x) => s + x.meters, 0)) + " · " + duration(drives.reduce((s, x) => s + seconds(x), 0));
@@ -593,22 +764,30 @@ function renderFeed() {
       list.append(into);
     }
     let lastDay = "";
-    const stop = (end, when, at, here) => {
+    const stop = (end, when, at, here, battery) => {
       const day = dayLabel(at);
       if (day !== lastDay) into.append(el(`<div class="day mono dim">${day}</div>`));
       lastDay = day;
       const row = el(`<button class="stop${here ? " here" : ""}"><span class="marker"><i></i></span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></button>`);
       row.querySelector(".stop-name").textContent = title(end);
       row.querySelector(".mono").textContent = when;
+      // The battery the car had at this stop.
+      if (battery != null) row.append(el(`<span class="stop-battery mono${battery < 20 ? " low" : ""}">${Math.round(battery)}%</span>`));
       row.addEventListener("click", () => openPlace(end));
       into.append(row);
     };
     for (let i = drives.length - 1; i >= 0; i--) {
       const x = drives[i], after = drives[i + 1], arrive = new Date(x.end);
       const here = x === newest && state.now && !state.now.driving;
-      if (x === newest && state.now && state.now.driving) stop(x.to, "On the way now", arrive);
-      else if (after) stop(x.to, fmtTime.format(arrive) + " – " + fmtTime.format(new Date(after.start)) + " · " + duration((new Date(after.start) - arrive) / 1000), arrive);
-      else stop(x.to, "Arrived " + fmtTime.format(arrive) + (here ? " · here now" : ""), arrive, here);
+      const now = state.now;
+      if (x === newest && now && now.driving && now.dest) {
+        // The drive under way is listed by where it is going, like a
+        // finished one, with the arrival the car expects.
+        const eta = now.minutes != null ? "Arriving about " + fmtTime.format(new Date(Date.now() + now.minutes * 60000)) : "On the way now";
+        stop(now.dest, eta + (now.miles != null ? " · " + miles(now.miles * 1609.344) + " to go" : ""), new Date(), false, now.arrive);
+      } else if (x === newest && now && now.driving) stop(x.to, "On the way now", arrive);
+      else if (after) stop(x.to, fmtTime.format(arrive) + " – " + fmtTime.format(new Date(after.start)) + " · " + duration((new Date(after.start) - arrive) / 1000), arrive, false, x.batteryEnd);
+      else stop(x.to, "Arrived " + fmtTime.format(arrive) + (here ? " · here now" : ""), arrive, here, x.batteryEnd);
 
       const leg = el(`<button class="leg"><span class="marker"><i></i></span><span class="leg-main"><span class="mono"></span></span></button>`);
       const share = x.meters ? Math.round((x.selfDrivenMeters / x.meters) * 100) : 0;
@@ -627,7 +806,7 @@ function renderFeed() {
       leg.drive = x;
       into.append(leg);
     }
-    stop(first.from, "Left " + fmtTime.format(new Date(first.start)), new Date(first.start));
+    stop(first.from, "Left " + fmtTime.format(new Date(first.start)), new Date(first.start), false, first.batteryStart);
   });
 }
 
@@ -696,6 +875,8 @@ function selectDrive(d) {
 // --- the place view -------------------------------------------------------
 
 async function openPlace(spot) {
+  // A shared view has no place pages: it only moves the map.
+  if (SHARED) return map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(map.getZoom(), 14), duration: reducedMotion ? 0 : 900 });
   closePlayer();
   closeResults();
   state.place = { ...spot };
@@ -718,6 +899,8 @@ async function openPlace(spot) {
     state.place.address = state.place.address || e.address;
     state.place.saved = !!e.name;
     state.place.alert = e.alert;
+    state.place.home = e.home;
+    state.place.id = e.id;
     renderPlace();
   }).catch(() => {});
   try {
@@ -738,6 +921,11 @@ function renderPlace() {
   $("alert").setAttribute("aria-pressed", !!p.alert);
   $("alert").textContent = p.alert ? "Alerts on" : "Alerts off";
   $("alert").title = "Notify me when the car arrives here or leaves";
+  $("home").hidden = $("forget").hidden = !p.saved;
+  $("home").setAttribute("aria-pressed", !!p.home);
+  $("home").textContent = p.home ? "Home" : "Set as home";
+  $("home").title = "Trips are counted from home to home";
+  $("forget").title = "Remove this saved place";
 }
 
 function renderVisits(visits) {
@@ -773,7 +961,7 @@ $("name-form").addEventListener("submit", async (e) => {
   const name = $("place-input").value.trim();
   if (!name) return;
   try {
-    await getJSON("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, lat: state.place.lat, lon: state.place.lon, alert: !!state.place.alert }) });
+    await getJSON("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, lat: state.place.lat, lon: state.place.lon, alert: !!state.place.alert, home: !!state.place.home }) });
   } catch (err) {
     $("place-input").setCustomValidity("Could not save");
     return $("place-input").reportValidity();
@@ -783,6 +971,36 @@ $("name-form").addEventListener("submit", async (e) => {
   getJSON("api/places").then((p) => { places = p; }).catch(() => {});
   $("name-form").hidden = true;
   renderPlace();
+  load(true);
+  refreshNow();
+});
+
+$("home").addEventListener("click", async () => {
+  const p = state.place;
+  try {
+    await getJSON("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: p.name, lat: p.lat, lon: p.lon, alert: !!p.alert, home: !p.home }) });
+  } catch (err) {
+    $("send-status").className = "mono bad";
+    $("send-status").textContent = "Could not change home";
+    return;
+  }
+  p.home = !p.home;
+  renderPlace();
+  load(true);
+});
+$("forget").addEventListener("click", async () => {
+  const p = state.place;
+  try {
+    const res = await fetch("api/places/" + p.id, { method: "DELETE" });
+    if (!res.ok) throw new Error(res.status);
+  } catch (err) {
+    $("send-status").className = "mono bad";
+    $("send-status").textContent = "Could not remove the place";
+    return;
+  }
+  Object.assign(p, { name: "", saved: false, alert: false, home: false, id: 0 });
+  renderPlace();
+  getJSON("api/places").then((list) => { places = list; }).catch(() => {});
   load(true);
   refreshNow();
 });
@@ -803,7 +1021,7 @@ $("add-stop").addEventListener("click", async () => {
 $("alert").addEventListener("click", async () => {
   const p = state.place;
   try {
-    await getJSON("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: p.name, lat: p.lat, lon: p.lon, alert: !p.alert }) });
+    await getJSON("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: p.name, lat: p.lat, lon: p.lon, alert: !p.alert, home: !!p.home }) });
   } catch (err) {
     $("send-status").className = "mono bad";
     $("send-status").textContent = "Could not change alerts";
@@ -832,6 +1050,7 @@ $("send").addEventListener("click", async () => {
 // --- dropping a pin -------------------------------------------------------
 
 function dropPin(lngLat) {
+  if (SHARED) return;
   drop.setLngLat(lngLat).addTo(map);
   openPlace({ name: "", address: "", lat: lngLat.lat, lon: lngLat.lng, saved: false });
 }
@@ -853,7 +1072,21 @@ function closeResults() {
   $("results").hidden = true;
   $("q").setAttribute("aria-expanded", "false");
 }
-function showResults(mine, found, failed) {
+// Jumps to a drive found by search: its day, with the drive selected.
+async function showDrive(found) {
+  const day = startOfDay(new Date(found.start));
+  state.range = "day";
+  state.anchor = day;
+  state.tab = "activity";
+  document.querySelectorAll("[data-range]").forEach((o) => o.setAttribute("aria-pressed", o.dataset.range === "day"));
+  document.querySelectorAll(".tabs [data-tab]").forEach((o) => o.setAttribute("aria-pressed", o.dataset.tab === "activity"));
+  if (state.place) closePlace();
+  await load();
+  const d = state.drives.find((x) => x.start === found.start);
+  if (d) selectDrive(d);
+}
+
+function showResults(mine, found, failed, drives = []) {
   const box = $("results");
   box.replaceChildren();
   const add = (label, items) => {
@@ -872,8 +1105,16 @@ function showResults(mine, found, failed) {
     }
   };
   add("Your places", mine);
+  if (drives.length) box.append(el(`<span class="mono dim">Drives</span>`));
+  for (const d of drives) {
+    const b = el(`<button class="result" role="option"><b></b><span></span></button>`);
+    b.querySelector("b").textContent = title(d.from) + " → " + title(d.to);
+    b.querySelector("span").textContent = [fmtDayShort.format(new Date(d.start)) + " " + fmtTime.format(new Date(d.start)), miles(d.meters), d.label].filter(Boolean).join(" · ");
+    b.addEventListener("click", () => { closeResults(); showDrive(d); });
+    box.append(b);
+  }
   add("Addresses", found);
-  if (!mine.length && !found.length) box.append(el(`<p class="empty">${failed ? "Address search is not available right now." : "Nothing found."}</p>`));
+  if (!mine.length && !found.length && !drives.length) box.append(el(`<p class="empty">${failed ? "Address search is not available right now." : "Nothing found."}</p>`));
   box.hidden = false;
   $("q").setAttribute("aria-expanded", "true");
 }
@@ -885,8 +1126,12 @@ $("q").addEventListener("input", (e) => {
     const mine = places.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())).map((p) => ({ ...p, detail: "Saved place", saved: true }));
     let found = [], failed = false;
     const c = map.getCenter();
-    try { found = await getJSON("api/search?" + new URLSearchParams({ q, lat: c.lat, lon: c.lng })); } catch (err) { failed = true; }
-    if ($("q").value.trim() === q) showResults(mine, found, failed);
+    // Drives whose label, start or end matches, newest first.
+    const [, drives] = await Promise.all([
+      getJSON("api/search?" + new URLSearchParams({ q, lat: c.lat, lon: c.lng })).then((r) => { found = r; }).catch(() => { failed = true; }),
+      getJSON("api/drives?" + new URLSearchParams({ q, brief: 1 })).then((r) => r.reverse().slice(0, 6)).catch(() => []),
+    ]);
+    if ($("q").value.trim() === q) showResults(mine, found, failed, drives);
   }, 250);
 });
 $("q").addEventListener("keydown", (e) => {
@@ -923,6 +1168,7 @@ function openPlayer(drives) {
   document.body.classList.add("playing-open");
   drawRoutes(drives);
   showDriveStats(drives.length === 1 ? drives[0] : null);
+  showGraphs(drives.length === 1 ? drives[0] : null);
   $("ticks").replaceChildren(...drives.map((d) => {
     const s = document.createElement("span");
     s.style.left = (state.total ? (d.endAt / state.total) * 100 : 0) + "%";
@@ -930,6 +1176,28 @@ function openPlayer(drives) {
   }));
   fit(drives);
   seek(0);
+}
+
+// A drive's speed and battery over its length, drawn under its figures.
+async function showGraphs(d) {
+  document.querySelector(".graphs")?.remove();
+  if (!d) return;
+  let series;
+  try { series = await getJSON("api/series?" + new URLSearchParams({ from: d.start, to: d.end })); } catch (err) { return; }
+  if (state.playSet[0] !== d || state.playSet.length !== 1) return;
+  const t0 = new Date(d.start) / 1000, span = Math.max(1, seconds(d));
+  const box = el(`<div class="graphs"></div>`);
+  for (const [field, label, unit, color] of [["VehicleSpeed", "Speed", " mph", "#4da3ff"], ["BatteryLevel", "Battery", "%", "#5ff2e0"]]) {
+    const pts = series[field] || [];
+    if (pts.length < 2) continue;
+    const top = Math.max(...pts.map((p) => p[1]), 1);
+    const line = pts.map(([t, v]) => ((t - t0) / span * 300).toFixed(1) + "," + (34 - (v / top) * 32).toFixed(1)).join(" ");
+    const g = el(`<div class="graph"><span class="mono dim"></span><svg viewBox="0 0 300 36" preserveAspectRatio="none" role="img"><polyline fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${line}"/></svg></div>`);
+    g.firstChild.textContent = label + " · up to " + Math.round(top) + unit;
+    g.querySelector("svg").setAttribute("aria-label", label + " over the drive, up to " + Math.round(top) + unit);
+    box.append(g);
+  }
+  if (box.children.length) $("drive-stats").after(box);
 }
 
 // The figures for one drive, shown under the timeline.
@@ -1123,6 +1391,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") state.place ? closePlace() : closePlayer();
 });
 
-refreshNow().then(() => load());
-// The car reports every 10 seconds while it moves.
-setInterval(refreshNow, 10000);
+if (SHARED) load();
+else {
+  refreshVitals();
+  setInterval(refreshVitals, 60000);
+  refreshNow().then(() => load());
+  // The car reports its position every few seconds while it moves.
+  setInterval(refreshNow, 10000);
+}
