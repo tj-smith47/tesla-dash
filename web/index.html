@@ -19,42 +19,78 @@
       <h1>Tesla Dash</h1>
     </div>
     <div class="box model"><span class="mono dim">MODEL 3 PERFORMANCE</span></div>
-    <div class="box ranges" role="group" aria-label="Time range">
-      <button data-range="day" aria-pressed="true">Day</button>
-      <button data-range="week" aria-pressed="false">Week</button>
-      <button data-range="month" aria-pressed="false">Month</button>
-      <button data-range="custom" aria-pressed="false">Custom</button>
-    </div>
-    <div class="box datenav" id="datenav">
-      <button id="prev" class="icon" aria-label="Previous"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3 L5 8 L10 13"/></svg></button>
-      <span id="datelabel" aria-live="polite"></span>
-      <button id="next" class="icon" aria-label="Next"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3 L11 8 L6 13"/></svg></button>
-    </div>
-    <div class="box custom" id="custom" hidden>
-      <label>From <input type="date" id="from"></label>
-      <label>To <input type="date" id="to"></label>
-    </div>
-    <div class="box search">
-      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 L14 14"/></svg>
-      <label for="q" class="sr">Search places</label>
-      <input id="q" type="search" placeholder="Search places" autocomplete="off">
+    <div class="search-wrap">
+      <div class="box search">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 L14 14"/></svg>
+        <label for="q" class="sr">Search a place or address</label>
+        <input id="q" type="search" placeholder="Search a place or address" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results">
+      </div>
+      <div class="results" id="results" role="listbox" hidden></div>
     </div>
   </header>
 
-  <section class="panel stops" id="stops" aria-label="Destinations">
-    <button class="summary" id="summary" aria-expanded="true" aria-controls="list">
-      <span class="summary-text">
-        <h2 id="count">Loading</h2>
-        <p class="mono dim" id="totals">&nbsp;</p>
+  <section class="panel side" id="side" aria-label="Car activity">
+    <button class="now" id="now" aria-label="Show the car on the map">
+      <span class="dot" id="now-dot"></span>
+      <span class="now-text">
+        <span class="now-title" id="now-title">Finding the car</span>
+        <span class="mono dim" id="now-sub">&nbsp;</span>
       </span>
-      <svg class="chev" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10 L8 5 L13 10"/></svg>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="9" r="5"/><path d="M9 1 V4 M9 14 V17 M1 9 H4 M14 9 H17" stroke-linecap="round"/></svg>
     </button>
-    <div class="list" id="list"></div>
+
+    <div id="feed-view">
+      <div class="ranges" role="group" aria-label="Time range">
+        <button data-range="recent" aria-pressed="true">Recent</button>
+        <button data-range="day" aria-pressed="false">Day</button>
+        <button data-range="week" aria-pressed="false">Week</button>
+        <button data-range="month" aria-pressed="false">Month</button>
+        <button data-range="custom" aria-pressed="false">Custom</button>
+      </div>
+      <div class="datenav" id="datenav" hidden>
+        <button id="prev" class="icon" aria-label="Previous"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3 L5 8 L10 13"/></svg></button>
+        <span id="datelabel" aria-live="polite"></span>
+        <button id="next" class="icon" aria-label="Next"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3 L11 8 L6 13"/></svg></button>
+      </div>
+      <div class="custom" id="custom" hidden>
+        <label>From <input type="date" id="from"></label>
+        <label>To <input type="date" id="to"></label>
+      </div>
+      <div class="summary">
+        <span class="summary-text">
+          <h2 id="count">Loading</h2>
+          <p class="mono dim" id="totals">&nbsp;</p>
+        </span>
+        <button id="play-all" class="chip" hidden>Play</button>
+        <button id="expand" class="icon chev" aria-label="Show the list" aria-expanded="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10 L8 5 L13 10"/></svg></button>
+      </div>
+      <div class="list" id="list"></div>
+    </div>
+
+    <div id="place-view" hidden>
+      <button class="back" id="back"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3 L5 8 L10 13"/></svg> Activity</button>
+      <div class="place-head">
+        <h2 id="place-name"></h2>
+        <p class="dim" id="place-address"></p>
+      </div>
+      <div class="actions">
+        <button id="send" class="chip primary">Send to car</button>
+        <button id="name-place" class="chip">Name this place</button>
+      </div>
+      <p class="mono dim" id="send-status" role="status"></p>
+      <form class="name-form" id="name-form" hidden>
+        <label class="sr" for="place-input">Name for this place</label>
+        <input id="place-input" maxlength="80" placeholder="Name this place" autocomplete="off">
+        <button>Save</button>
+      </form>
+      <h3 class="mono dim" id="visits-title">Visits</h3>
+      <div class="list" id="visits"></div>
+    </div>
   </section>
 
-  <div class="panel player" id="player">
+  <div class="panel player" id="player" hidden>
     <button id="play" class="play" aria-label="Play"><svg id="play-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><path d="M5 3 L15 9 L5 15 Z"/></svg></button>
-    <div class="now">
+    <div class="playing">
       <span class="mono" id="now-time">&nbsp;</span>
       <span class="mono dim" id="now-label">&nbsp;</span>
     </div>
@@ -65,6 +101,7 @@
       <input id="scrub" type="range" min="0" max="1000" value="0" step="1">
     </div>
     <button id="speed" class="speed" aria-label="Playback speed, 1 times">1×</button>
+    <button id="close-player" class="icon" aria-label="Close playback"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3 L13 13 M13 3 L3 13"/></svg></button>
   </div>
 </div>
 

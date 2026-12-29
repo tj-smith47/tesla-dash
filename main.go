@@ -91,7 +91,7 @@ func main() {
 	pages, _ := fs.Sub(web, "web")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/drives", a.handleDrives)
-	mux.HandleFunc("GET /api/span", a.handleSpan)
+	mux.HandleFunc("GET /api/now", a.handleNow)
 	mux.HandleFunc("GET /api/visits", a.handleVisits)
 	mux.HandleFunc("GET /api/search", a.handleSearch)
 	mux.HandleFunc("GET /api/reverse", a.handleReverse)

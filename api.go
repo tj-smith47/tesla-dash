@@ -154,24 +154,63 @@ func (a *api) handleDrives(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// handleSpan serves GET /api/span: the first and last recorded position times
-// and the last position, so the page can open on the most recent day that has
-// data, looking at where the car is.
-func (a *api) handleSpan(w http.ResponseWriter, r *http.Request) {
-	var first, last *time.Time
-	err := a.db.QueryRow(r.Context(), `SELECT min(ts), max(ts) FROM readings WHERE field = 'Location'`).Scan(&first, &last)
-	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+// Now is where the car is and what it is doing.
+type Now struct {
+	At *time.Time `json:"at"`
+	// Since is when the car parked, or when the current drive began.
+	Since   *time.Time `json:"since"`
+	Driving bool       `json:"driving"`
+	// Heading is the navigation destination while driving, when one is set.
+	Heading string `json:"heading"`
+	End
+}
+
+// handleNow serves GET /api/now. The car counts as driving when its last
+// gear reading is not park and it has reported a position in the last five
+// minutes; a car that lost its connection mid-drive would otherwise read as
+// driving forever.
+func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var now Now
+	var raw, gear, dest []byte
+	var at time.Time
+	if err := a.db.QueryRow(ctx, `SELECT ts, value FROM readings WHERE field = 'Location' AND jsonb_typeof(value) = 'object' ORDER BY ts DESC LIMIT 1`).Scan(&at, &raw); err != nil {
+		writeJSON(w, now)
 		return
 	}
-	out := map[string]any{"first": first, "last": last}
-	var raw []byte
-	if a.db.QueryRow(r.Context(), `SELECT value FROM readings WHERE field = 'Location' ORDER BY ts DESC LIMIT 1`).Scan(&raw) == nil {
-		if p, ok := parsePosition(raw); ok {
-			out["lat"], out["lon"] = p.Lat, p.Lon
+	p, _ := parsePosition(raw)
+	now.At, now.Lat, now.Lon = &at, p.Lat, p.Lon
+	a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'Gear' ORDER BY ts DESC LIMIT 1`).Scan(&gear)
+	a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'DestinationName' ORDER BY ts DESC LIMIT 1`).Scan(&dest)
+	var g string
+	json.Unmarshal(gear, &g)
+	now.Driving = g != "" && g != "ShiftStateP" && time.Since(at) < stopGap
+	if now.Driving {
+		json.Unmarshal(dest, &now.Heading)
+	}
+	// The car parked at its last shift into park, and the current drive
+	// began at the first gear reading after that.
+	var parked, left *time.Time
+	a.db.QueryRow(ctx, `SELECT max(ts) FROM readings WHERE field = 'Gear' AND value = '"ShiftStateP"'`).Scan(&parked)
+	if now.Driving && parked != nil {
+		a.db.QueryRow(ctx, `SELECT min(ts) FROM readings WHERE field = 'Gear' AND ts > $1`, *parked).Scan(&left)
+		now.Since = left
+	} else {
+		now.Since = parked
+	}
+	places, _ := a.places(ctx)
+	now.Name = placeName(places, p.Lat, p.Lon)
+	if a.geo != nil && !now.Driving {
+		if known, err := a.geo.known(ctx); err == nil {
+			c1, c2 := cell(p.Lat, p.Lon)
+			label, ok := known[[2]int{c1, c2}]
+			if !ok {
+				label, _ = a.geo.reverse(ctx, p.Lat, p.Lon)
+			}
+			now.Address = label
 		}
 	}
-	writeJSON(w, out)
+	writeJSON(w, now)
 }
 
 func (a *api) handlePlaces(w http.ResponseWriter, r *http.Request) {

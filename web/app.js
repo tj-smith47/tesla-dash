@@ -64,9 +64,12 @@ const ready = new Promise((resolve) => map.on("load", () => {
   map.addSource("route", { type: "geojson", data: empty });
   map.addSource("done", { type: "geojson", data: empty });
   const line = { "line-cap": "round", "line-join": "round" };
-  map.addLayer({ id: "route-glow", type: "line", source: "route", layout: line, paint: { "line-color": "#4da3ff", "line-opacity": 0.18, "line-width": 16 } });
-  map.addLayer({ id: "route", type: "line", source: "route", layout: line, paint: { "line-color": "#4da3ff", "line-width": 4 } });
-  map.addLayer({ id: "done", type: "line", source: "done", layout: line, paint: { "line-color": "#cfe6ff", "line-width": 4 } });
+  const kind = (k) => ["==", ["get", "kind"], k];
+  map.addLayer({ id: "route-glow", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: line, paint: { "line-color": ["case", kind("self"), "#5ff2e0", "#4da3ff"], "line-opacity": 0.18, "line-width": 16 } });
+  // A dashed line says "roughly this way": the car did not report these points.
+  map.addLayer({ id: "route-estimated", type: "line", source: "route", filter: kind("estimated"), layout: { "line-join": "round" }, paint: { "line-color": "#4da3ff", "line-opacity": 0.75, "line-width": 3, "line-dasharray": [1.5, 2] } });
+  map.addLayer({ id: "route", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: line, paint: { "line-color": ["case", kind("self"), "#5ff2e0", "#4da3ff"], "line-width": 4 } });
+  map.addLayer({ id: "done", type: "line", source: "done", layout: line, paint: { "line-color": "#e6f0fb", "line-width": 4 } });
   resolve();
 }));
 
@@ -83,21 +86,27 @@ const car = new maplibregl.Marker({
 const ring = new maplibregl.Marker({
   element: el(`<svg class="ring" viewBox="0 0 80 80" fill="none" stroke="#4da3ff" aria-hidden="true"><circle cx="40" cy="40" r="20" stroke-width="1.5"/><circle class="spin" cx="40" cy="40" r="30" stroke-width="1" stroke-opacity="0.55" stroke-dasharray="2 6"/><path d="M40 2 V10 M40 70 V78 M2 40 H10 M70 40 H78" stroke-width="1.5"/></svg>`),
 });
+const drop = new maplibregl.Marker({
+  anchor: "bottom",
+  element: el(`<svg class="drop" viewBox="0 0 22 30" aria-hidden="true"><path d="M11 29 C11 29 21 17 21 11 A10 10 0 0 0 1 11 C1 17 11 29 11 29 Z" fill="#e6f0fb" stroke="#041020"/><circle cx="11" cy="11" r="4" fill="#2a6ff0"/></svg>`),
+});
 let pins = [];
 
 // --- state ----------------------------------------------------------------
 
 const state = {
-  range: "day",
+  range: "recent",
   anchor: startOfDay(new Date()),
-  q: "",
-  drives: [],
-  sel: -1,
+  drives: [],     // every drive in the shown range, oldest first
+  playing: false,
+  playSet: [],    // the drives the player runs over
+  sel: null,      // the selected drive, when one is picked from the feed
+  place: null,    // the place shown in the place view
+  now: null,      // where the car is
   // Playback runs over driving time only: parked hours between drives are
-  // skipped. pos is seconds of driving since the start of the selection.
+  // skipped. pos is seconds of driving since the start of the play set.
   pos: 0,
   total: 0,
-  playing: false,
   speed: 1,
   follow: true,
 };
@@ -105,12 +114,15 @@ const state = {
 // single errand or a month.
 const PLAY_SECONDS = 30;
 const SPEEDS = [1, 2, 4, 0.5];
+const RECENT_DAYS = 14;
+const NEAR_METERS = 150;
 
 function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
 function addDays(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
 
 function bounds() {
   const a = state.anchor;
+  if (state.range === "recent") return [addDays(startOfDay(new Date()), -RECENT_DAYS + 1), addDays(startOfDay(new Date()), 1)];
   if (state.range === "week") {
     const start = addDays(a, -a.getDay());
     return [start, addDays(start, 7)];
@@ -132,183 +144,443 @@ const fmtTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2
 const fmtDayShort = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
 
 function rangeLabel() {
-  if (state.q) return "All time";
   const [from, to] = bounds();
   if (state.range === "month") return fmtMonth.format(from);
-  if (state.range === "day") return (phone.matches ? fmtDayShort : fmtDay).format(from);
+  if (state.range === "day") return fmtDay.format(from);
   return fmtShort.format(from) + " – " + fmtShort.format(addDays(to, -1));
+}
+function dayLabel(d) {
+  const today = startOfDay(new Date()), day = startOfDay(d);
+  if (+day === +today) return "Today";
+  if (+day === +addDays(today, -1)) return "Yesterday";
+  return fmtDayShort.format(d);
 }
 
 function miles(m) { const v = m / 1609.344; return (v < 10 ? v.toFixed(1) : Math.round(v)) + " mi"; }
 function duration(s) {
   const m = Math.max(1, Math.round(s / 60));
-  return m < 60 ? m + " min" : Math.floor(m / 60) + " h " + (m % 60) + " min";
+  if (m < 60) return m + " min";
+  if (m < 1440) return Math.floor(m / 60) + " h " + (m % 60) + " min";
+  return Math.floor(m / 1440) + " d " + Math.floor((m % 1440) / 60) + " h";
 }
 function seconds(d) { return (new Date(d.end) - new Date(d.start)) / 1000; }
 function coords(e) { return e.lat.toFixed(4) + ", " + e.lon.toFixed(4); }
+// What to call a spot: the user's name for it, else its street address
+// without the city, else its coordinates.
+function title(e) { return e.name || (e.address ? e.address.split(", ")[0] : "") || coords(e); }
+function apart(a, b) {
+  const rad = Math.PI / 180, dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+function estimated(d) { return d.track.some((p) => p[3] & 1); }
 
-// --- loading --------------------------------------------------------------
+async function getJSON(url, options) {
+  const res = await fetch(url, options);
+  if (!res.ok) throw new Error(res.status);
+  return res.status === 204 ? null : res.json();
+}
+
+// --- the car, now ---------------------------------------------------------
+
+async function refreshNow() {
+  let now;
+  try { now = await getJSON("api/now"); } catch (err) { return; }
+  const moved = !state.now || state.now.at !== now.at;
+  const first = !state.now;
+  state.now = now;
+  if (!now.at) {
+    $("now-title").textContent = "No position yet";
+    $("now-sub").textContent = "Waiting for the car to report";
+    return;
+  }
+  const since = now.since ? new Date(now.since) : null;
+  $("now-dot").className = "dot " + (now.driving ? "driving" : "parked");
+  $("now-title").textContent = now.driving ? (now.heading ? "Driving to " + now.heading : "Driving") : "Parked at " + title(now);
+  $("now-sub").textContent = since ? "since " + (startOfDay(since) < startOfDay(new Date()) ? fmtShort.format(since) + " " : "") + fmtTime.format(since) + " · " + duration((Date.now() - since) / 1000) : "";
+  if (!$("player").hidden) return;
+  placeCar();
+  if (first) map.jumpTo({ center: [now.lon, now.lat], zoom: 12 });
+  // A moving car adds to today's drive, so the feed is refreshed with it.
+  if (moved && !first && now.driving && (state.range === "recent" || +state.anchor === +startOfDay(new Date()))) load(true);
+}
+function placeCar() {
+  if (state.now && state.now.at) car.setLngLat([state.now.lon, state.now.lat]).addTo(map);
+}
+$("now").addEventListener("click", () => {
+  if (!state.now || !state.now.at) return;
+  closePlayer();
+  map.flyTo({ center: [state.now.lon, state.now.lat], zoom: 15, duration: reducedMotion ? 0 : 900 });
+});
+
+// --- loading the feed -----------------------------------------------------
 
 let request = 0;
-async function load() {
+async function load(quiet) {
   const mine = ++request;
-  const params = new URLSearchParams();
-  if (state.q) params.set("q", state.q);
-  else {
-    const [from, to] = bounds();
-    params.set("from", from.toISOString());
-    params.set("to", to.toISOString());
-  }
+  const [from, to] = bounds();
   $("datelabel").textContent = rangeLabel();
-  $("datenav").classList.toggle("off", !!state.q || state.range === "custom");
+  $("datenav").hidden = state.range === "recent" || state.range === "custom";
+  $("custom").hidden = state.range !== "custom";
   let drives;
   try {
-    const res = await fetch("api/drives?" + params);
-    if (!res.ok) throw new Error(res.status);
-    drives = await res.json();
+    drives = await getJSON("api/drives?" + new URLSearchParams({ from: from.toISOString(), to: to.toISOString() }));
   } catch (err) {
-    if (mine === request) showError();
+    if (mine === request && !quiet) {
+      $("count").textContent = "Could not load";
+      $("totals").textContent = "Check the connection and try again";
+      $("list").replaceChildren();
+    }
     return;
   }
   // A slower, older request must not overwrite a newer one.
   if (mine !== request) return;
   state.drives = drives;
-  state.sel = -1;
-  pause();
-  index();
   await ready;
-  render();
-  fit(state.drives);
-  seek(0);
+  renderFeed();
+  if (!quiet) {
+    state.sel = null;
+    closePlayer();
+    drawRoutes(drives);
+    if (state.range !== "recent") fit(drives);
+  } else if ($("player").hidden) drawRoutes(drives);
 }
 
-function showError() {
-  $("count").textContent = "Could not load";
-  $("totals").textContent = "Check the connection and try again";
-  $("list").replaceChildren();
+// stops turns drives into the places the car stayed between them, newest
+// first, each with the drive that brought the car there.
+function stops() {
+  const out = [];
+  const d = state.drives;
+  for (let i = d.length - 1; i >= 0; i--) {
+    const next = d[i + 1];
+    const stayed = next && apart(next.from, d[i].to) <= NEAR_METERS;
+    out.push({ end: d[i].to, arrive: new Date(d[i].end), leave: stayed ? new Date(next.start) : null, last: i === d.length - 1, drive: d[i] });
+  }
+  if (d.length) out.push({ end: d[0].from, arrive: null, leave: new Date(d[0].start), drive: null });
+  return out;
 }
 
-// path is every point of every drive in order, with the driving time at
-// which playback reaches it.
-let path = [];
-function index() {
-  path = [];
-  let offset = 0;
-  state.drives.forEach((d, i) => {
-    d.offset = offset;
-    for (const [t, lat, lon] of d.track) path.push({ at: offset + (t - d.track[0][0]), clock: t, lat, lon, drive: i });
-    offset += d.track[d.track.length - 1][0] - d.track[0][0];
-    d.endAt = offset;
-  });
-  state.total = offset;
-}
-
-// --- rendering ------------------------------------------------------------
-
-function render() {
-  const n = state.drives.length;
-  const hasData = n > 0;
-  $("count").textContent = hasData ? n + (n === 1 ? " destination" : " destinations") : "No drives";
-  $("totals").textContent = hasData
-    ? miles(state.drives.reduce((s, d) => s + d.meters, 0)) + " · " + duration(state.total)
-    : state.q ? "Nothing matches that name" : "Nothing recorded in this range";
-  for (const id of ["play", "speed", "scrub"]) $(id).disabled = !hasData;
+function renderFeed() {
+  const d = state.drives;
+  const total = d.reduce((s, x) => s + x.meters, 0), self = d.reduce((s, x) => s + x.selfDrivenMeters, 0);
+  $("count").textContent = d.length ? d.length + (d.length === 1 ? " drive" : " drives") : "No drives";
+  $("totals").textContent = d.length
+    ? miles(total) + " · " + duration(d.reduce((s, x) => s + seconds(x), 0)) + (self > 0 ? " · " + Math.round((self / total) * 100) + "% self-driven" : "")
+    : state.range === "recent" ? "Nothing in the last " + RECENT_DAYS + " days" : "Nothing recorded in this range";
+  $("play-all").hidden = !d.length;
 
   const list = $("list");
   list.replaceChildren();
   let lastDay = "";
-  const multiDay = state.q || state.range !== "day";
-  state.drives.forEach((d, i) => {
-    const end = new Date(d.end);
-    const day = fmtDayShort.format(end);
-    if (multiDay && day !== lastDay) {
-      list.append(el(`<div class="day mono dim">${day}</div>`));
-      lastDay = day;
-    }
-    const row = el(`<div class="row"><button class="stop"><span class="badge">${i + 1}</span><span class="stop-main"><span class="stop-name"></span><span class="mono dim">${duration(seconds(d))} · ${miles(d.meters)}</span></span><span class="mono dim">${fmtTime.format(end)}</span></button><button class="rename" aria-label="Name this place"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 2.5 L13.5 5 L5.5 13 L2.5 13.5 L3 10.5 Z"/></svg></button></div>`);
-    const name = row.querySelector(".stop-name");
-    name.textContent = d.to.name || coords(d.to);
-    name.classList.toggle("unnamed", !d.to.name);
-    row.querySelector(".stop").addEventListener("click", () => select(i));
-    row.querySelector(".rename").addEventListener("click", () => rename(row, d));
+  const heading = (when) => {
+    const day = dayLabel(when);
+    if (day !== lastDay) list.append(el(`<div class="day mono dim">${day}</div>`));
+    lastDay = day;
+  };
+  for (const s of stops()) {
+    heading(s.arrive || s.leave);
+    const here = s.last && !s.leave && state.now && !state.now.driving;
+    let when;
+    if (!s.arrive) when = "Left " + fmtTime.format(s.leave);
+    else if (!s.leave) when = "Arrived " + fmtTime.format(s.arrive) + (here ? " · here now" : "");
+    else when = fmtTime.format(s.arrive) + " – " + fmtTime.format(s.leave) + " · " + duration((s.leave - s.arrive) / 1000);
+    const row = el(`<button class="stop${here ? " here" : ""}"><span class="marker"><i></i></span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></button>`);
+    row.querySelector(".stop-name").textContent = title(s.end);
+    row.querySelector(".mono").textContent = when;
+    row.addEventListener("click", () => openPlace(s.end));
     list.append(row);
-  });
-  if (!hasData) list.append(el(`<p class="empty">Drives appear here a few seconds after the car parks.</p>`));
+    if (s.drive) {
+      const x = s.drive;
+      const leg = el(`<button class="leg"><span class="marker"><i></i></span><span class="mono"></span></button>`);
+      const share = x.meters ? Math.round((x.selfDrivenMeters / x.meters) * 100) : 0;
+      leg.querySelector(".mono").textContent = "Drove " + miles(x.meters) + " · " + duration(seconds(x)) + (estimated(x) ? " · partly estimated" : "");
+      if (share > 0) leg.querySelector(".mono").append(el(`<span class="self"> · ${share}% self-driven</span>`));
+      leg.setAttribute("aria-label", "Show the drive to " + title(x.to));
+      leg.addEventListener("click", () => selectDrive(x, leg));
+      leg.drive = x;
+      list.append(leg);
+    }
+  }
+  if (!d.length) list.append(el(`<p class="empty">Drives appear here a few seconds after the car parks.</p>`));
+}
 
-  map.getSource("route").setData({
-    type: "FeatureCollection",
-    features: state.drives.map((d) => ({ type: "Feature", geometry: { type: "LineString", coordinates: d.track.map(([, lat, lon]) => [lon, lat]) } })),
-  });
+// --- the map --------------------------------------------------------------
+
+// A drive's track split into runs of one kind, so each can be drawn its
+// own way. Flags describe the stretch that ends at a point.
+function features(drives) {
+  const out = [];
+  for (const d of drives) {
+    let run = null;
+    for (let i = 1; i < d.track.length; i++) {
+      const p = d.track[i], q = d.track[i - 1];
+      const kind = p[3] & 1 ? "estimated" : p[3] & 2 ? "self" : "manual";
+      if (!run || run.properties.kind !== kind) {
+        run = { type: "Feature", properties: { kind }, geometry: { type: "LineString", coordinates: [[q[2], q[1]]] } };
+        out.push(run);
+      }
+      run.geometry.coordinates.push([p[2], p[1]]);
+    }
+  }
+  return out;
+}
+
+function drawRoutes(drives) {
+  map.getSource("route").setData({ type: "FeatureCollection", features: features(drives) });
+  map.getSource("done").setData(empty);
   pins.forEach((p) => p.remove());
-  pins = state.drives.map((d, i) => {
-    const pin = el(`<button class="pin" aria-label="Destination ${i + 1}">${i + 1}</button>`);
-    pin.addEventListener("click", (e) => { e.stopPropagation(); select(i); });
-    return new maplibregl.Marker({ element: pin }).setLngLat([d.to.lon, d.to.lat]).addTo(map);
-  });
-  ring.remove();
-  if (!hasData) car.remove();
-
-  const ticks = $("ticks");
-  ticks.replaceChildren(...state.drives.map((d) => {
-    const s = document.createElement("span");
-    s.style.left = (state.total ? (d.endAt / state.total) * 100 : 0) + "%";
-    return s;
-  }));
-  markCurrent();
-}
-
-function markCurrent() {
-  document.querySelectorAll(".row").forEach((row, i) => {
-    const on = i === state.sel;
-    row.toggleAttribute("data-current", on);
-    row.querySelector(".stop").setAttribute("aria-current", on);
-  });
-}
-
-function rename(row, d) {
-  const form = el(`<form class="name-form"><label class="sr" for="place-name">Name for this place</label><input id="place-name" maxlength="80" placeholder="Name this place" autocomplete="off"><button>Save</button></form>`);
-  const input = form.querySelector("input");
-  input.value = d.to.name;
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const name = input.value.trim();
-    if (!name) return;
-    const res = await fetch("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, lat: d.to.lat, lon: d.to.lon }) });
-    if (res.ok) load();
-    else input.setCustomValidity("Could not save"), input.reportValidity();
-  });
-  input.addEventListener("keydown", (e) => { if (e.key === "Escape") form.replaceWith(row); });
-  row.replaceWith(form);
-  input.focus();
-  input.select();
+  const seen = [];
+  pins = [];
+  for (const d of drives) for (const e of [d.from, d.to]) {
+    // One marker per spot, however many drives start or end there.
+    if (seen.some((o) => apart(o, e) <= NEAR_METERS)) continue;
+    seen.push(e);
+    const pin = el(`<button class="pin"></button>`);
+    pin.setAttribute("aria-label", title(e));
+    pin.addEventListener("click", (ev) => { ev.stopPropagation(); openPlace(e); });
+    pins.push(new maplibregl.Marker({ element: pin }).setLngLat([e.lon, e.lat]).addTo(map));
+  }
 }
 
 function padding() {
-  const stops = $("stops").getBoundingClientRect(), player = $("player").getBoundingClientRect();
-  const header = document.querySelector("header").getBoundingClientRect();
-  if (phone.matches) return { top: header.bottom + 30, bottom: innerHeight - stops.top + 30, left: 40, right: 40 };
-  return { top: header.bottom + 50, bottom: innerHeight - player.top + 50, left: stops.right + 50, right: 60 };
+  const side = $("side").getBoundingClientRect(), header = document.querySelector("header").getBoundingClientRect();
+  const player = $("player").hidden ? null : $("player").getBoundingClientRect();
+  if (phone.matches) return { top: header.bottom + 30, bottom: innerHeight - (player ? player.top : side.top) + 30, left: 40, right: 40 };
+  return { top: header.bottom + 50, bottom: (player ? innerHeight - player.top : 0) + 50, left: side.right + 50, right: 60 };
 }
 
 function fit(drives) {
   if (!drives.length) return;
   const box = new maplibregl.LngLatBounds();
-  for (const d of drives) for (const [, lat, lon] of d.track) box.extend([lon, lat]);
+  for (const d of drives) for (const p of d.track) box.extend([p[2], p[1]]);
   map.fitBounds(box, { padding: padding(), maxZoom: 15, duration: reducedMotion ? 0 : 900 });
 }
 
-function select(i) {
-  state.sel = i;
-  const d = state.drives[i];
-  pause();
-  seek(d.endAt);
-  ring.setLngLat([d.to.lon, d.to.lat]).addTo(map);
-  fit([d]);
-  markCurrent();
-  if (phone.matches) $("stops").removeAttribute("data-open"), $("summary").setAttribute("aria-expanded", "false");
+function markLegs() {
+  document.querySelectorAll(".leg").forEach((leg) => leg.setAttribute("aria-current", leg.drive === state.sel));
 }
 
+function selectDrive(d) {
+  state.sel = d;
+  markLegs();
+  openPlayer([d]);
+}
+
+// --- the place view -------------------------------------------------------
+
+async function openPlace(spot) {
+  closePlayer();
+  closeResults();
+  state.place = { ...spot };
+  $("feed-view").hidden = true;
+  $("place-view").hidden = false;
+  $("name-form").hidden = true;
+  $("send-status").textContent = "";
+  $("send-status").className = "mono dim";
+  $("side").setAttribute("data-open", "");
+  renderPlace();
+  ring.setLngLat([spot.lon, spot.lat]).addTo(map);
+  map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(map.getZoom(), 14), padding: padding(), duration: reducedMotion ? 0 : 900 });
+  $("visits").replaceChildren(el(`<p class="empty">Loading visits</p>`));
+  const at = new URLSearchParams({ lat: spot.lat, lon: spot.lon });
+  // A dropped pin or a search result arrives without the name the user may
+  // have given this spot before.
+  if (!spot.name || !spot.address) getJSON("api/reverse?" + at).then((e) => {
+    if (state.place.lat !== spot.lat || state.place.lon !== spot.lon) return;
+    state.place.name = e.name || state.place.name || "";
+    state.place.address = state.place.address || e.address;
+    state.place.saved = !!e.name;
+    renderPlace();
+  }).catch(() => {});
+  try {
+    const visits = await getJSON("api/visits?" + at);
+    if (state.place.lat === spot.lat && state.place.lon === spot.lon) renderVisits(visits);
+  } catch (err) {
+    $("visits").replaceChildren(el(`<p class="empty">Could not load visits.</p>`));
+  }
+}
+
+function renderPlace() {
+  const p = state.place;
+  $("place-name").textContent = title(p);
+  $("place-address").textContent = p.address && title(p) !== p.address ? p.address : p.detail || "";
+  $("name-place").textContent = p.name && p.saved !== false ? "Rename" : "Name this place";
+}
+
+function renderVisits(visits) {
+  $("visits-title").textContent = visits.length ? visits.length + (visits.length === 1 ? " visit" : " visits") : "Visits";
+  if (!visits.length) return $("visits").replaceChildren(el(`<p class="empty">The car has not been here since recording began.</p>`));
+  $("visits").replaceChildren(...visits.map((v) => {
+    const a = v.arrive ? new Date(v.arrive) : null, l = v.leave ? new Date(v.leave) : null;
+    const row = el(`<div class="visit"><b></b><span></span></div>`);
+    const day = dayLabel(a || l);
+    row.querySelector("b").textContent = day + " · " + (a && l ? fmtTime.format(a) + " – " + fmtTime.format(l) + " · " + duration((l - a) / 1000) : a ? "arrived " + fmtTime.format(a) + ", still here" : "left " + fmtTime.format(l));
+    row.querySelector("span").textContent = [v.from ? "from " + title(v.from) : "", v.to ? "then to " + title(v.to) : ""].filter(Boolean).join(" · ");
+    return row;
+  }));
+}
+
+function closePlace() {
+  state.place = null;
+  ring.remove();
+  drop.remove();
+  $("place-view").hidden = true;
+  $("feed-view").hidden = false;
+}
+$("back").addEventListener("click", closePlace);
+
+$("name-place").addEventListener("click", () => {
+  $("name-form").hidden = false;
+  $("place-input").value = state.place.name || "";
+  $("place-input").focus();
+  $("place-input").select();
+});
+$("name-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("place-input").value.trim();
+  if (!name) return;
+  try {
+    await getJSON("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, lat: state.place.lat, lon: state.place.lon }) });
+  } catch (err) {
+    $("place-input").setCustomValidity("Could not save");
+    return $("place-input").reportValidity();
+  }
+  state.place.name = name;
+  state.place.saved = true;
+  $("name-form").hidden = true;
+  renderPlace();
+  load(true);
+  refreshNow();
+});
+
+$("send").addEventListener("click", async () => {
+  const p = state.place, status = $("send-status");
+  $("send").disabled = true;
+  status.className = "mono dim";
+  status.textContent = "Sending to the car";
+  try {
+    const res = await fetch("api/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat: p.lat, lon: p.lon, name: title(p) }) });
+    if (!res.ok) throw new Error((await res.text()).trim() || res.status);
+    status.textContent = "Sent. It will show on the car's screen.";
+  } catch (err) {
+    status.className = "mono bad";
+    status.textContent = String(err.message || err).slice(0, 120);
+  }
+  $("send").disabled = false;
+});
+
+// --- dropping a pin -------------------------------------------------------
+
+function dropPin(lngLat) {
+  drop.setLngLat(lngLat).addTo(map);
+  openPlace({ name: "", address: "", lat: lngLat.lat, lon: lngLat.lng, saved: false });
+}
+map.on("contextmenu", (e) => { e.preventDefault(); dropPin(e.lngLat); });
+// A long press is the touch version of a right click; iOS does not send
+// the context menu event for it.
+let press = 0;
+map.on("touchstart", (e) => {
+  clearTimeout(press);
+  if (e.points.length === 1) press = setTimeout(() => dropPin(e.lngLat), 550);
+});
+for (const ev of ["touchend", "touchcancel", "touchmove", "move"]) map.on(ev, () => clearTimeout(press));
+
+// --- search ---------------------------------------------------------------
+
+let typing = 0, places = [];
+getJSON("api/places").then((p) => { places = p; }).catch(() => {});
+function closeResults() {
+  $("results").hidden = true;
+  $("q").setAttribute("aria-expanded", "false");
+}
+function showResults(mine, found, failed) {
+  const box = $("results");
+  box.replaceChildren();
+  const add = (label, items) => {
+    if (!items.length) return;
+    box.append(el(`<span class="mono dim">${label}</span>`));
+    for (const it of items) {
+      const b = el(`<button class="result" role="option"><b></b><span></span></button>`);
+      b.querySelector("b").textContent = it.name;
+      b.querySelector("span").textContent = it.detail || "";
+      b.addEventListener("click", () => {
+        $("q").value = it.name;
+        drop.setLngLat([it.lon, it.lat]).addTo(map);
+        openPlace({ name: it.saved ? it.name : "", address: it.saved ? "" : [it.name, it.detail].filter(Boolean).join(", "), lat: it.lat, lon: it.lon, saved: !!it.saved });
+      });
+      box.append(b);
+    }
+  };
+  add("Your places", mine);
+  add("Addresses", found);
+  if (!mine.length && !found.length) box.append(el(`<p class="empty">${failed ? "Address search is not available right now." : "Nothing found."}</p>`));
+  box.hidden = false;
+  $("q").setAttribute("aria-expanded", "true");
+}
+$("q").addEventListener("input", (e) => {
+  clearTimeout(typing);
+  const q = e.target.value.trim();
+  if (q.length < 2) return closeResults();
+  typing = setTimeout(async () => {
+    const mine = places.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())).map((p) => ({ ...p, detail: "Saved place", saved: true }));
+    let found = [], failed = false;
+    const c = map.getCenter();
+    try { found = await getJSON("api/search?" + new URLSearchParams({ q, lat: c.lat, lon: c.lng })); } catch (err) { failed = true; }
+    if ($("q").value.trim() === q) showResults(mine, found, failed);
+  }, 250);
+});
+$("q").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeResults();
+  if (e.key === "Enter") $("results").querySelector(".result")?.click();
+});
+document.addEventListener("click", (e) => { if (!e.target.closest(".search-wrap")) closeResults(); });
+
 // --- playback -------------------------------------------------------------
+
+// path is every point of the play set in order, with the driving time at
+// which playback reaches it.
+let path = [];
+function index() {
+  path = [];
+  let offset = 0;
+  state.playSet.forEach((d, i) => {
+    const t0 = d.track[0][0];
+    for (const [t, lat, lon] of d.track) path.push({ at: offset + (t - t0), clock: t, lat, lon, drive: i });
+    offset += d.track[d.track.length - 1][0] - t0;
+    d.endAt = offset;
+  });
+  state.total = offset;
+}
+
+function openPlayer(drives) {
+  if (state.place) closePlace();
+  pause();
+  state.playSet = drives;
+  index();
+  $("player").hidden = false;
+  document.body.classList.add("playing-open");
+  drawRoutes(drives);
+  $("ticks").replaceChildren(...drives.map((d) => {
+    const s = document.createElement("span");
+    s.style.left = (state.total ? (d.endAt / state.total) * 100 : 0) + "%";
+    return s;
+  }));
+  fit(drives);
+  seek(0);
+}
+
+function closePlayer() {
+  if ($("player").hidden) return;
+  pause();
+  $("player").hidden = true;
+  document.body.classList.remove("playing-open");
+  state.sel = null;
+  markLegs();
+  drawRoutes(state.drives);
+  placeCar();
+}
+$("close-player").addEventListener("click", closePlayer);
+$("play-all").addEventListener("click", () => { state.sel = null; markLegs(); openPlayer(state.drives); play(); });
 
 function locate(pos) {
   if (!path.length) return null;
@@ -342,27 +614,21 @@ function seek(pos) {
   const share = state.total ? state.pos / state.total : 0;
   $("fill").style.width = share * 100 + "%";
   $("scrub").value = Math.round(share * 1000);
-  [...$("ticks").children].forEach((t, i) => t.classList.toggle("done", state.drives[i].endAt <= state.pos));
-  if (!at) {
-    $("now-time").innerHTML = "&nbsp;";
-    $("now-label").innerHTML = "&nbsp;";
-    $("scrub").removeAttribute("aria-valuetext");
-    return;
-  }
-  const d = state.drives[at.drive];
+  [...$("ticks").children].forEach((t, i) => t.classList.toggle("done", state.playSet[i].endAt <= state.pos));
+  if (!at) return;
+  const d = state.playSet[at.drive];
   const when = new Date(at.clock * 1000);
-  const multiDay = state.q || state.range !== "day";
   const arrived = state.pos >= d.endAt;
-  $("now-time").textContent = (multiDay ? fmtShort.format(when) + " · " : "") + fmtTime.format(when);
-  $("now-label").textContent = (arrived ? "Arrived · " : "Driving to · ") + (d.to.name || "stop " + (at.drive + 1));
+  $("now-time").textContent = dayLabel(when) + " · " + fmtTime.format(when);
+  $("now-label").textContent = (arrived ? "Arrived · " : "Driving to · ") + title(d.to);
   $("scrub").setAttribute("aria-valuetext", $("now-time").textContent + ", " + $("now-label").textContent);
 
   if (at.bearing !== null) lastBearing = at.bearing;
   car.setLngLat([at.lon, at.lat]).setRotation(lastBearing).addTo(map);
 
   // The travelled part of the current drive is drawn brighter. Earlier
-  // drives stay in the route colour so a month of driving does not turn
-  // into one white knot.
+  // drives keep their own colours so a month of driving does not turn into
+  // one white knot.
   const done = [];
   for (let k = at.i; k >= 0 && path[k].drive === at.drive; k--) done.unshift([path[k].lon, path[k].lat]);
   done.push([at.lon, at.lat]);
@@ -389,9 +655,6 @@ function play() {
   if (state.pos >= state.total) seek(0);
   state.playing = true;
   state.follow = true;
-  state.sel = -1;
-  ring.remove();
-  markCurrent();
   const at = locate(state.pos);
   // Close enough to read street names, without losing the shape of the trip.
   map.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 13), duration: reducedMotion ? 0 : 600 });
@@ -413,11 +676,10 @@ function pause() {
 // --- controls -------------------------------------------------------------
 
 $("play").addEventListener("click", () => (state.playing ? pause() : play()));
-$("scrub").addEventListener("input", (e) => { state.sel = -1; ring.remove(); markCurrent(); seek((e.target.value / 1000) * state.total); });
+$("scrub").addEventListener("input", (e) => seek((e.target.value / 1000) * state.total));
 $("speed").addEventListener("click", () => {
   state.speed = SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length];
-  const label = state.speed === 0.5 ? "½" : state.speed;
-  $("speed").textContent = label + "×";
+  $("speed").textContent = (state.speed === 0.5 ? "½" : state.speed) + "×";
   $("speed").setAttribute("aria-label", "Playback speed, " + state.speed + " times");
 });
 // Dragging the map during playback is the user taking the camera back.
@@ -426,7 +688,6 @@ map.on("dragstart", () => { state.follow = false; });
 document.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => {
   state.range = b.dataset.range;
   document.querySelectorAll("[data-range]").forEach((o) => o.setAttribute("aria-pressed", o === b));
-  $("custom").hidden = state.range !== "custom";
   if (state.range === "custom" && !$("from").value) {
     const iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
     $("from").value = iso(addDays(state.anchor, -6));
@@ -435,45 +696,27 @@ document.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("cli
   load();
 }));
 function step(dir) {
-  if (state.q || state.range === "custom") return;
+  if (state.range === "recent" || state.range === "custom") return;
   const a = state.anchor;
   state.anchor = state.range === "month" ? new Date(a.getFullYear(), a.getMonth() + dir, 1) : addDays(a, dir * (state.range === "week" ? 7 : 1));
   load();
 }
 $("prev").addEventListener("click", () => step(-1));
 $("next").addEventListener("click", () => step(1));
-$("from").addEventListener("change", load);
-$("to").addEventListener("change", load);
+$("from").addEventListener("change", () => load());
+$("to").addEventListener("change", () => load());
 
-let typing = 0;
-$("q").addEventListener("input", (e) => {
-  clearTimeout(typing);
-  typing = setTimeout(() => { state.q = e.target.value.trim(); load(); }, 250);
+$("expand").addEventListener("click", () => {
+  const open = $("side").toggleAttribute("data-open");
+  $("expand").setAttribute("aria-expanded", open);
 });
-
-$("summary").addEventListener("click", () => {
-  if (!phone.matches) return;
-  const open = $("stops").toggleAttribute("data-open");
-  $("summary").setAttribute("aria-expanded", open);
-});
-function layout() { $("summary").setAttribute("aria-expanded", !phone.matches || $("stops").hasAttribute("data-open")); }
-phone.addEventListener("change", layout);
-layout();
 
 document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, button, textarea")) return;
-  if (e.key === " ") { e.preventDefault(); state.playing ? pause() : play(); }
-  if (e.key === "ArrowLeft") step(-1);
-  if (e.key === "ArrowRight") step(1);
+  if (e.key === " " && !$("player").hidden) { e.preventDefault(); state.playing ? pause() : play(); }
+  if (e.key === "Escape") state.place ? closePlace() : closePlayer();
 });
 
-// Open on the most recent day that has a drive, which is what someone
-// checking the site usually wants, and is never an empty page.
-(async () => {
-  try {
-    const span = await (await fetch("api/span")).json();
-    if (span.last) state.anchor = startOfDay(new Date(span.last));
-    if (span.lat !== undefined) map.jumpTo({ center: [span.lon, span.lat], zoom: 11 });
-  } catch (err) { /* load() reports a failing connection */ }
-  load();
-})();
+refreshNow().then(() => load());
+// The car reports every 10 seconds while it moves.
+setInterval(refreshNow, 10000);
