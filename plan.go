@@ -154,9 +154,8 @@ func (a *api) handleSendNext(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSendAll serves POST /api/plan/send-all: every stop the car has not
-// reached goes to the car at once, each with its order in the route. Tesla
-// says the order "can be used to specify order of multiple stops" and no
-// more, so whether the car keeps all of them is for the driver to see. Only
+// reached goes to the car at once: the first replaces the car's route and
+// each later one is added to its end. Only
 // the first counts as sent: if the car kept just one, the rest still follow
 // as it parks at each.
 func (a *api) handleSendAll(w http.ResponseWriter, r *http.Request) {
@@ -173,7 +172,9 @@ func (a *api) handleSendAll(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		order++
-		if err := a.sendToCar(ctx, SendRequest{Lat: stops[i].Lat, Lon: stops[i].Lon, Order: order}); err != nil {
+		// Tesla's order is 1 to replace the route and 3 to add a stop to
+		// its end, so the first stop starts a new route and the rest follow.
+		if err := a.sendToCar(ctx, SendRequest{Lat: stops[i].Lat, Lon: stops[i].Lon, Order: min(2*order-1, 3)}); err != nil {
 			sendFailed(w, err)
 			return
 		}

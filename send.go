@@ -27,13 +27,14 @@ type SendRequest struct {
 	Lat     float64 `json:"lat"`
 	Lon     float64 `json:"lon"`
 	Address string  `json:"address"`
-	// Order, when set, is the stop's place in a route of several: the stop
-	// is sent by position with that order, without its address.
+	// Order, when set, is how the stop joins the car's route, in Tesla's
+	// numbering: 1 replaces the route, 2 puts the stop first, 3 adds it
+	// last. The stop is then sent by position, without its address.
 	Order int `json:"order,omitempty"`
 }
 
 func (r SendRequest) valid() bool {
-	return r.Lat >= -90 && r.Lat <= 90 && r.Lon >= -180 && r.Lon <= 180 && (r.Lat != 0 || r.Lon != 0) && len(r.Address) <= 200 && r.Order >= 0 && r.Order <= 50
+	return r.Lat >= -90 && r.Lat <= 90 && r.Lon >= -180 && r.Lon <= 180 && (r.Lat != 0 || r.Lon != 0) && len(r.Address) <= 200 && r.Order >= 0 && r.Order <= 3
 }
 
 // errNoSender means sending destinations is not configured.
