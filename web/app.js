@@ -990,9 +990,16 @@ function drawRoutes(drives) {
 
 function padding() {
   const side = $("side").getBoundingClientRect(), header = document.querySelector("header").getBoundingClientRect();
-  const player = $("player").hidden ? null : $("player").getBoundingClientRect();
-  if (phone.matches) return { top: header.bottom + 30, bottom: innerHeight - (player ? player.top : side.top) + 30, left: 40, right: 40 };
-  return { top: header.bottom + 50, bottom: (player ? innerHeight - player.top : 0) + 50, left: side.right + 50, right: 60 };
+  // Whatever lies along the bottom of the map: the player, the vehicle bar
+  // and, on a phone, the feed sheet. The topmost of them bounds the view.
+  const low = [$("player"), $("vitals")].filter((n) => !n.hidden && n.getClientRects().length).map((n) => n.getBoundingClientRect().top);
+  if (phone.matches) low.push(side.top);
+  // The first framing can come before the vehicle bar has its figures and
+  // shows; its place is kept all the same.
+  else if (!SHARED && $("vitals").hidden) low.push(innerHeight - 64);
+  const bottom = innerHeight - Math.min(innerHeight, ...low);
+  if (phone.matches) return { top: header.bottom + 30, bottom: bottom + 30, left: 40, right: 40 };
+  return { top: header.bottom + 50, bottom: bottom + 50, left: side.right + 50, right: 60 };
 }
 
 function fit(drives) {
