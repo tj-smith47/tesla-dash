@@ -311,10 +311,11 @@ async function load(quiet) {
   if (!quiet) {
     state.sel = null;
     closePlayer();
-    drawRoutes(drives);
+    drawRoutes(shown());
     placeCar();
-    if (state.range !== "recent") fit(drives);
-  } else if ($("player").hidden) { drawRoutes(drives); placeCar(); }
+    // A drive under way is framed with its destination instead.
+    if (!(state.range === "recent" && state.now && state.now.driving && state.now.dest)) fit(shown());
+  } else if ($("player").hidden) { drawRoutes(shown()); placeCar(); }
 }
 
 function render() {
@@ -945,6 +946,17 @@ function features(drives) {
   return out;
 }
 
+// The drives drawn when nothing is selected. A chosen day or range shows
+// all of its drives. The landing view shows the trip the car is out on, and
+// nothing but the car once it is back home.
+function shown() {
+  if (SHARED || state.range !== "recent") return state.drives;
+  const now = state.now;
+  if (!now || (now.home && !now.driving)) return [];
+  const { trips } = tripsOf(state.drives);
+  return trips[trips.length - 1] || [];
+}
+
 function drawRoutes(drives) {
   map.getSource("route").setData({ type: "FeatureCollection", features: features(drives) });
   map.getSource("done").setData(empty);
@@ -1371,7 +1383,7 @@ function closePlayer() {
   document.body.classList.remove("playing-open");
   state.sel = null;
   markLegs();
-  drawRoutes(state.drives);
+  drawRoutes(shown());
   placeCar();
 }
 $("close-player").addEventListener("click", closePlayer);
