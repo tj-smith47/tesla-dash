@@ -98,6 +98,9 @@ const (
 	stopGap = 5 * time.Minute
 	// Shorter movements are GPS drift or a shuffle in the driveway.
 	minDriveMeters = 150
+	// A movement shorter than this that ends where it began is the car
+	// being repositioned.
+	repositionMeters = mile / 2
 	// A drive that ends this close to a named place ended at that place.
 	placeRadiusMeters = 150
 	mile              = 1609.344
@@ -181,6 +184,11 @@ func newDrive(pts []Point, dests []Destination, counters []Counter, places []Pla
 		}
 	}
 	if d.Meters < minDriveMeters {
+		return Drive{}, false
+	}
+	// Turning the car around or moving it to the charger ends where it
+	// began: that is not a drive anywhere.
+	if d.Meters < repositionMeters && meters(first.Lat, first.Lon, last.Lat, last.Lon) <= placeRadiusMeters {
 		return Drive{}, false
 	}
 	d.From, d.To = endAt(places, first.Lat, first.Lon), endAt(places, last.Lat, last.Lon)

@@ -231,3 +231,16 @@ func TestSpreadKeepsEveryPointOfTheRoad(t *testing.T) {
 		t.Error("no road should give no points")
 	}
 }
+
+func TestTurningTheCarAroundIsNotADrive(t *testing.T) {
+	start := time.Date(2026, 12, 29, 18, 0, 0, 0, time.UTC)
+	// About 300 m up the street and back to the driveway.
+	loop := []Point{{T: start, Lat: 47.6000, Lon: -122.3300}, {T: start.Add(20 * time.Second), Lat: 47.6014, Lon: -122.3300}, {T: start.Add(40 * time.Second), Lat: 47.6027, Lon: -122.3300}, {T: start.Add(60 * time.Second), Lat: 47.6014, Lon: -122.3300}, {T: start.Add(80 * time.Second), Lat: 47.6001, Lon: -122.3300}}
+	if got := segment(loop, nil, nil, nil, nil); len(got) != 0 {
+		t.Errorf("a turnaround was recorded as %d drive(s)", len(got))
+	}
+	// The same distance one way is a real, short drive.
+	if got := segment(loop[:3], nil, nil, nil, nil); len(got) != 1 {
+		t.Errorf("a short one-way drive gave %d drives, want 1", len(got))
+	}
+}
