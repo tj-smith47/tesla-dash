@@ -378,8 +378,8 @@ function drawPlan(message, bad) {
   const left = p.filter((s) => !s.arrivedAt), current = left[0];
   $("totals").textContent = !p.length ? "No stops yet" : !left.length ? "Trip finished" : left.length + (left.length === 1 ? " stop to go" : " stops to go");
   list.replaceChildren();
-  const actions = el(`<div class="plan-actions"><button class="chip primary"></button><button class="chip">Free stalls near the car</button><button class="chip">Clear</button></div>`);
-  const [send, stalls, clear] = actions.children;
+  const actions = el(`<div class="plan-actions"><button class="chip primary"></button><button class="chip">Send whole trip</button><button class="chip">Free stalls near the car</button><button class="chip">Clear</button></div>`);
+  const [send, whole, stalls, clear] = actions.children;
   stalls.addEventListener("click", async () => {
     drawStatus("Asking Tesla");
     try {
@@ -402,6 +402,20 @@ function drawPlan(message, bad) {
   send.textContent = !current ? "Start trip" : current.sentAt ? "Send again" : p.some((s) => s.sentAt) ? "Send next stop" : "Start trip";
   send.disabled = !current;
   clear.disabled = !p.length;
+  whole.disabled = left.length < 2;
+  whole.title = "Send every stop to the car at once, in order";
+  whole.addEventListener("click", async () => {
+    whole.disabled = true;
+    drawStatus("Sending " + left.length + " stops to the car");
+    try {
+      const res = await fetch("api/plan/send-all", { method: "POST" });
+      if (!res.ok) throw new Error((await res.text()).trim() || res.status);
+      state.plan = await res.json();
+      drawPlan("Sent all " + left.length + " stops. If the car shows only one, the rest still follow as it parks.");
+    } catch (err) {
+      drawPlan(String(err.message || err).slice(0, 120), true);
+    }
+  });
   send.addEventListener("click", async () => {
     send.disabled = true;
     drawStatus("Sending to the car");
@@ -1528,7 +1542,11 @@ if (SHARED) load();
 else {
   refreshVitals();
   setInterval(refreshVitals, 60000);
-  refreshNow().then(() => load());
+  refreshNow().then(() => {
+    // Parked at home there is no trip to follow, so the car itself leads.
+    if (state.now && state.now.home && !state.now.driving) document.querySelector('.tabs [data-tab="car"]').click();
+    load();
+  });
   // The car reports its position every few seconds while it moves.
   setInterval(refreshNow, 10000);
 }

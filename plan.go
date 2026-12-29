@@ -138,6 +138,43 @@ func (a *api) handleSendNext(w http.ResponseWriter, r *http.Request) {
 	a.handlePlan(w, r)
 }
 
+// handleSendAll serves POST /api/plan/send-all: every stop the car has not
+// reached goes to the car at once, each with its order in the route. Tesla
+// says the order "can be used to specify order of multiple stops" and no
+// more, so whether the car keeps all of them is for the driver to see. Only
+// the first counts as sent: if the car kept just one, the rest still follow
+// as it parks at each.
+func (a *api) handleSendAll(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	stops, err := a.plan(ctx)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	order := 0
+	for i := range stops {
+		if stops[i].ArrivedAt != nil {
+			continue
+		}
+		order++
+		if err := a.sendToCar(ctx, SendRequest{Lat: stops[i].Lat, Lon: stops[i].Lon, Order: order}); err != nil {
+			sendFailed(w, err)
+			return
+		}
+		if order == 1 {
+			if _, err := a.db.Exec(ctx, `UPDATE plan_stops SET sent_at = now() WHERE id = $1`, stops[i].ID); err != nil {
+				http.Error(w, "database error", http.StatusInternalServerError)
+				return
+			}
+		}
+	}
+	if order == 0 {
+		http.Error(w, "The trip has no stops left", http.StatusConflict)
+		return
+	}
+	a.handlePlan(w, r)
+}
+
 // advancePlan runs when the car parks. If it parked at the stop it was sent
 // to, the stop is marked reached and the next one goes to the car.
 func (a *api) advancePlan(ctx context.Context, at position, alertURL string) {

@@ -148,6 +148,7 @@ func main() {
 	mux.HandleFunc("GET /api/plan/legs", a.handlePlanLegs)
 	mux.HandleFunc("PUT /api/plan", a.handleSavePlan)
 	mux.HandleFunc("POST /api/plan/send", a.handleSendNext)
+	mux.HandleFunc("POST /api/plan/send-all", a.handleSendAll)
 	mux.HandleFunc("GET /api/chargers", a.handleChargers)
 	// Superchargers near the car with their free stalls, and charging and
 	// climate control, both through the sender.

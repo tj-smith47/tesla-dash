@@ -27,10 +27,13 @@ type SendRequest struct {
 	Lat     float64 `json:"lat"`
 	Lon     float64 `json:"lon"`
 	Address string  `json:"address"`
+	// Order, when set, is the stop's place in a route of several: the stop
+	// is sent by position with that order, without its address.
+	Order int `json:"order,omitempty"`
 }
 
 func (r SendRequest) valid() bool {
-	return r.Lat >= -90 && r.Lat <= 90 && r.Lon >= -180 && r.Lon <= 180 && (r.Lat != 0 || r.Lon != 0) && len(r.Address) <= 200
+	return r.Lat >= -90 && r.Lat <= 90 && r.Lon >= -180 && r.Lon <= 180 && (r.Lat != 0 || r.Lon != 0) && len(r.Address) <= 200 && r.Order >= 0 && r.Order <= 50
 }
 
 // errNoSender means sending destinations is not configured.
@@ -208,8 +211,8 @@ type reply string
 func (r reply) Error() string { return string(r) }
 
 func (s *sender) send(ctx context.Context, req SendRequest) error {
-	command, body := "navigation_gps_request", map[string]any{"lat": req.Lat, "lon": req.Lon, "order": 1}
-	if req.Address != "" {
+	command, body := "navigation_gps_request", map[string]any{"lat": req.Lat, "lon": req.Lon, "order": max(req.Order, 1)}
+	if req.Address != "" && req.Order == 0 {
 		command = "navigation_request"
 		body = map[string]any{
 			"type":         "share_ext_content_raw",
