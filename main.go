@@ -159,6 +159,7 @@ func main() {
 	mux.HandleFunc("GET /api/plan/depart", a.handleDepart)
 	mux.HandleFunc("PUT /api/plan/depart", a.handleDepart)
 	mux.HandleFunc("GET /api/chargers", a.handleChargers)
+	mux.HandleFunc("GET /api/businesses", a.handleBusinesses)
 	// Superchargers near the car with their free stalls, and charging and
 	// climate control, both through the sender.
 	mux.HandleFunc("GET /api/nearby", a.pass(http.MethodGet, "/nearby", 65*time.Second))

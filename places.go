@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"unicode"
 )
@@ -120,4 +121,43 @@ func joined(parts ...string) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// businessSpan is the widest view, in degrees of longitude, that businesses
+// are drawn for. Wider than a neighborhood there are too many to read.
+const businessSpan = 0.08
+
+// handleBusinesses serves GET /api/businesses?bbox=west,south,east,north:
+// the businesses Overture is surest of inside a neighborhood-sized view,
+// for the map's businesses overlay.
+func (a *api) handleBusinesses(w http.ResponseWriter, r *http.Request) {
+	var box [4]float64
+	if n, _ := fmt.Sscanf(r.URL.Query().Get("bbox"), "%f,%f,%f,%f", &box[0], &box[1], &box[2], &box[3]); n != 4 {
+		http.Error(w, "bbox must be west,south,east,north", http.StatusBadRequest)
+		return
+	}
+	out := []Hit{}
+	if a.geo == nil || box[2]-box[0] > businessSpan || box[2] <= box[0] || box[3] <= box[1] {
+		writeJSON(w, out)
+		return
+	}
+	// Uncategorized entries are mostly home offices and duplicates.
+	rows, err := a.db.Query(r.Context(), `SELECT name, address, city, region, phone, website, category, lat, lon FROM businesses
+		WHERE lat BETWEEN $2 AND $4 AND lon BETWEEN $1 AND $3 AND category <> '' AND confidence >= $5
+		ORDER BY confidence DESC, id LIMIT 80`, box[0], box[1], box[2], box[3], placeConfidence)
+	if err != nil {
+		writeJSON(w, out)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h Hit
+		var address, city, region string
+		if rows.Scan(&h.Name, &address, &city, &region, &h.Phone, &h.Website, &h.Category, &h.Lat, &h.Lon) != nil {
+			break
+		}
+		h.Detail = joined(address, city, region)
+		out = append(out, h)
+	}
+	writeJSON(w, out)
 }

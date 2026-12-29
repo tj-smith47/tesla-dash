@@ -120,6 +120,8 @@ const state = {
   // Which overlays are drawn; the owner's choice is kept between visits.
   chargers: !SHARED && localStorage.getItem("layer.chargers") !== "off",
   vehicle: localStorage.getItem("layer.vehicle") !== "off",
+  // Off until asked for: the map stays clean by default.
+  businesses: !SHARED && localStorage.getItem("layer.businesses") === "on",
   playing: false,
   playSet: [],    // the drives the player runs over
   sel: null,      // the selected drive, when one is picked from the feed
@@ -534,6 +536,41 @@ async function loadChargers() {
 map.on("moveend", () => { if (state.chargers) loadChargers(); });
 ready.then(loadChargers);
 
+// Businesses in view, drawn by the map itself so labels that would overlap
+// are left out, the way any map thins its place names. Shown only zoomed in
+// to a neighborhood.
+let businessRequest = 0;
+async function loadBusinesses() {
+  const mine = ++businessRequest;
+  let found = [];
+  const b = map.getBounds();
+  if (state.businesses && b.getEast() - b.getWest() <= 0.08) {
+    try { found = await getJSON("api/businesses?bbox=" + [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(4)).join(",")); } catch (err) { found = []; }
+  }
+  if (mine !== businessRequest) return;
+  map.getSource("businesses").setData({ type: "FeatureCollection", features: found.map((h) => ({ type: "Feature", geometry: { type: "Point", coordinates: [h.lon, h.lat] }, properties: h })) });
+}
+ready.then(() => {
+  map.addSource("businesses", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({
+    id: "businesses", type: "symbol", source: "businesses",
+    layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 11, "text-anchor": "top", "text-offset": [0, 0.5], "text-max-width": 8, "text-optional": false, "icon-optional": true },
+    paint: { "text-color": "#b9c7e6", "text-halo-color": "#0a1020", "text-halo-width": 1.2 },
+  });
+  map.addLayer({ id: "business-dots", type: "circle", source: "businesses", paint: { "circle-radius": 3, "circle-color": "#8fb4ff", "circle-stroke-color": "#0a1020", "circle-stroke-width": 1 } }, "businesses");
+  for (const id of ["businesses", "business-dots"]) {
+    map.on("click", id, (e) => {
+      const h = e.features[0].properties;
+      drop.setLngLat([h.lon, h.lat]).addTo(map);
+      openPlace({ name: "", address: [h.name, h.detail].filter(Boolean).join(", "), lat: h.lat, lon: h.lon, saved: false, category: h.category, phone: h.phone, website: h.website });
+    });
+    map.on("mouseenter", id, () => { map.getCanvas().style.cursor = "pointer"; });
+    map.on("mouseleave", id, () => { map.getCanvas().style.cursor = ""; });
+  }
+  map.on("moveend", () => { if (state.businesses) loadBusinesses(); });
+  loadBusinesses();
+});
+
 // The layers button: each overlay can be shown or hidden.
 $("layers").addEventListener("click", () => {
   const open = $("layer-menu").hidden;
@@ -548,6 +585,7 @@ document.querySelectorAll("[data-layer]").forEach((b) => {
     localStorage.setItem("layer." + key, state[key] ? "on" : "off");
     b.setAttribute("aria-pressed", state[key]);
     if (key === "chargers") loadChargers();
+    else if (key === "businesses") loadBusinesses();
     else $("vitals").hidden = !state.vehicle || !$("vitals").children.length;
   });
 });
