@@ -294,7 +294,8 @@ body.playing-open .vitals { display: none; }
 @media (max-width: 760px) { .grip { display: none; } }
 .place-bar { display: flex; align-items: center; justify-content: space-between; }
 .place-bar .round { width: 32px; height: 32px; color: var(--dim); }
-.biz-pop .maplibregl-popup-content { padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; color: var(--text); max-height: 46vh; overflow-y: auto; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.biz-pop .maplibregl-popup-content { padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; color: var(--text); overflow: hidden; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.biz-pop [role="listbox"] { max-height: 46vh; overflow-y: auto; }
 .biz-pop .maplibregl-popup-tip { display: none; }
 .biz-pop .result span { color: var(--dim); font-size: 12px; }
 
