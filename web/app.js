@@ -834,9 +834,9 @@ async function renderCar() {
   const grid = el(`<div class="stats"></div>`);
   const show = (label, value, note, wide) => grid.append(stat(label, value ?? "No data", note, wide));
   show("Battery", num("BatteryLevel") != null ? Math.round(num("BatteryLevel")) + "%" : null, num("ChargeLimitSoc") != null ? "charges to " + Math.round(num("ChargeLimitSoc")) + "%" : "");
+  show("Parked drain", car.drainPerDay != null ? car.drainPerDay.toFixed(1) + "% a day" : "Not yet known", car.drainPerDay != null ? "last 7 days" : "needs 6 parked hours");
   show("Range", num("RatedRange") != null ? Math.round(num("RatedRange")) + " mi" : null);
   show("Odometer", num("Odometer") != null ? whole.format(num("Odometer")) + " mi" : null);
-  show("Parked drain", car.drainPerDay != null ? car.drainPerDay.toFixed(1) + "% a day" : "Not yet known", car.drainPerDay != null ? "last 7 days" : "needs 6 parked hours");
   show("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : null);
   show("Outside", num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) : null);
   // The car reports tire pressure in bar.
