@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-// The places table holds Overture Maps businesses, loaded by places/load.py.
+// The businesses table holds Overture Maps places, loaded by places/load.py.
 // It lists many that OpenStreetMap, which the geocoder searches, does not.
 // Until the first load the table is absent and these lookups find nothing.
 
@@ -72,7 +72,7 @@ func (g *geocoder) places(ctx context.Context, q string, near *[2]float64, view 
 	}
 	rows, err := g.db.Query(ctx, `SELECT name, address, city, region, phone, website, category, lat, lon,
 			lon BETWEEN $3 AND $5 AND lat BETWEEN $4 AND $6 AS shown
-		FROM places WHERE `+strings.Join(where, " AND ")+`
+		FROM businesses WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY shown DESC, (lat - $1) ^ 2 + ((lon - $2) * cos(radians($1))) ^ 2 LIMIT 12`, args...)
 	if err != nil {
 		return nil, nil
@@ -102,7 +102,7 @@ func (g *geocoder) businessAt(ctx context.Context, lat, lon float64) (string, bo
 	const reach = businessMeters / 111000.0
 	var name, address, city, region string
 	var plat, plon float64
-	err := g.db.QueryRow(ctx, `SELECT name, address, city, region, lat, lon FROM places
+	err := g.db.QueryRow(ctx, `SELECT name, address, city, region, lat, lon FROM businesses
 		WHERE lat BETWEEN $1::float8 - $3::float8 AND $1 + $3 AND lon BETWEEN $2::float8 - 2 * $3 AND $2 + 2 * $3 AND confidence >= $4
 		ORDER BY (lat - $1) ^ 2 + ((lon - $2) * cos(radians($1))) ^ 2 LIMIT 1`, lat, lon, reach, placeConfidence).Scan(&name, &address, &city, &region, &plat, &plon)
 	if err != nil || meters(lat, lon, plat, plon) > businessMeters {

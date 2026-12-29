@@ -61,33 +61,39 @@ def main():
     stamp = int(time.time())
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as db:
         db.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
-        db.execute("DROP TABLE IF EXISTS places_new")
-        db.execute("""CREATE TABLE places_new (
+        db.execute("DROP TABLE IF EXISTS businesses_new")
+        db.execute("""CREATE TABLE businesses_new (
             id text NOT NULL, name text NOT NULL, search text NOT NULL, category text NOT NULL,
             address text NOT NULL, city text NOT NULL, region text NOT NULL, phone text NOT NULL,
             website text NOT NULL, confidence real NOT NULL, lat double precision NOT NULL, lon double precision NOT NULL)""")
         total = 0
         for box in BOXES.split(";"):
             reader = core.record_batch_reader("place", tuple(float(v) for v in box.split(",")))
-            with db.cursor() as cur, cur.copy(f"COPY places_new ({', '.join(COLUMNS)}) FROM STDIN") as copy:
+            with db.cursor() as cur, cur.copy(f"COPY businesses_new ({', '.join(COLUMNS)}) FROM STDIN") as copy:
                 for batch in reader:
                     for row in rows(batch):
                         copy.write_row(row)
                         total += 1
             print(f"{box}: {total} places so far", flush=True)
         old = 0
-        if db.execute("SELECT to_regclass('places')").fetchone()[0]:
-            old = db.execute("SELECT count(*) FROM places").fetchone()[0]
+        # The table about to be replaced must be one this loader made. The
+        # site keeps the owner's saved places in a table of its own.
+        if db.execute("SELECT to_regclass('businesses')").fetchone()[0] and not db.execute(
+                "SELECT 1 FROM information_schema.columns WHERE table_name = 'businesses' AND column_name = 'search'").fetchone():
+            db.execute("DROP TABLE businesses_new")
+            sys.exit("a table named businesses exists that this loader did not make; leaving it alone")
+        if db.execute("SELECT to_regclass('businesses')").fetchone()[0]:
+            old = db.execute("SELECT count(*) FROM businesses").fetchone()[0]
         # A download that came back short must not replace a good table.
         if total == 0 or total < old // 2:
-            db.execute("DROP TABLE places_new")
+            db.execute("DROP TABLE businesses_new")
             sys.exit(f"loaded {total} places against {old} in use; keeping the old table")
-        db.execute(f"CREATE INDEX places_search_{stamp} ON places_new USING gin (search gin_trgm_ops)")
-        db.execute(f"CREATE INDEX places_at_{stamp} ON places_new (lat, lon)")
-        db.execute("ANALYZE places_new")
+        db.execute(f"CREATE INDEX businesses_search_{stamp} ON businesses_new USING gin (search gin_trgm_ops)")
+        db.execute(f"CREATE INDEX businesses_at_{stamp} ON businesses_new (lat, lon)")
+        db.execute("ANALYZE businesses_new")
         with db.transaction():
-            db.execute("DROP TABLE IF EXISTS places")
-            db.execute("ALTER TABLE places_new RENAME TO places")
+            db.execute("DROP TABLE IF EXISTS businesses")
+            db.execute("ALTER TABLE businesses_new RENAME TO businesses")
         print(f"{total} places in use (was {old})", flush=True)
 
 
