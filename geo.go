@@ -158,6 +158,21 @@ func (g *geocoder) reverse(ctx context.Context, lat, lon float64) (string, error
 	return label, err
 }
 
+// at returns the address at a position, from the stored ones when it has
+// been looked up before. Without a geocoder there is none.
+func (g *geocoder) at(ctx context.Context, lat, lon float64) string {
+	if g == nil {
+		return ""
+	}
+	a, b := cell(lat, lon)
+	var label string
+	if g.db.QueryRow(ctx, `SELECT label FROM addresses WHERE lat_e4 = $1 AND lon_e4 = $2`, a, b).Scan(&label) == nil {
+		return label
+	}
+	label, _ = g.reverse(ctx, lat, lon)
+	return label
+}
+
 // address fills in the addresses of where drives start and end. Lookups not
 // already stored are limited per call, so a first view of a long range stays
 // quick and the rest fill in on later views.

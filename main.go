@@ -97,6 +97,8 @@ func main() {
 	mux.HandleFunc("GET /api/drives", a.handleDrives)
 	mux.HandleFunc("GET /api/now", a.handleNow)
 	mux.HandleFunc("GET /api/visits", a.handleVisits)
+	mux.HandleFunc("GET /api/charges", a.handleCharges)
+	mux.HandleFunc("GET /api/car", a.handleCar)
 	mux.HandleFunc("GET /api/search", a.handleSearch)
 	mux.HandleFunc("GET /api/reverse", a.handleReverse)
 	mux.HandleFunc("GET /api/places", a.handlePlaces)

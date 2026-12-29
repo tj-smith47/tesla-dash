@@ -74,6 +74,13 @@ type Drive struct {
 	// Flags describe the stretch ending at the point: 1 estimated, 2 driven
 	// by the car.
 	Track [][4]float64 `json:"track"`
+	// The rest is known only for drives made while the car was reporting
+	// these readings. Speed is in mph, energy in kWh, temperature in °C.
+	MaxSpeed     *float64 `json:"maxSpeed,omitempty"`
+	BatteryStart *float64 `json:"batteryStart,omitempty"`
+	BatteryEnd   *float64 `json:"batteryEnd,omitempty"`
+	EnergyUsed   *float64 `json:"energyUsed,omitempty"`
+	OutsideTemp  *float64 `json:"outsideTemp,omitempty"`
 }
 
 const (

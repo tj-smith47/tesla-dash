@@ -68,6 +68,11 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .dot.driving { background: var(--self); box-shadow: 0 0 0 0 rgba(95, 242, 224, 0.6); animation: pulse 1.6s ease-out infinite; }
 .dot.parked { background: var(--blue); }
 
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.tabs button { flex: 1; height: 40px; min-width: 0; padding: 0 4px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--dim); font-weight: 500; }
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--blue); }
+[data-tab="car"] .ranges, [data-tab="car"] .datenav, [data-tab="car"] .custom { display: none !important; }
 .ranges { display: flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
 .ranges button { flex: 1; height: 36px; min-width: 0; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--dim); font-weight: 500; }
 .ranges button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
@@ -101,6 +106,25 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .stop-name { font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .self { color: var(--self); }
 .empty { padding: 8px; color: var(--dim); line-height: 1.5; }
+
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 4px; }
+.stat { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--row); border-radius: 4px; min-width: 0; }
+.stat b { font-family: "Space Grotesk", sans-serif; font-size: 20px; font-weight: 600; }
+.stat .dim { font-size: 12px; }
+.stat.wide { grid-column: 1 / -1; }
+.section { padding: 14px 8px 4px; }
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; padding: 4px; }
+.cal span { text-align: center; padding: 2px 0; }
+.cal button { position: relative; aspect-ratio: 1; min-height: 40px; border: 1px solid var(--line-soft); border-radius: 4px; background: none; font-size: 13px; overflow: hidden; }
+.cal button i { position: absolute; inset: 0; background: var(--blue); }
+.cal button b { position: relative; font-weight: 500; }
+.cal button:hover { border-color: var(--blue); }
+.tires { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; font-size: 15px; font-weight: 500; }
+.tires span { display: flex; justify-content: space-between; gap: 8px; }
+.tires .dim { font-weight: 400; }
+.drive-stats { order: 6; flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 2px 6px 4px; }
+.drive-stats span { display: flex; flex-direction: column; gap: 2px; font-size: 15px; font-weight: 500; }
+.drive-stats .mono { font-size: 10px; font-weight: 400; }
 
 .back { align-self: flex-start; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px 0 6px; background: none; border: 0; border-radius: 4px; color: var(--dim); }
 .back:hover { color: var(--text); }
@@ -157,8 +181,8 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
   .now-title { font-size: 16px; }
   .chev { display: grid; }
   .side[data-open] .chev { transform: rotate(180deg); }
-  #feed-view .ranges, #feed-view .datenav, #feed-view .custom, #feed-view .list { display: none; }
-  .side[data-open] #feed-view .ranges, .side[data-open] #feed-view .list { display: flex; }
+  #feed-view .tabs, #feed-view .ranges, #feed-view .datenav, #feed-view .custom, #feed-view .list { display: none; }
+  .side[data-open] #feed-view .tabs, .side[data-open] #feed-view .ranges, .side[data-open] #feed-view .list { display: flex; }
   .side[data-open] #feed-view .datenav:not([hidden]), .side[data-open] #feed-view .custom:not([hidden]) { display: flex; }
   .list { max-height: 34vh; }
   .summary h2 { font-size: 17px; }

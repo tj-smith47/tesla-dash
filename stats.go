@@ -1,0 +1,274 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"sort"
+	"time"
+)
+
+// sample is one numeric reading.
+type sample struct {
+	T time.Time
+	V float64
+}
+
+// series loads the numeric readings of fields between from and to, oldest
+// first, with the last reading of each before from so the value at the
+// start of the range is known.
+func (a *api) series(ctx context.Context, from, to time.Time, fields ...string) (map[string][]sample, error) {
+	rows, err := a.db.Query(ctx, `
+		SELECT ts, field, value FROM readings
+		WHERE ts >= $1 AND ts < $2 AND field = ANY($3) AND jsonb_typeof(value) = 'number'
+		UNION ALL
+		(SELECT DISTINCT ON (field) ts, field, value FROM readings
+		 WHERE ts < $1 AND field = ANY($3) AND jsonb_typeof(value) = 'number' ORDER BY field, ts DESC)
+		ORDER BY ts`, from, to, fields)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]sample{}
+	for rows.Next() {
+		var (
+			s     sample
+			field string
+		)
+		if err := rows.Scan(&s.T, &field, &s.V); err != nil {
+			return nil, err
+		}
+		out[field] = append(out[field], s)
+	}
+	return out, rows.Err()
+}
+
+// valueAt is the last reading at or before t.
+func valueAt(s []sample, t time.Time) *float64 {
+	i := sort.Search(len(s), func(i int) bool { return s[i].T.After(t) })
+	if i == 0 {
+		return nil
+	}
+	return &s[i-1].V
+}
+
+// peak is the largest reading between from and to.
+func peak(s []sample, from, to time.Time) *float64 {
+	var out *float64
+	for i := range s {
+		if !s[i].T.Before(from) && !s[i].T.After(to) && (out == nil || s[i].V > *out) {
+			out = &s[i].V
+		}
+	}
+	return out
+}
+
+// detail fills in a drive's speed, battery, energy and temperature.
+func (d *Drive) detail(r map[string][]sample) {
+	d.MaxSpeed = peak(r["VehicleSpeed"], d.Start, d.End)
+	d.BatteryStart, d.BatteryEnd = valueAt(r["BatteryLevel"], d.Start), valueAt(r["BatteryLevel"], d.End)
+	d.OutsideTemp = valueAt(r["OutsideTemp"], d.End)
+	if before, after := valueAt(r["EnergyRemaining"], d.Start), valueAt(r["EnergyRemaining"], d.End); before != nil && after != nil && *before > *after {
+		used := *before - *after
+		d.EnergyUsed = &used
+	}
+}
+
+// Charge is one charging session.
+type Charge struct {
+	Start time.Time `json:"start"`
+	// End is nil while the car is still charging.
+	End   *time.Time `json:"end"`
+	Place End        `json:"place"`
+	// Added is the energy that went in, in kWh, and Power the highest rate
+	// seen, in kW.
+	Added        float64  `json:"added"`
+	Power        float64  `json:"power"`
+	Fast         bool     `json:"fast"`
+	BatteryStart *float64 `json:"batteryStart,omitempty"`
+	BatteryEnd   *float64 `json:"batteryEnd,omitempty"`
+}
+
+// stateChange is a change of the car's charging state.
+type stateChange struct {
+	T        time.Time
+	Charging bool
+}
+
+// charges turns charging-state changes into sessions. A session runs from
+// the first charging state to the next state that is not charging.
+func charges(states []stateChange, r map[string][]sample) []Charge {
+	out := []Charge{}
+	var open *Charge
+	finish := func(end time.Time, ended bool) {
+		last := end
+		ac, dc := peak(r["ACChargingEnergyIn"], open.Start, last), peak(r["DCChargingEnergyIn"], open.Start, last)
+		if ac != nil {
+			open.Added = *ac
+		}
+		if dc != nil && *dc > open.Added {
+			open.Added, open.Fast = *dc, true
+		}
+		for _, field := range []string{"ACChargingPower", "DCChargingPower"} {
+			if p := peak(r[field], open.Start, last); p != nil && *p > open.Power {
+				open.Power = *p
+			}
+		}
+		open.BatteryStart, open.BatteryEnd = valueAt(r["BatteryLevel"], open.Start), valueAt(r["BatteryLevel"], last)
+		if ended {
+			open.End = &end
+		}
+		out = append(out, *open)
+		open = nil
+	}
+	for _, s := range states {
+		switch {
+		case s.Charging && open == nil:
+			open = &Charge{Start: s.T}
+		case !s.Charging && open != nil:
+			finish(s.T, true)
+		}
+	}
+	if open != nil {
+		finish(time.Now(), false)
+	}
+	return out
+}
+
+func (a *api) charges(ctx context.Context, from, to time.Time) ([]Charge, error) {
+	rows, err := a.db.Query(ctx, `
+		SELECT ts, value FROM readings WHERE field = 'DetailedChargeState' AND ts >= $1 AND ts < $2
+		UNION ALL
+		(SELECT ts, value FROM readings WHERE field = 'DetailedChargeState' AND ts < $1 ORDER BY ts DESC LIMIT 1)
+		ORDER BY ts`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var states []stateChange
+	for rows.Next() {
+		var (
+			ts  time.Time
+			raw []byte
+		)
+		if err := rows.Scan(&ts, &raw); err != nil {
+			return nil, err
+		}
+		var state string
+		json.Unmarshal(raw, &state)
+		states = append(states, stateChange{T: ts, Charging: state == "DetailedChargeStateCharging" || state == "DetailedChargeStateStarting"})
+	}
+	if err := rows.Err(); err != nil || len(states) == 0 {
+		return []Charge{}, err
+	}
+	r, err := a.series(ctx, states[0].T, to, "ACChargingEnergyIn", "DCChargingEnergyIn", "ACChargingPower", "DCChargingPower", "BatteryLevel")
+	if err != nil {
+		return nil, err
+	}
+	out := charges(states, r)
+	places, _ := a.places(ctx)
+	for i := range out {
+		var raw []byte
+		// A charging car is parked, so its last position before the session is
+		// where it charged.
+		if a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'Location' AND jsonb_typeof(value) = 'object' AND ts <= $1 ORDER BY ts DESC LIMIT 1`, out[i].Start).Scan(&raw) != nil {
+			continue
+		}
+		if p, ok := parsePosition(raw); ok {
+			out[i].Place = End{Name: placeName(places, p.Lat, p.Lon), Address: a.geo.at(ctx, p.Lat, p.Lon), Lat: p.Lat, Lon: p.Lon}
+		}
+	}
+	return out, nil
+}
+
+// handleCharges serves GET /api/charges?from=&to=.
+func (a *api) handleCharges(w http.ResponseWriter, r *http.Request) {
+	from, to, ok := timeRange(w, r)
+	if !ok {
+		return
+	}
+	out, err := a.charges(r.Context(), from, to)
+	if err != nil {
+		http.Error(w, "could not load charging sessions", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, out)
+}
+
+// Car is the car's latest readings. A reading the car has not sent is left
+// out. Units are the car's own: percent, miles, bar, °C.
+type Car struct {
+	Readings map[string]json.RawMessage `json:"readings"`
+	// At is when the newest of them arrived.
+	At *time.Time `json:"at"`
+	// DrainPerDay is the share of the battery lost per day while parked and
+	// not charging over the last week, in percent; nil when the car has not
+	// been parked long enough to tell.
+	DrainPerDay *float64 `json:"drainPerDay"`
+}
+
+var carFields = []string{"BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge"}
+
+// handleCar serves GET /api/car.
+func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	car := Car{Readings: map[string]json.RawMessage{}}
+	rows, err := a.db.Query(ctx, `SELECT DISTINCT ON (field) field, ts, value FROM readings WHERE field = ANY($1) AND jsonb_typeof(value) <> 'null' ORDER BY field, ts DESC`, carFields)
+	if err != nil {
+		http.Error(w, "could not load the car's readings", http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			field string
+			ts    time.Time
+			raw   []byte
+		)
+		if rows.Scan(&field, &ts, &raw) != nil {
+			continue
+		}
+		car.Readings[field] = raw
+		if car.At == nil || ts.After(*car.At) {
+			car.At = &ts
+		}
+	}
+	now := time.Now()
+	week := now.AddDate(0, 0, -7)
+	drives, err1 := a.drives(ctx, week, now)
+	sessions, err2 := a.charges(ctx, week, now)
+	battery, err3 := a.series(ctx, week, now, "BatteryLevel")
+	if err1 == nil && err2 == nil && err3 == nil {
+		car.DrainPerDay = drain(drives, sessions, battery["BatteryLevel"], now)
+	}
+	writeJSON(w, car)
+}
+
+// drain is the battery lost per day across the stretches the car sat parked
+// without charging. Less than six parked hours in total says too little.
+func drain(drives []Drive, sessions []Charge, battery []sample, now time.Time) *float64 {
+	var lost, hours float64
+	for i, d := range drives {
+		until := now
+		if i+1 < len(drives) {
+			until = drives[i+1].Start
+		}
+		charged := false
+		for _, c := range sessions {
+			if c.Start.Before(until) && (c.End == nil || c.End.After(d.End)) {
+				charged = true
+			}
+		}
+		before, after := valueAt(battery, d.End), valueAt(battery, until)
+		if charged || before == nil || after == nil || *after > *before {
+			continue
+		}
+		lost += *before - *after
+		hours += until.Sub(d.End).Hours()
+	}
+	if hours < 6 {
+		return nil
+	}
+	perDay := lost / hours * 24
+	return &perDay
+}

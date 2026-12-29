@@ -97,7 +97,10 @@ let pins = [];
 const state = {
   range: "recent",
   anchor: startOfDay(new Date()),
+  tab: "activity",
   drives: [],     // every drive in the shown range, oldest first
+  charges: [],    // charging sessions in the shown range
+  car: null,      // the car's latest readings
   playing: false,
   playSet: [],    // the drives the player runs over
   sel: null,      // the selected drive, when one is picked from the feed
@@ -174,6 +177,13 @@ function apart(a, b) {
   return 12742000 * Math.asin(Math.sqrt(h));
 }
 function estimated(d) { return d.track.some((p) => p[3] & 1); }
+// The share the car drove itself, over drives it actually reported: an
+// estimated route says nothing about who was driving.
+function selfShare(drives) {
+  const known = drives.filter((d) => !estimated(d));
+  const m = known.reduce((s, d) => s + d.meters, 0);
+  return m ? { share: Math.round((known.reduce((s, d) => s + d.selfDrivenMeters, 0) / m) * 100), meters: known.reduce((s, d) => s + d.selfDrivenMeters, 0) } : { share: 0, meters: 0 };
+}
 
 async function getJSON(url, options) {
   const res = await fetch(url, options);
@@ -222,9 +232,11 @@ async function load(quiet) {
   $("datelabel").textContent = rangeLabel();
   $("datenav").hidden = state.range === "recent" || state.range === "custom";
   $("custom").hidden = state.range !== "custom";
-  let drives;
+  let drives, sessions;
+  const range = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
   try {
-    drives = await getJSON("api/drives?" + new URLSearchParams({ from: from.toISOString(), to: to.toISOString() }));
+    // The charging log is extra: the drives still show if it fails.
+    [drives, sessions] = await Promise.all([getJSON("api/drives?" + range), getJSON("api/charges?" + range).catch(() => [])]);
   } catch (err) {
     if (mine === request && !quiet) {
       $("count").textContent = "Could not load";
@@ -236,8 +248,9 @@ async function load(quiet) {
   // A slower, older request must not overwrite a newer one.
   if (mine !== request) return;
   state.drives = drives;
+  state.charges = sessions;
   await ready;
-  renderFeed();
+  render();
   if (!quiet) {
     state.sel = null;
     closePlayer();
@@ -260,12 +273,152 @@ function stops() {
   return out;
 }
 
+function render() {
+  $("feed-view").dataset.tab = state.tab;
+  $("play-all").hidden = true;
+  $("list").replaceChildren();
+  ({ activity: renderFeed, charging: renderCharges, totals: renderTotals, car: renderCar })[state.tab]();
+}
+document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => {
+  state.tab = b.dataset.tab;
+  document.querySelectorAll(".tabs [data-tab]").forEach((o) => o.setAttribute("aria-pressed", o === b));
+  render();
+}));
+
+function stat(label, value, note, wide) {
+  const node = el(`<div class="stat${wide ? " wide" : ""}"><span class="mono dim"></span><b></b><span class="dim"></span></div>`);
+  node.children[0].textContent = label;
+  node.children[1].textContent = value;
+  node.children[2].textContent = note || "";
+  return node;
+}
+const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+function kwh(v) { return (v < 10 ? v.toFixed(1) : whole.format(v)) + " kWh"; }
+function fahrenheit(c) { return Math.round(c * 9 / 5 + 32) + "°F"; }
+// Energy per mile over the drives whose energy use is known.
+function efficiency(drives) {
+  const known = drives.filter((d) => d.energyUsed && d.meters > 800);
+  const m = known.reduce((s, d) => s + d.meters, 0);
+  return m ? Math.round(known.reduce((s, d) => s + d.energyUsed, 0) * 1000 / (m / 1609.344)) + " Wh/mi" : "";
+}
+
+function renderCharges() {
+  const c = state.charges, list = $("list");
+  $("count").textContent = c.length ? c.length + (c.length === 1 ? " charge" : " charges") : "No charging";
+  $("totals").textContent = c.length ? kwh(c.reduce((s, x) => s + x.added, 0)) + " added" : "Nothing recorded in this range";
+  let lastDay = "";
+  for (const x of [...c].reverse()) {
+    const start = new Date(x.start), end = x.end ? new Date(x.end) : null;
+    if (dayLabel(start) !== lastDay) list.append(el(`<div class="day mono dim">${(lastDay = dayLabel(start))}</div>`));
+    const row = el(`<button class="stop"><span class="marker"><i></i></span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span><span class="mono dim"></span></span></button>`);
+    const lines = row.querySelectorAll(".stop-main span");
+    lines[0].textContent = x.place.lat ? title(x.place) : "Unknown place";
+    lines[1].textContent = fmtTime.format(start) + (end ? " – " + fmtTime.format(end) + " · " + duration((end - start) / 1000) : " · charging now");
+    lines[2].textContent = ["+" + kwh(x.added), x.batteryStart != null && x.batteryEnd != null ? Math.round(x.batteryStart) + "% → " + Math.round(x.batteryEnd) + "%" : "", x.power ? (x.fast ? "fast · " : "") + Math.round(x.power) + " kW" : ""].filter(Boolean).join(" · ");
+    if (x.place.lat) row.addEventListener("click", () => openPlace(x.place));
+    list.append(row);
+  }
+  if (!c.length) list.append(el(`<p class="empty">Charging sessions appear here from the car's next charge on.</p>`));
+}
+
+function renderTotals() {
+  const d = state.drives, c = state.charges, list = $("list");
+  const total = d.reduce((s, x) => s + x.meters, 0), self = selfShare(d);
+  const used = d.reduce((s, x) => s + (x.energyUsed || 0), 0);
+  $("count").textContent = "Totals";
+  $("totals").textContent = state.range === "recent" ? "Last " + RECENT_DAYS + " days" : rangeLabel();
+  const grid = el(`<div class="stats"></div>`);
+  grid.append(
+    stat("Distance", miles(total), d.length + (d.length === 1 ? " drive" : " drives")),
+    stat("Driving time", d.length ? duration(d.reduce((s, x) => s + seconds(x), 0)) : "0 min"),
+    stat("Self-driven", self.share + "%", self.meters ? miles(self.meters) + " of recorded driving" : ""),
+    stat("Energy used", used ? kwh(used) : "No data", efficiency(d)),
+    stat("Charged", c.length ? kwh(c.reduce((s, x) => s + x.added, 0)) : "0 kWh", c.length + (c.length === 1 ? " session" : " sessions")),
+  );
+  list.append(grid);
+
+  // Arrivals grouped by spot, most visited first.
+  const spots = [];
+  for (const x of d) {
+    const spot = spots.find((o) => apart(o.end, x.to) <= NEAR_METERS);
+    if (spot) spot.n++; else spots.push({ end: x.to, n: 1 });
+  }
+  if (spots.length) list.append(el(`<div class="section mono dim">Most visited</div>`));
+  for (const spot of spots.sort((a, b) => b.n - a.n).slice(0, 5)) {
+    const row = el(`<button class="stop"><span class="marker"><i></i></span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></button>`);
+    row.querySelector(".stop-name").textContent = title(spot.end);
+    row.querySelector(".mono").textContent = spot.n + (spot.n === 1 ? " visit" : " visits");
+    row.addEventListener("click", () => openPlace(spot.end));
+    list.append(row);
+  }
+
+  if (state.range === "day") return;
+  const [from, to] = bounds();
+  const perDay = new Map();
+  for (const x of d) {
+    const key = +startOfDay(new Date(x.start)), day = perDay.get(key) || { meters: 0, n: 0 };
+    perDay.set(key, { meters: day.meters + x.meters, n: day.n + 1 });
+  }
+  const most = Math.max(1, ...[...perDay.values()].map((v) => v.meters));
+  const cal = el(`<div class="cal"></div>`);
+  for (const letter of "SMTWTFS") cal.append(el(`<span class="mono dim" aria-hidden="true">${letter}</span>`));
+  for (let i = 0; i < from.getDay(); i++) cal.append(el(`<span></span>`));
+  for (let day = from; day < to; day = addDays(day, 1)) {
+    const v = perDay.get(+day), cell = el(`<button><i></i><b>${day.getDate()}</b></button>`), when = day;
+    cell.firstChild.style.opacity = v ? 0.15 + 0.6 * (v.meters / most) : 0;
+    cell.setAttribute("aria-label", fmtShort.format(day) + ": " + (v ? miles(v.meters) + ", " + v.n + (v.n === 1 ? " drive" : " drives") : "no drives"));
+    cell.title = cell.getAttribute("aria-label");
+    cell.addEventListener("click", () => {
+      state.anchor = when;
+      state.tab = "activity";
+      document.querySelectorAll(".tabs [data-tab]").forEach((o) => o.setAttribute("aria-pressed", o.dataset.tab === "activity"));
+      document.querySelector('[data-range="day"]').click();
+    });
+    cal.append(cell);
+  }
+  list.append(el(`<div class="section mono dim">By day</div>`), cal);
+}
+
+async function renderCar() {
+  const list = $("list");
+  $("count").textContent = "Car";
+  $("totals").textContent = "Loading";
+  let car;
+  try { car = await getJSON("api/car"); } catch (err) { $("totals").textContent = "Could not load"; return; }
+  if (state.tab !== "car") return;
+  const r = {};
+  for (const [k, v] of Object.entries(car.readings)) r[k] = v;
+  const num = (k) => (typeof r[k] === "number" ? r[k] : null);
+  const at = car.at ? new Date(car.at) : null;
+  $("totals").textContent = at ? "As of " + dayLabel(at) + " " + fmtTime.format(at) : "No readings yet";
+  const grid = el(`<div class="stats"></div>`);
+  const show = (label, value, note, wide) => grid.append(stat(label, value ?? "No data", note, wide));
+  show("Battery", num("BatteryLevel") != null ? Math.round(num("BatteryLevel")) + "%" : null, num("ChargeLimitSoc") != null ? "charges to " + Math.round(num("ChargeLimitSoc")) + "%" : "");
+  show("Range", num("RatedRange") != null ? Math.round(num("RatedRange")) + " mi" : null);
+  show("Odometer", num("Odometer") != null ? whole.format(num("Odometer")) + " mi" : null);
+  show("Parked drain", car.drainPerDay != null ? car.drainPerDay.toFixed(1) + "% a day" : "Not yet known", car.drainPerDay != null ? "last 7 days" : "needs 6 parked hours");
+  show("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : null);
+  show("Outside", num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) : null);
+  // The car reports tire pressure in bar.
+  const psi = (k) => (num(k) != null ? Math.round(num(k) * 14.5038) + " psi" : "No data");
+  const tires = el(`<div class="stat wide"><span class="mono dim">Tires</span><div class="tires"></div></div>`);
+  for (const [label, k] of [["Front left", "Fl"], ["Front right", "Fr"], ["Rear left", "Rl"], ["Rear right", "Rr"]]) {
+    const cell = el(`<span><span class="dim"></span><span></span></span>`);
+    cell.children[0].textContent = label;
+    cell.children[1].textContent = psi("TpmsPressure" + k);
+    tires.lastChild.append(cell);
+  }
+  grid.append(tires);
+  show("Software", typeof r.Version === "string" && r.Version ? r.Version : null, "", true);
+  list.replaceChildren(grid);
+}
+
 function renderFeed() {
   const d = state.drives;
-  const total = d.reduce((s, x) => s + x.meters, 0), self = d.reduce((s, x) => s + x.selfDrivenMeters, 0);
+  const total = d.reduce((s, x) => s + x.meters, 0), self = selfShare(d);
   $("count").textContent = d.length ? d.length + (d.length === 1 ? " drive" : " drives") : "No drives";
   $("totals").textContent = d.length
-    ? miles(total) + " · " + duration(d.reduce((s, x) => s + seconds(x), 0)) + (self > 0 ? " · " + Math.round((self / total) * 100) + "% self-driven" : "")
+    ? miles(total) + " · " + duration(d.reduce((s, x) => s + seconds(x), 0)) + (self.share > 0 ? " · " + self.share + "% self-driven" : "")
     : state.range === "recent" ? "Nothing in the last " + RECENT_DAYS + " days" : "Nothing recorded in this range";
   $("play-all").hidden = !d.length;
 
@@ -280,8 +433,11 @@ function renderFeed() {
   for (const s of stops()) {
     heading(s.arrive || s.leave);
     const here = s.last && !s.leave && state.now && !state.now.driving;
+    // The newest drive is still under way while the car reports driving.
+    const underWay = s.last && state.now && state.now.driving;
     let when;
-    if (!s.arrive) when = "Left " + fmtTime.format(s.leave);
+    if (underWay) when = "On the way now";
+    else if (!s.arrive) when = "Left " + fmtTime.format(s.leave);
     else if (!s.leave) when = "Arrived " + fmtTime.format(s.arrive) + (here ? " · here now" : "");
     else when = fmtTime.format(s.arrive) + " – " + fmtTime.format(s.leave) + " · " + duration((s.leave - s.arrive) / 1000);
     const row = el(`<button class="stop${here ? " here" : ""}"><span class="marker"><i></i></span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></button>`);
@@ -560,6 +716,7 @@ function openPlayer(drives) {
   $("player").hidden = false;
   document.body.classList.add("playing-open");
   drawRoutes(drives);
+  showDriveStats(drives.length === 1 ? drives[0] : null);
   $("ticks").replaceChildren(...drives.map((d) => {
     const s = document.createElement("span");
     s.style.left = (state.total ? (d.endAt / state.total) * 100 : 0) + "%";
@@ -567,6 +724,31 @@ function openPlayer(drives) {
   }));
   fit(drives);
   seek(0);
+}
+
+// The figures for one drive, shown under the timeline.
+function showDriveStats(d) {
+  const box = $("drive-stats");
+  box.hidden = !d;
+  if (!d) return;
+  const mi = d.meters / 1609.344, hours = seconds(d) / 3600;
+  const items = [
+    ["Distance", miles(d.meters)],
+    ["Time", duration(seconds(d))],
+    ["Average", hours ? Math.round(mi / hours) + " mph" : ""],
+    ["Top speed", d.maxSpeed != null ? Math.round(d.maxSpeed) + " mph" : ""],
+    ["Energy", d.energyUsed ? kwh(d.energyUsed) : ""],
+    ["Efficiency", efficiency([d])],
+    ["Battery", d.batteryStart != null && d.batteryEnd != null ? Math.round(d.batteryStart) + "% → " + Math.round(d.batteryEnd) + "%" : ""],
+    ["Outside", d.outsideTemp != null ? fahrenheit(d.outsideTemp) : ""],
+    ["Self-driven", d.selfDrivenMeters ? Math.round((d.selfDrivenMeters / d.meters) * 100) + "%" : ""],
+  ].filter(([, v]) => v);
+  box.replaceChildren(...items.map(([label, value]) => {
+    const item = el(`<span><span class="mono dim"></span><span></span></span>`);
+    item.children[0].textContent = label;
+    item.children[1].textContent = value;
+    return item;
+  }));
 }
 
 function closePlayer() {

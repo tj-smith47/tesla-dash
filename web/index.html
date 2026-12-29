@@ -39,7 +39,13 @@
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9" cy="9" r="5"/><path d="M9 1 V4 M9 14 V17 M1 9 H4 M14 9 H17" stroke-linecap="round"/></svg>
     </button>
 
-    <div id="feed-view">
+    <div id="feed-view" data-tab="activity">
+      <div class="tabs" role="group" aria-label="View">
+        <button data-tab="activity" aria-pressed="true">Activity</button>
+        <button data-tab="charging" aria-pressed="false">Charging</button>
+        <button data-tab="totals" aria-pressed="false">Totals</button>
+        <button data-tab="car" aria-pressed="false">Car</button>
+      </div>
       <div class="ranges" role="group" aria-label="Time range">
         <button data-range="recent" aria-pressed="true">Recent</button>
         <button data-range="day" aria-pressed="false">Day</button>
@@ -102,6 +108,7 @@
     </div>
     <button id="speed" class="speed" aria-label="Playback speed, 1 times">1×</button>
     <button id="close-player" class="icon" aria-label="Close playback"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3 L13 13 M13 3 L3 13"/></svg></button>
+    <div class="drive-stats" id="drive-stats" hidden></div>
   </div>
 </div>
 

@@ -124,7 +124,33 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 	}
 	drives := segment(points, gears, dests, counters, places)
 	a.geo.address(ctx, drives)
+	if len(drives) > 0 {
+		readings, err := a.series(ctx, drives[0].Start, drives[len(drives)-1].End.Add(time.Second), "VehicleSpeed", "BatteryLevel", "EnergyRemaining", "OutsideTemp")
+		if err != nil {
+			return nil, err
+		}
+		for i := range drives {
+			drives[i].detail(readings)
+		}
+	}
 	return drives, nil
+}
+
+// timeRange reads from and to, RFC 3339 instants. Without them the range
+// is the whole history.
+func timeRange(w http.ResponseWriter, r *http.Request) (from, to time.Time, ok bool) {
+	from, to = time.Unix(0, 0), time.Now().Add(time.Hour)
+	for name, dst := range map[string]*time.Time{"from": &from, "to": &to} {
+		if v := r.URL.Query().Get(name); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				http.Error(w, name+" must be an RFC 3339 time, like 2026-12-29T00:00:00-08:00", http.StatusBadRequest)
+				return from, to, false
+			}
+			*dst = t
+		}
+	}
+	return from, to, true
 }
 
 // handleDrives serves GET /api/drives?from=&to=&q=. from and to are RFC 3339
@@ -132,16 +158,9 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 // search wants.
 func (a *api) handleDrives(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	from, to := time.Unix(0, 0), time.Now().Add(time.Hour)
-	for name, dst := range map[string]*time.Time{"from": &from, "to": &to} {
-		if v := q.Get(name); v != "" {
-			t, err := time.Parse(time.RFC3339, v)
-			if err != nil {
-				http.Error(w, name+" must be an RFC 3339 time, like 2026-12-29T00:00:00-08:00", http.StatusBadRequest)
-				return
-			}
-			*dst = t
-		}
+	from, to, ok := timeRange(w, r)
+	if !ok {
+		return
 	}
 	drives, err := a.drives(r.Context(), from, to)
 	if err != nil {
@@ -203,15 +222,8 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	}
 	places, _ := a.places(ctx)
 	now.Name = placeName(places, p.Lat, p.Lon)
-	if a.geo != nil && !now.Driving {
-		if known, err := a.geo.known(ctx); err == nil {
-			c1, c2 := cell(p.Lat, p.Lon)
-			label, ok := known[[2]int{c1, c2}]
-			if !ok {
-				label, _ = a.geo.reverse(ctx, p.Lat, p.Lon)
-			}
-			now.Address = label
-		}
+	if !now.Driving {
+		now.Address = a.geo.at(ctx, p.Lat, p.Lon)
 	}
 	writeJSON(w, now)
 }
@@ -356,10 +368,6 @@ func (a *api) handleReverse(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	address := ""
-	if a.geo != nil {
-		address, _ = a.geo.reverse(r.Context(), lat, lon)
-	}
 	places, _ := a.places(r.Context())
-	writeJSON(w, End{Name: placeName(places, lat, lon), Address: address, Lat: lat, Lon: lon})
+	writeJSON(w, End{Name: placeName(places, lat, lon), Address: a.geo.at(r.Context(), lat, lon), Lat: lat, Lon: lon})
 }
