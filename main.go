@@ -85,6 +85,8 @@ func main() {
 		os.Exit(1)
 	}
 
+	coverHistory(ctx, db, maps)
+
 	client := subscribe(ctx, db, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
 	defer client.Disconnect(250)
 
@@ -166,4 +168,25 @@ func subscribe(ctx context.Context, db *pgxpool.Pool, maps *tiles, url, user, pa
 	client := mqtt.NewClient(opts)
 	client.Connect()
 	return client
+}
+
+// coverHistory asks for street-level tiles everywhere the car has already
+// been, so a new or emptied tiles directory fills itself in.
+func coverHistory(ctx context.Context, db *pgxpool.Pool, maps *tiles) {
+	rows, err := db.Query(ctx, `
+		SELECT DISTINCT floor((value->>'latitude')::float8), floor((value->>'longitude')::float8)
+		FROM readings
+		WHERE field IN ('Location', 'DestinationLocation') AND jsonb_typeof(value) = 'object'`)
+	if err != nil {
+		slog.Error("list visited areas", "err", err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var lat, lon *float64
+		if rows.Scan(&lat, &lon) == nil && lat != nil && lon != nil && (*lat != 0 || *lon != 0) {
+			// The middle of the cell: any point in it names the same cell.
+			maps.cover(*lat+0.5, *lon+0.5)
+		}
+	}
 }

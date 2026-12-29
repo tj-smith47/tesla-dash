@@ -19,8 +19,12 @@ import (
 	"github.com/protomaps/go-pmtiles/pmtiles"
 )
 
-// detailZoom is the zoom level street-level archives are cut to.
-const detailZoom = 15
+const (
+	// detailZoom is the zoom level street-level archives are cut to.
+	detailZoom = 15
+	// worldZoom is the zoom level of the whole-world archive, about 45 MB.
+	worldZoom = 6
+)
 
 // archive is one PMTiles file in the tiles directory.
 type archive struct {
@@ -53,7 +57,15 @@ func newTiles(dir, source string) (*tiles, error) {
 	}
 	server.Start()
 	t := &tiles{dir: dir, source: source, server: server, tried: map[string]time.Time{}}
-	return t, t.scan()
+	if err := t.scan(); err != nil {
+		return nil, err
+	}
+	// The whole world at low zoom is what the map draws wherever no
+	// street-level cell exists, so an empty directory still gives a map.
+	if _, err := os.Stat(filepath.Join(dir, "world.pmtiles")); err != nil {
+		go t.fetch("world", "", worldZoom)
+	}
+	return t, nil
 }
 
 // scan rereads the directory. Archives are ordered most detailed first so a
@@ -175,20 +187,23 @@ func (t *tiles) cover(lat, lon float64) {
 	t.tried[name] = time.Now()
 	t.mu.Unlock()
 
-	go func() {
-		bbox := fmt.Sprintf("%g,%g,%g,%g", cellLon, cellLat, cellLon+1, cellLat+1)
-		if err := t.download(context.Background(), name, bbox); err != nil {
-			slog.Error("tile download", "cell", name, "err", err)
-			return
-		}
-		slog.Info("tiles downloaded", "cell", name)
-		if err := t.scan(); err != nil {
-			slog.Error("tile scan", "err", err)
-		}
-	}()
+	go t.fetch(name, fmt.Sprintf("%g,%g,%g,%g", cellLon, cellLat, cellLon+1, cellLat+1), detailZoom)
 }
 
-func (t *tiles) download(ctx context.Context, name, bbox string) error {
+// fetch downloads one archive and makes it available. An empty bbox means
+// the whole world.
+func (t *tiles) fetch(name, bbox string, maxZoom int8) {
+	if err := t.download(context.Background(), name, bbox, maxZoom); err != nil {
+		slog.Error("tile download", "archive", name, "err", err)
+		return
+	}
+	slog.Info("tiles downloaded", "archive", name)
+	if err := t.scan(); err != nil {
+		slog.Error("tile scan", "err", err)
+	}
+}
+
+func (t *tiles) download(ctx context.Context, name, bbox string, maxZoom int8) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	build, err := t.latestBuild(ctx)
@@ -200,7 +215,7 @@ func (t *tiles) download(ctx context.Context, name, bbox string) error {
 	tmp := filepath.Join(t.dir, name+".partial")
 	defer os.Remove(tmp)
 	logger := log.New(io.Discard, "", 0)
-	if err := pmtiles.Extract(ctx, logger, "", build, -1, detailZoom, "", bbox, tmp, 4, 0.05, false); err != nil {
+	if err := pmtiles.Extract(ctx, logger, "", build, -1, maxZoom, "", bbox, tmp, 4, 0.05, false); err != nil {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(t.dir, name+".pmtiles"))
