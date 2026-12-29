@@ -90,6 +90,11 @@ const drop = new maplibregl.Marker({
   anchor: "bottom",
   element: el(`<svg class="drop" viewBox="0 0 22 30" aria-hidden="true"><path d="M11 29 C11 29 21 17 21 11 A10 10 0 0 0 1 11 C1 17 11 29 11 29 Z" fill="#e6f0fb" stroke="#041020"/><circle cx="11" cy="11" r="4" fill="#2a6ff0"/></svg>`),
 });
+// Where the car is headed, shown while it drives with navigation on.
+const flag = new maplibregl.Marker({
+  anchor: "bottom-left",
+  element: el(`<svg class="flag" viewBox="0 0 22 28" aria-hidden="true"><path d="M2 27 V2" stroke="#e6f0fb" stroke-width="2.5" stroke-linecap="round"/><path d="M3 3 H19 L15 8.5 L19 14 H3 Z" fill="#5ff2e0" stroke="#041020"/></svg>`),
+});
 let pins = [];
 
 // --- state ----------------------------------------------------------------
@@ -207,20 +212,34 @@ async function refreshNow() {
   const since = now.since ? new Date(now.since) : null;
   $("now-dot").className = "dot " + (now.driving ? "driving" : "parked");
   $("now-title").textContent = now.driving ? (now.heading ? "Driving to " + now.heading : "Driving") : "Parked at " + title(now);
-  $("now-sub").textContent = since ? "since " + (startOfDay(since) < startOfDay(new Date()) ? fmtShort.format(since) + " " : "") + fmtTime.format(since) + " · " + duration((Date.now() - since) / 1000) : "";
+  const left = now.driving && now.minutes != null ? " · " + (now.miles != null ? miles(now.miles * 1609.344) + ", " : "") + duration(now.minutes * 60) + " to go" : "";
+  $("now-sub").textContent = since ? "since " + (startOfDay(since) < startOfDay(new Date()) ? fmtShort.format(since) + " " : "") + fmtTime.format(since) + (left || " · " + duration((Date.now() - since) / 1000)) : "";
   if (!$("player").hidden) return;
   placeCar();
-  if (first) map.jumpTo({ center: [now.lon, now.lat], zoom: 12 });
+  if (first) showNow(0);
   // A moving car adds to today's drive, so the feed is refreshed with it.
   if (moved && !first && now.driving && (state.range === "recent" || +state.anchor === +startOfDay(new Date()))) load(true);
 }
 function placeCar() {
-  if (state.now && state.now.at) car.setLngLat([state.now.lon, state.now.lat]).addTo(map);
+  const now = state.now;
+  if (!now || !now.at) return;
+  // A moving car points the way it last travelled.
+  const track = now.driving && state.drives.length ? state.drives[state.drives.length - 1].track : [];
+  const [a, b] = track.slice(-2);
+  const heading = b ? Math.atan2((b[2] - a[2]) * Math.cos(b[1] * Math.PI / 180), b[1] - a[1]) * 180 / Math.PI : 0;
+  car.setLngLat([now.lon, now.lat]).setRotation(heading).addTo(map);
+  if (now.dest) flag.setLngLat([now.dest.lon, now.dest.lat]).addTo(map); else flag.remove();
+}
+// Frames the car, together with its destination while it is driving to one.
+function showNow(ms) {
+  const now = state.now;
+  if (now.dest) map.fitBounds(new maplibregl.LngLatBounds().extend([now.lon, now.lat]).extend([now.dest.lon, now.dest.lat]), { padding: padding(), maxZoom: 15, duration: ms });
+  else map.easeTo({ center: [now.lon, now.lat], zoom: ms ? 15 : 12, duration: ms });
 }
 $("now").addEventListener("click", () => {
   if (!state.now || !state.now.at) return;
   closePlayer();
-  map.flyTo({ center: [state.now.lon, state.now.lat], zoom: 15, duration: reducedMotion ? 0 : 900 });
+  showNow(reducedMotion ? 0 : 900);
 });
 
 // --- loading the feed -----------------------------------------------------
@@ -255,8 +274,9 @@ async function load(quiet) {
     state.sel = null;
     closePlayer();
     drawRoutes(drives);
+    placeCar();
     if (state.range !== "recent") fit(drives);
-  } else if ($("player").hidden) drawRoutes(drives);
+  } else if ($("player").hidden) { drawRoutes(drives); placeCar(); }
 }
 
 // stops turns drives into the places the car stayed between them, newest
@@ -740,6 +760,7 @@ function index() {
 
 function openPlayer(drives) {
   if (state.place) closePlace();
+  flag.remove();
   pause();
   state.playSet = drives;
   index();

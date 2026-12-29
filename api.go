@@ -72,12 +72,13 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 	}
 	rows, err := a.db.Query(ctx, `
 		SELECT ts, field, value FROM readings
-		WHERE ts >= $1 AND ts < $2 AND field IN ('Location', 'Gear', 'DestinationName', 'SelfDrivingMilesSinceReset')
+		WHERE ts >= $1 AND ts < $2 AND field IN ('Location', 'Gear', 'DestinationName', 'DestinationLocation', 'SelfDrivingMilesSinceReset')
 		UNION ALL
 		(SELECT ts, field, value FROM readings WHERE field = 'Gear' AND ts < $1 ORDER BY ts DESC LIMIT 1)
 		UNION ALL
 		(SELECT ts, field, value FROM readings WHERE field = 'DestinationName' AND ts < $1 ORDER BY ts DESC LIMIT 1)
 		UNION ALL
+		(SELECT ts, field, value FROM readings WHERE field = 'DestinationLocation' AND ts < $1 ORDER BY ts DESC LIMIT 1)		UNION ALL
 		(SELECT ts, field, value FROM readings WHERE field = 'SelfDrivingMilesSinceReset' AND ts < $1 ORDER BY ts DESC LIMIT 1)
 		ORDER BY ts`, from, to)
 	if err != nil {
@@ -89,6 +90,8 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 		gears    []GearChange
 		dests    []Destination
 		counters []Counter
+		// targets are the positions of the navigation destinations.
+		targets []Point
 	)
 	for rows.Next() {
 		var (
@@ -112,6 +115,10 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 			var name string
 			json.Unmarshal(raw, &name)
 			dests = append(dests, Destination{T: ts, Name: name})
+		case "DestinationLocation":
+			if p, ok := parsePosition(raw); ok {
+				targets = append(targets, Point{T: ts, Lat: p.Lat, Lon: p.Lon})
+			}
 		case "SelfDrivingMilesSinceReset":
 			var miles float64
 			if json.Unmarshal(raw, &miles) == nil {
@@ -122,6 +129,7 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	nameDestinations(dests, targets, places)
 	drives := segment(points, gears, dests, counters, places)
 	a.geo.address(ctx, drives)
 	if len(drives) > 0 {
@@ -153,6 +161,25 @@ func timeRange(w http.ResponseWriter, r *http.Request) (from, to time.Time, ok b
 	return from, to, true
 }
 
+// nameDestinations replaces a navigation destination's name, which the car
+// gives as an address, with the name of the saved place it points at. The
+// car sends a destination's name and position as two readings moments
+// apart, so the position is the latest one up to a few seconds after the
+// name.
+func nameDestinations(dests []Destination, targets []Point, places []Place) {
+	for i := range dests {
+		for j := len(targets) - 1; j >= 0; j-- {
+			if targets[j].T.After(dests[i].T.Add(5 * time.Second)) {
+				continue
+			}
+			if name := placeName(places, targets[j].Lat, targets[j].Lon); name != "" && dests[i].Name != "" {
+				dests[i].Name = name
+			}
+			break
+		}
+	}
+}
+
 // handleDrives serves GET /api/drives?from=&to=&q=. from and to are RFC 3339
 // instants; without them the whole history is searched, which is what a name
 // search wants.
@@ -182,8 +209,13 @@ type Now struct {
 	// Since is when the car parked, or when the current drive began.
 	Since   *time.Time `json:"since"`
 	Driving bool       `json:"driving"`
-	// Heading is the navigation destination while driving, when one is set.
-	Heading string `json:"heading"`
+	// Heading is the navigation destination while driving, when one is set:
+	// the saved place it points at, else the name the car gives it. Dest is
+	// its position, and Miles and Minutes are what the car says is left.
+	Heading string   `json:"heading"`
+	Dest    *End     `json:"dest,omitempty"`
+	Miles   *float64 `json:"miles,omitempty"`
+	Minutes *float64 `json:"minutes,omitempty"`
 	End
 }
 
@@ -207,8 +239,20 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	var g string
 	json.Unmarshal(gear, &g)
 	now.Driving = g != "" && g != "ShiftStateP" && time.Since(at) < stopGap
+	places, _ := a.places(ctx)
 	if now.Driving {
 		json.Unmarshal(dest, &now.Heading)
+		var target []byte
+		a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'DestinationLocation' ORDER BY ts DESC LIMIT 1`).Scan(&target)
+		if t, ok := parsePosition(target); ok && now.Heading != "" {
+			now.Dest = &End{Name: now.Heading, Lat: t.Lat, Lon: t.Lon}
+			if name := placeName(places, t.Lat, t.Lon); name != "" {
+				now.Heading, now.Dest.Name = name, name
+			}
+			if left, err := a.series(ctx, at.Add(-10*time.Minute), time.Now(), "MilesToArrival", "MinutesToArrival"); err == nil {
+				now.Miles, now.Minutes = valueAt(left["MilesToArrival"], time.Now()), valueAt(left["MinutesToArrival"], time.Now())
+			}
+		}
 	}
 	// The car parked at its last shift into park, and the current drive
 	// began at the first gear reading after that.
@@ -220,7 +264,6 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	} else {
 		now.Since = parked
 	}
-	places, _ := a.places(ctx)
 	now.Name = placeName(places, p.Lat, p.Lon)
 	if !now.Driving {
 		now.Address = a.geo.at(ctx, p.Lat, p.Lon)
