@@ -117,7 +117,9 @@ const state = {
   charges: [],    // charging sessions in the shown range
   car: null,      // the car's latest readings
   plan: [],       // the planned trip's stops, in order
-  chargers: !SHARED, // whether chargers are drawn on the map
+  // Which overlays are drawn; the owner's choice is kept between visits.
+  chargers: !SHARED && localStorage.getItem("layer.chargers") !== "off",
+  vehicle: localStorage.getItem("layer.vehicle") !== "off",
   playing: false,
   playSet: [],    // the drives the player runs over
   sel: null,      // the selected drive, when one is picked from the feed
@@ -367,8 +369,8 @@ function drawPlan(message, bad) {
   const left = p.filter((s) => !s.arrivedAt), current = left[0];
   $("totals").textContent = !p.length ? "No stops yet" : !left.length ? "Trip finished" : left.length + (left.length === 1 ? " stop to go" : " stops to go");
   list.replaceChildren();
-  const actions = el(`<div class="plan-actions"><button class="chip primary"></button><button class="chip" aria-pressed="false">Chargers</button><button class="chip">Free stalls near the car</button><button class="chip">Clear</button></div>`);
-  const [send, chargers, stalls, clear] = actions.children;
+  const actions = el(`<div class="plan-actions"><button class="chip primary"></button><button class="chip">Free stalls near the car</button><button class="chip">Clear</button></div>`);
+  const [send, stalls, clear] = actions.children;
   stalls.addEventListener("click", async () => {
     drawStatus("Asking Tesla");
     try {
@@ -391,8 +393,6 @@ function drawPlan(message, bad) {
   send.textContent = !current ? "Start trip" : current.sentAt ? "Send again" : p.some((s) => s.sentAt) ? "Send next stop" : "Start trip";
   send.disabled = !current;
   clear.disabled = !p.length;
-  chargers.setAttribute("aria-pressed", state.chargers);
-  chargers.title = "Show Tesla chargers on the map";
   send.addEventListener("click", async () => {
     send.disabled = true;
     drawStatus("Sending to the car");
@@ -405,7 +405,6 @@ function drawPlan(message, bad) {
       drawPlan(String(err.message || err).slice(0, 120), true);
     }
   });
-  chargers.addEventListener("click", () => { state.chargers = !state.chargers; chargers.setAttribute("aria-pressed", state.chargers); loadChargers(); });
   clear.addEventListener("click", () => savePlan([]).catch(() => drawPlan("Could not save", true)));
   const status = el(`<p class="mono dim" id="plan-status" role="status"></p>`);
   status.textContent = message || "";
@@ -483,6 +482,24 @@ async function loadChargers() {
 }
 map.on("moveend", () => { if (state.chargers) loadChargers(); });
 ready.then(loadChargers);
+
+// The layers button: each overlay can be shown or hidden.
+$("layers").addEventListener("click", () => {
+  const open = $("layer-menu").hidden;
+  $("layer-menu").hidden = !open;
+  $("layers").setAttribute("aria-expanded", open);
+});
+document.querySelectorAll("[data-layer]").forEach((b) => {
+  const key = b.dataset.layer;
+  b.setAttribute("aria-pressed", !!state[key]);
+  b.addEventListener("click", () => {
+    state[key] = !state[key];
+    localStorage.setItem("layer." + key, state[key] ? "on" : "off");
+    b.setAttribute("aria-pressed", state[key]);
+    if (key === "chargers") loadChargers();
+    else $("vitals").hidden = !state.vehicle || !$("vitals").children.length;
+  });
+});
 
 // The charge limit and start and stop, sent to the car. The limit shown is
 // the car's last report.
@@ -659,7 +676,7 @@ async function refreshVitals() {
   if (num("InsideTemp") != null || num("OutsideTemp") != null) cell("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : "No data", num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) + " outside" : "");
   if (typeof r.Locked === "boolean") cells[cells.length - 1].children[2].textContent += (cells[cells.length - 1].children[2].textContent.trim() ? " · " : "") + (r.Locked ? "locked" : "unlocked");
   $("vitals").replaceChildren(...cells);
-  $("vitals").hidden = !cells.length;
+  $("vitals").hidden = !cells.length || !state.vehicle;
 }
 
 async function renderCar() {

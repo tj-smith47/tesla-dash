@@ -125,15 +125,25 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .link input { flex: 1 1 160px; min-width: 0; height: 40px; padding: 0 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); font: inherit; font-size: 13px; }
 .link .mono { flex: 1 1 100%; }
 .shared .search-wrap, .shared .now, .shared .tabs, .shared .ranges, .shared .datenav, .shared .custom, .shared #label-form, .shared .model { display: none !important; }
-.vitals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
-.vital { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 6px 10px; background: var(--row); border: 1px solid var(--line); border-radius: 4px; }
-.vital b { color: var(--text); font-family: "Space Grotesk", sans-serif; font-size: 17px; font-weight: 600; white-space: nowrap; }
+/* Overlays sit along the right edge of the map, clear of the feed, and
+   the layers button shows or hides each. */
+.edge { position: fixed; top: 92px; right: 24px; z-index: 1; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+.edge > * { pointer-events: auto; }
+header { position: relative; z-index: 2; }
+.layers { display: flex; flex-direction: row-reverse; align-items: center; gap: 8px; }
+.icon-box { width: 44px; height: 44px; padding: 0; justify-content: center; color: var(--dim); }
+.icon-box:hover, .icon-box[aria-expanded="true"] { color: var(--text); border-color: var(--blue); }
+.layer-menu { display: flex; gap: 6px; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
+.layer-menu .chip { height: 32px; padding: 0 12px; font-size: 13px; }
+.vitals { display: flex; flex-direction: column; gap: 6px; width: 150px; }
+.vital { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 10px; background: rgba(11, 20, 34, 0.88); border: 1px solid var(--line); border-radius: 4px; }
+.vital b { color: var(--text); font-family: "Space Grotesk", sans-serif; font-size: 16px; font-weight: 600; white-space: nowrap; }
 .vital .mono { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vital.warn b { color: var(--warn, #ffb454); }
 .vital .bar { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .vital .bar i { display: block; height: 100%; background: var(--blue); }
 .vital.warn .bar i { background: var(--warn, #ffb454); }
-.shared .vitals { display: none !important; }
+.shared .edge { display: none !important; }
 .stop-battery { flex: none; color: var(--dim); font-size: 12px; }
 .stop-battery.low { color: var(--warn, #ffb454); }
 .vital[role="button"] { cursor: pointer; }
@@ -215,6 +225,13 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 @keyframes pulse { to { box-shadow: 0 0 0 10px rgba(95, 242, 224, 0); } }
 
 @media (max-width: 760px) {
+  /* On a phone the overlays run across the top, under the search box. */
+  .edge { top: 112px; left: 12px; right: 12px; flex-direction: row-reverse; align-items: flex-start; }
+  .layers { flex-direction: column; align-items: flex-end; }
+  .layer-menu { flex-direction: column; }
+  .vitals { flex: 1; flex-direction: row; width: auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .vital { flex: none; min-width: 96px; }
+  body.playing-open .edge { display: none; }
   .hud { padding: 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); gap: 10px; }
   header { gap: 8px; }
   .model { display: none; }
