@@ -79,6 +79,8 @@ The site and recorder (`tesla-dash`):
 | `SENDER_URL` | no | The sender, to enable sending and controls |
 | `ALERT_URL` | no | A webhook that receives alerts as `{"message": "..."}` |
 | `CAR_MODEL`, `CAR_COLOR` | no | Override the model label and the `#rrggbb` the car is drawn in. Default: read from the car |
+| `THEME` | no | The default theme: `midnight`, `graphite`, `ember`, `forest` or `daylight`. Each device can pick its own from the layers button |
+| `THEME_ACCENT` | no | A `#rrggbb` that replaces the theme's accent color |
 
 The sender (`tesla-dash sender`):
 
@@ -99,6 +101,21 @@ The businesses loader (`places/`):
 | `DATABASE_URL` | yes | The same database |
 | `PLACES_BOXES` | yes | Areas to load as `west,south,east,north`, separated by `;`. Boxes must not overlap |
 | `PLACES_MIN_CONFIDENCE` | no | Overture's confidence below which a place is left out. Default `0.5` |
+
+## Themes and car drawings
+
+Five presets ship, and the map is recolored to match whichever is in use. A preset is
+ten colors in the `THEMES` table at the top of `web/app.js`; add an entry there to make
+your own.
+
+```js
+ember: { name: "Ember", bg: "#120b09", panel: "#1b110e", row: "#2a1a15", line: "#43291f",
+         text: "#f7ebe4", dim: "#bd9d8d", accent: "#ff7a45", live: "#ffd166", ink: "#1a0a04", warn: "#ffd166" },
+```
+
+The car is drawn in its own shape for Model S, 3, X, Y and Cybertruck, chosen from the
+model the car reports, in the paint color it reports. The shapes are the `CARS` table in
+the same file.
 
 ## Running it on Kubernetes
 
