@@ -1,0 +1,131 @@
+// Command tesla-dash records a car's telemetry from MQTT into Postgres and serves
+// the Tesla Dash site that shows where the car went.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// recorded lists the telemetry fields worth keeping. Everything else the car
+// sends (lock state, charge port) belongs to other consumers.
+var recorded = map[string]bool{
+	"Location":            true,
+	"DestinationName":     true,
+	"DestinationLocation": true,
+	"Gear":                true,
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS readings (
+	id    bigserial PRIMARY KEY,
+	ts    timestamptz NOT NULL DEFAULT now(),
+	field text NOT NULL,
+	value jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS readings_field_ts ON readings (field, ts);
+`
+
+func env(key string) string {
+	v := os.Getenv(key)
+	if v == "" {
+		slog.Error("missing environment variable", "name", key)
+		os.Exit(2)
+	}
+	return v
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	db, err := pgxpool.New(ctx, env("DATABASE_URL"))
+	if err != nil {
+		slog.Error("database config", "err", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+	if _, err := db.Exec(ctx, schema); err != nil {
+		slog.Error("database schema", "err", err)
+		os.Exit(1)
+	}
+
+	client := subscribe(ctx, db, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
+	defer client.Disconnect(250)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		// Only the database decides readiness: the broker client reconnects by
+		// itself and queues nothing we could lose by staying in rotation.
+		if err := db.Ping(r.Context()); err != nil {
+			http.Error(w, "database unreachable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok\n"))
+	})
+	srv := &http.Server{Addr: ":8080", Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(shutdown)
+	}()
+	slog.Info("listening", "addr", srv.Addr)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("http server", "err", err)
+		os.Exit(1)
+	}
+}
+
+func subscribe(ctx context.Context, db *pgxpool.Pool, url, user, password, vin string) mqtt.Client {
+	prefix := "telemetry/" + vin + "/v/"
+	handler := func(_ mqtt.Client, m mqtt.Message) {
+		field := strings.TrimPrefix(m.Topic(), prefix)
+		// A retained message is the broker replaying the last value on
+		// (re)subscribe. Recording it would stamp an old value with a new time.
+		if m.Retained() || !recorded[field] || !json.Valid(m.Payload()) {
+			return
+		}
+		if _, err := db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, $2)`, field, m.Payload()); err != nil {
+			slog.Error("store reading", "field", field, "err", err)
+			return
+		}
+		m.Ack()
+	}
+	opts := mqtt.NewClientOptions().
+		AddBroker(url).
+		SetUsername(user).
+		SetPassword(password).
+		// A fixed id with a kept session makes the broker hold QoS 1 messages
+		// while this pod restarts, so a drive during a deploy is not lost.
+		SetClientID("tesla-dash").
+		SetCleanSession(false).
+		SetAutoAckDisabled(true).
+		SetAutoReconnect(true).
+		SetConnectRetry(true).
+		SetConnectRetryInterval(10 * time.Second).
+		SetOnConnectHandler(func(c mqtt.Client) {
+			if t := c.Subscribe(prefix+"+", 1, handler); t.Wait() && t.Error() != nil {
+				slog.Error("subscribe", "err", t.Error())
+				return
+			}
+			slog.Info("subscribed", "topic", prefix+"+")
+		}).
+		SetConnectionLostHandler(func(_ mqtt.Client, err error) {
+			slog.Warn("broker connection lost", "err", err)
+		})
+	client := mqtt.NewClient(opts)
+	client.Connect()
+	return client
+}

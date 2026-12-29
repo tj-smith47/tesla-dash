@@ -1,0 +1,5 @@
+/tesla-dash
+/web/node_modules
+/web/dist
+.claude/
+*.pmtiles
