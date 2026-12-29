@@ -16,6 +16,9 @@ type api struct {
 	// geo is nil when no geocoder is configured: stops then show without
 	// addresses and address search finds nothing.
 	geo *geocoder
+	// sender is the address of the service that holds the car's login; empty
+	// when sending destinations is not set up.
+	sender string
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

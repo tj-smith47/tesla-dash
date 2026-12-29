@@ -1,0 +1,254 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// SendRequest is a spot to navigate to. Address is optional: with it the
+// car searches for the address and shows it by name, without it the car is
+// sent the bare position.
+type SendRequest struct {
+	Lat     float64 `json:"lat"`
+	Lon     float64 `json:"lon"`
+	Address string  `json:"address"`
+}
+
+func (r SendRequest) valid() bool {
+	return r.Lat >= -90 && r.Lat <= 90 && r.Lon >= -180 && r.Lon <= 180 && (r.Lat != 0 || r.Lon != 0) && len(r.Address) <= 200
+}
+
+// handleSend serves POST /api/send by passing the destination to the
+// sender, which is the only part of the system holding the car's login.
+func (a *api) handleSend(w http.ResponseWriter, r *http.Request) {
+	if a.sender == "" {
+		http.Error(w, "Sending to the car is not set up", http.StatusServiceUnavailable)
+		return
+	}
+	var req SendRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || !req.valid() {
+		http.Error(w, "Not a valid destination", http.StatusBadRequest)
+		return
+	}
+	body, _ := json.Marshal(req)
+	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
+	defer cancel()
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, a.sender+"/send", bytes.NewReader(body))
+	if err != nil {
+		http.Error(w, "Could not reach the car", http.StatusBadGateway)
+		return
+	}
+	res, err := http.DefaultClient.Do(out)
+	if err != nil {
+		log.Printf("send: %v", err)
+		http.Error(w, "Could not reach the car", http.StatusBadGateway)
+		return
+	}
+	defer res.Body.Close()
+	w.WriteHeader(res.StatusCode)
+	io.Copy(w, io.LimitReader(res.Body, 512))
+}
+
+// sender holds the Tesla login and does one thing with it: set the car's
+// navigation destination. Tesla's refresh tokens are single use, so each
+// new one is written to stateDir before it is relied on.
+type sender struct {
+	clientID string
+	vin      string
+	api      string
+	tokenURL string
+	state    string
+	seed     string
+	client   *http.Client
+
+	mu      sync.Mutex
+	access  string
+	expires time.Time
+}
+
+type savedToken struct {
+	// Seed is the refresh token this chain started from. A different seed in
+	// the environment means the owner signed in again, and replaces the chain.
+	Seed    string `json:"seed"`
+	Refresh string `json:"refresh"`
+}
+
+func runSender() {
+	s := &sender{
+		clientID: env("TESLA_CLIENT_ID"),
+		vin:      env("VIN"),
+		api:      env("TESLA_API"),
+		tokenURL: env("TESLA_TOKEN_URL"),
+		state:    filepath.Join(env("STATE_DIR"), "token.json"),
+		seed:     env("TESLA_REFRESH_TOKEN"),
+		client:   &http.Client{Timeout: 20 * time.Second},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /send", s.handle)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	log.Print("sender listening on :8081")
+	log.Fatal((&http.Server{Addr: ":8081", Handler: mux, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
+}
+
+func (s *sender) handle(w http.ResponseWriter, r *http.Request) {
+	var req SendRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || !req.valid() {
+		http.Error(w, "Not a valid destination", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 70*time.Second)
+	defer cancel()
+	if err := s.send(ctx, req); err != nil {
+		log.Printf("send: %v", err)
+		var said reply
+		if errors.As(err, &said) {
+			http.Error(w, string(said), http.StatusBadGateway)
+			return
+		}
+		http.Error(w, "Could not reach the car", http.StatusBadGateway)
+		return
+	}
+	log.Printf("sent a destination to the car")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// wakePause is how long to give a woken car before asking again.
+var wakePause = 5 * time.Second
+
+// reply is a failure worth showing to the person who pressed the button.
+type reply string
+
+func (r reply) Error() string { return string(r) }
+
+func (s *sender) send(ctx context.Context, req SendRequest) error {
+	command, body := "navigation_gps_request", map[string]any{"lat": req.Lat, "lon": req.Lon, "order": 1}
+	if req.Address != "" {
+		command = "navigation_request"
+		body = map[string]any{
+			"type":         "share_ext_content_raw",
+			"locale":       "en-US",
+			"timestamp_ms": fmt.Sprint(time.Now().UnixMilli()),
+			"value":        map[string]string{"android.intent.extra.TEXT": req.Address},
+		}
+	}
+	path := "/api/1/vehicles/" + s.vin + "/command/" + command
+	// A sleeping car answers 408 until it has been woken, which takes up to
+	// about half a minute.
+	for {
+		status, text, err := s.call(ctx, path, body)
+		if err != nil {
+			return err
+		}
+		switch {
+		case status == http.StatusOK:
+			var out struct {
+				Response struct {
+					Result bool   `json:"result"`
+					Reason string `json:"reason"`
+				} `json:"response"`
+			}
+			if json.Unmarshal(text, &out); !out.Response.Result {
+				return reply("The car refused: " + out.Response.Reason)
+			}
+			return nil
+		case status == http.StatusRequestTimeout:
+			if _, _, err := s.call(ctx, "/api/1/vehicles/"+s.vin+"/wake_up", nil); err != nil {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return reply("The car is asleep and did not wake up in time. Try again in a minute.")
+			case <-time.After(wakePause):
+			}
+		case status == http.StatusUnauthorized || status == http.StatusForbidden:
+			return reply("Tesla refused the login. Sign in again with setup.sh.")
+		default:
+			return fmt.Errorf("tesla answered %d: %.200s", status, text)
+		}
+	}
+}
+
+func (s *sender) call(ctx context.Context, path string, body any) (int, []byte, error) {
+	token, err := s.token(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	payload, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.api+path, bytes.NewReader(payload))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := s.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	text, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+	return res.StatusCode, text, nil
+}
+
+// token returns an access token, renewing it when it is close to expiry.
+func (s *sender) token(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if time.Until(s.expires) > time.Minute {
+		return s.access, nil
+	}
+	saved := savedToken{Seed: s.seed, Refresh: s.seed}
+	if raw, err := os.ReadFile(s.state); err == nil {
+		var onDisk savedToken
+		if json.Unmarshal(raw, &onDisk) == nil && onDisk.Seed == s.seed {
+			saved = onDisk
+		}
+	}
+	form := url.Values{"grant_type": {"refresh_token"}, "client_id": {s.clientID}, "refresh_token": {saved.Refresh}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.tokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res, err := s.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	var out struct {
+		Access  string `json:"access_token"`
+		Refresh string `json:"refresh_token"`
+		Expires int    `json:"expires_in"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&out); err != nil || out.Access == "" || out.Refresh == "" {
+		return "", reply("Tesla refused the login. Sign in again with setup.sh.")
+	}
+	saved.Refresh = out.Refresh
+	raw, _ := json.Marshal(saved)
+	// The old refresh token is already spent, so losing the new one would
+	// lock the sender out until the owner signs in again.
+	if err := writeFileAtomic(s.state, raw); err != nil {
+		return "", fmt.Errorf("saving the new refresh token: %w", err)
+	}
+	s.access, s.expires = out.Access, time.Now().Add(time.Duration(out.Expires)*time.Second)
+	return s.access, nil
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

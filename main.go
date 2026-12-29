@@ -55,6 +55,10 @@ func env(key string) string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "sender" {
+		runSender()
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -84,7 +88,7 @@ func main() {
 	client := subscribe(ctx, db, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
 	defer client.Disconnect(250)
 
-	a := &api{db: db}
+	a := &api{db: db, sender: os.Getenv("SENDER_URL")}
 	if base := os.Getenv("GEOCODER_URL"); base != "" {
 		a.geo = newGeocoder(base, db)
 	}
@@ -98,6 +102,7 @@ func main() {
 	mux.HandleFunc("GET /api/places", a.handlePlaces)
 	mux.HandleFunc("POST /api/places", a.handleNamePlace)
 	mux.HandleFunc("DELETE /api/places/{id}", a.handleDeletePlace)
+	mux.HandleFunc("POST /api/send", a.handleSend)
 	mux.HandleFunc("GET /tiles/{z}/{x}/{y}", maps.handle)
 	mux.Handle("GET /", http.FileServerFS(pages))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +114,7 @@ func main() {
 		}
 		w.Write([]byte("ok\n"))
 	})
-	srv := &http.Server{Addr: ":8080", Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":8080", Handler: http.NewCrossOriginProtection().Handler(mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

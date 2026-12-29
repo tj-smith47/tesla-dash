@@ -459,7 +459,7 @@ $("send").addEventListener("click", async () => {
   status.className = "mono dim";
   status.textContent = "Sending to the car";
   try {
-    const res = await fetch("api/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat: p.lat, lon: p.lon, name: title(p) }) });
+    const res = await fetch("api/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat: p.lat, lon: p.lon, address: /^\d/.test(p.address || "") ? p.address : "" }) });
     if (!res.ok) throw new Error((await res.text()).trim() || res.status);
     status.textContent = "Sent. It will show on the car's screen.";
   } catch (err) {
