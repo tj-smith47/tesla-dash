@@ -1,0 +1,82 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tesla-dash
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash
+spec:
+  podSelector:
+    matchLabels:
+      app: tesla-dash
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Traefik and kubelet probes both arrive with a node address as source.
+    - ports:
+        - port: 8080
+  egress:
+    # This pod holds a history of where the car has been. It may reach its
+    # database, the car's broker, the geocoder, the router, the sender, DNS, and the
+    # public internet over HTTPS to download map tiles for areas the car
+    # visits. On the home network only Home Assistant's webhook port is
+    # reachable.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app: mqtt
+      ports:
+        - port: 1883
+    - to:
+        - podSelector:
+            matchLabels:
+              app: photon
+      ports:
+        - port: 2322
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tesla-dash-sender
+      ports:
+        - port: 8081
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tesla-dash-router
+      ports:
+        - port: 5000
+    # Home Assistant's webhook endpoint, for arrival and departure alerts.
+    # It is the one address on the home network this pod can reach.
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32
+      ports:
+        - port: 8123
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - port: 443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

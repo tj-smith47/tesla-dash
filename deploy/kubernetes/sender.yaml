@@ -1,0 +1,180 @@
+# The sender is the only part of the site that holds a Tesla login. All it
+# does with it is put a destination on the car's screen and read the tire
+# pressures. Keeping it apart
+# from the web pod means a flaw in the website cannot be turned into
+# commands to the car.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tesla-dash-sender
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash-sender
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      # One small file: Tesla's refresh tokens are single use, so the
+      # current one has to outlive the pod.
+      storage: 100Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tesla-dash-sender
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash-sender
+spec:
+  # Two replicas would spend each other's refresh token.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tesla-dash-sender
+  template:
+    metadata:
+      labels:
+        app: tesla-dash-sender
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sender
+          image: REGISTRY/tesla-dash:TAG
+          args: ["sender"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8081
+          env:
+            - name: TESLA_API
+              value: https://fleet-api.prd.na.vn.cloud.tesla.com
+            - name: TESLA_TOKEN_URL
+              value: https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token
+            - name: STATE_DIR
+              value: /state
+            # Charging commands are only accepted signed; the proxy beside
+            # this container signs them.
+            - name: COMMAND_API
+              value: https://localhost:4443
+            - name: COMMAND_CA
+              value: /signing/tls-cert.pem
+          envFrom:
+            - secretRef:
+                name: tesla-dash-sender
+          volumeMounts:
+            - name: state
+              mountPath: /state
+            - name: signing
+              mountPath: /signing/tls-cert.pem
+              subPath: tls-cert.pem
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+        # Tesla's command proxy: it signs a command with the app's private
+        # key before passing it to Tesla. It listens inside the pod only, so
+        # nothing but the sender can ask it to sign.
+        - name: signer
+          image: tesla/vehicle-command:0.4.1@sha256:e8adac679bf5e72790c588e620bb4a7992a8f80d4c3bd98da6d1129f59daf482
+          args: ["-tls-key", "/signing/tls-key.pem", "-cert", "/signing/tls-cert.pem", "-key-file", "/signing/private-key.pem", "-host", "127.0.0.1", "-port", "4443"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: signing
+              mountPath: /signing
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+      volumes:
+        - name: signing
+          secret:
+            secretName: tesla-dash-sender-signing
+        - name: state
+          persistentVolumeClaim:
+            claimName: tesla-dash-sender
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tesla-dash-sender
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash-sender
+spec:
+  selector:
+    app: tesla-dash-sender
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tesla-dash-sender
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash-sender
+spec:
+  podSelector:
+    matchLabels:
+      app: tesla-dash-sender
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Only the website may ask for a destination to be sent. There is no
+    # readiness probe, so that no node address has to be let in as well.
+    - from:
+        - podSelector:
+            matchLabels:
+              app: tesla-dash
+      ports:
+        - port: 8081
+  egress:
+    # Tesla's servers and nothing inside the house.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - port: 443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

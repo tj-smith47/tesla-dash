@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tesla-dash
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash
+spec:
+  # One broker session with a fixed client id: a second replica would keep
+  # stealing it from the first.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tesla-dash
+  template:
+    metadata:
+      labels:
+        app: tesla-dash
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # The image runs as 65532; the tiles volume must be writable by it.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tesla-dash
+          image: REGISTRY/tesla-dash:TAG
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: TILES_DIR
+              value: /tiles
+            - name: GEOCODER_URL
+              value: http://photon.tesla-dash.svc:2322
+            - name: SENDER_URL
+              value: http://tesla-dash-sender.tesla-dash.svc:8081
+            - name: ROUTER_URL
+              value: http://tesla-dash-router.tesla-dash.svc:5000
+            # Optional: an area to hold at street level from the start, as
+            # west,south,east,north (here Washington). Elsewhere the map follows the car.
+            - name: TILES_COVER
+              value: "-124.9,45.5,-116.9,49.1"
+          envFrom:
+            - secretRef:
+                name: tesla-dash
+          volumeMounts:
+            - name: tiles
+              mountPath: /tiles
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: tiles
+          persistentVolumeClaim:
+            claimName: tesla-dash-tiles

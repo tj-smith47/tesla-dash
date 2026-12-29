@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tesla-dash-tiles
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      # Map tiles only, and all of it can be downloaded again: about 45 MB
+      # for the world and 20 to 60 MB for each one-degree area the car visits.
+      storage: 10Gi

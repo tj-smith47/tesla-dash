@@ -1,0 +1,141 @@
+# Photon: address search and reverse lookup for tesla-dash, from an index held
+# on its own volume. Nothing leaves the cluster when a place is looked up.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: photon-data
+  namespace: tesla-dash
+  labels:
+    app: photon
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      # The North America index. All of it can be downloaded again.
+      storage: 60Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: photon
+  namespace: tesla-dash
+  labels:
+    app: photon
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: photon
+  template:
+    metadata:
+      labels:
+        app: photon
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: photon
+          image: REGISTRY/tesla-dash-photon:TAG
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 2322
+          # The first start downloads and unpacks about 16 GB before the
+          # server listens, which takes far longer than any later start.
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+            failureThreshold: 360
+          readinessProbe:
+            httpGet:
+              path: /api?q=seattle&limit=1
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            requests:
+              cpu: 200m
+              memory: 2Gi
+            limits:
+              cpu: "4"
+              memory: 4Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: photon-data
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: photon
+  namespace: tesla-dash
+  labels:
+    app: photon
+spec:
+  selector:
+    app: photon
+  ports:
+    - name: http
+      port: 2322
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: photon
+  namespace: tesla-dash
+  labels:
+    app: photon
+spec:
+  podSelector:
+    matchLabels:
+      app: photon
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Kubelet probes arrive with a node address as source, so sources cannot
+    # be narrowed to the tesla-dash pod alone.
+    - ports:
+        - port: 2322
+  egress:
+    # Only the index download: HTTPS to the public internet, and DNS.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - port: 443
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

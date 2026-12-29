@@ -4,3 +4,4 @@
 .claude/
 *.pmtiles
 .env
+deploy/kubernetes/secrets.yaml

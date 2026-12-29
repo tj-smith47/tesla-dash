@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -159,8 +160,8 @@ func runSender() {
 	s := &sender{
 		clientID: env("TESLA_CLIENT_ID"),
 		vin:      env("VIN"),
-		api:      env("TESLA_API"),
-		tokenURL: env("TESLA_TOKEN_URL"),
+		api:      cmp.Or(os.Getenv("TESLA_API"), "https://fleet-api.prd.na.vn.cloud.tesla.com"),
+		tokenURL: cmp.Or(os.Getenv("TESLA_TOKEN_URL"), "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"),
 		state:    filepath.Join(env("STATE_DIR"), "token.json"),
 		seed:     env("TESLA_REFRESH_TOKEN"),
 		client:   &http.Client{Timeout: 20 * time.Second},

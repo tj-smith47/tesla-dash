@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: tesla-dash
+resources:
+  - namespace.yaml
+  - secrets.yaml
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml
+  - pvc.yaml
+  - photon.yaml
+  - sender.yaml
+  - router.yaml
+  - places.yaml

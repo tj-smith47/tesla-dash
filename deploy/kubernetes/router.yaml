@@ -1,0 +1,117 @@
+# OSRM: driving routes for tesla-dash, from OpenStreetMap road data held on its
+# own volume. A route is worked out here, so no position leaves the cluster.
+# It knows the roads of the regions deploy/router-data.sh was run with; a
+# route outside them has no answer and tesla-dash carries on without one.
+# Building the routing files takes about 9 GB of memory, more than a node
+# here can spare, so router-data.sh builds them on a workstation and copies
+# them onto the volume.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tesla-dash-router
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash-router
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      # The routing files, about 3.5 GB. All of it can be built again.
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tesla-dash-router
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash-router
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tesla-dash-router
+  template:
+    metadata:
+      labels:
+        app: tesla-dash-router
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: router
+          image: ghcr.io/project-osrm/osrm-backend:v26.11.0-debian@sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b
+          command: ["osrm-routed", "--algorithm", "mld", "--port", "5000", "/data/region.osrm"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 3Gi
+            limits:
+              cpu: "2"
+              memory: 5Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: tesla-dash-router
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tesla-dash-router
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash-router
+spec:
+  selector:
+    app: tesla-dash-router
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tesla-dash-router
+  namespace: tesla-dash
+  labels:
+    app: tesla-dash-router
+spec:
+  podSelector:
+    matchLabels:
+      app: tesla-dash-router
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Kubelet probes arrive with a node address as source; tesla-dash is the
+    # only pod with a reason to ask for a route.
+    - ports:
+        - port: 5000
+  # The router answers from its own files and calls nothing.
+  egress: []

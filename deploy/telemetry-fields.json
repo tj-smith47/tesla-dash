@@ -1,0 +1,177 @@
+{
+  "ChargePortDoorOpen": {
+    "interval_seconds": 1
+  },
+  "ChargePortLatch": {
+    "interval_seconds": 1
+  },
+  "LocatedAtHome": {
+    "interval_seconds": 1
+  },
+  "Locked": {
+    "interval_seconds": 1
+  },
+  "Location": {
+    "interval_seconds": 3
+  },
+  "DestinationName": {
+    "interval_seconds": 10
+  },
+  "DestinationLocation": {
+    "interval_seconds": 10
+  },
+  "Gear": {
+    "interval_seconds": 1
+  },
+  "SelfDrivingMilesSinceReset": {
+    "interval_seconds": 10,
+    "minimum_delta": 1
+  },
+  "VehicleSpeed": {
+    "interval_seconds": 10
+  },
+  "Odometer": {
+    "interval_seconds": 60
+  },
+  "BatteryLevel": {
+    "interval_seconds": 60
+  },
+  "EnergyRemaining": {
+    "interval_seconds": 60
+  },
+  "RatedRange": {
+    "interval_seconds": 60
+  },
+  "OutsideTemp": {
+    "interval_seconds": 300
+  },
+  "InsideTemp": {
+    "interval_seconds": 300
+  },
+  "DetailedChargeState": {
+    "interval_seconds": 1
+  },
+  "ACChargingEnergyIn": {
+    "interval_seconds": 60
+  },
+  "DCChargingEnergyIn": {
+    "interval_seconds": 60
+  },
+  "ACChargingPower": {
+    "interval_seconds": 60
+  },
+  "DCChargingPower": {
+    "interval_seconds": 60
+  },
+  "FastChargerType": {
+    "interval_seconds": 60
+  },
+  "ChargeLimitSoc": {
+    "interval_seconds": 60
+  },
+  "TimeToFullCharge": {
+    "interval_seconds": 60
+  },
+  "TpmsPressureFl": {
+    "interval_seconds": 300
+  },
+  "TpmsPressureFr": {
+    "interval_seconds": 300
+  },
+  "TpmsPressureRl": {
+    "interval_seconds": 300
+  },
+  "TpmsPressureRr": {
+    "interval_seconds": 300
+  },
+  "Version": {
+    "interval_seconds": 3600
+  },
+  "MilesToArrival": {
+    "interval_seconds": 60
+  },
+  "MinutesToArrival": {
+    "interval_seconds": 60
+  },
+  "ExpectedEnergyPercentAtTripArrival": {
+    "interval_seconds": 60
+  },
+  "RouteTrafficMinutesDelay": {
+    "interval_seconds": 60
+  },
+  "RouteLine": {
+    "interval_seconds": 60
+  },
+  "LocatedAtFavorite": {
+    "interval_seconds": 10
+  },
+  "LocatedAtWork": {
+    "interval_seconds": 10
+  },
+  "HvacPower": {
+    "interval_seconds": 10
+  },
+  "HvacLeftTemperatureRequest": {
+    "interval_seconds": 60
+  },
+  "SeatHeaterLeft": {
+    "interval_seconds": 30
+  },
+  "SeatHeaterRight": {
+    "interval_seconds": 30
+  },
+  "SeatHeaterRearLeft": {
+    "interval_seconds": 30
+  },
+  "SeatHeaterRearCenter": {
+    "interval_seconds": 30
+  },
+  "SeatHeaterRearRight": {
+    "interval_seconds": 30
+  },
+  "ClimateSeatCoolingFrontLeft": {
+    "interval_seconds": 30
+  },
+  "ClimateSeatCoolingFrontRight": {
+    "interval_seconds": 30
+  },
+  "DefrostMode": {
+    "interval_seconds": 30
+  },
+  "ClimateKeeperMode": {
+    "interval_seconds": 30
+  },
+  "CabinOverheatProtectionMode": {
+    "interval_seconds": 60
+  },
+  "HvacSteeringWheelHeatLevel": {
+    "interval_seconds": 30
+  },
+  "SentryMode": {
+    "interval_seconds": 30
+  },
+  "ChargeCurrentRequest": {
+    "interval_seconds": 60
+  },
+  "ChargeCurrentRequestMax": {
+    "interval_seconds": 60
+  },
+  "SoftwareUpdateVersion": {
+    "interval_seconds": 300
+  },
+  "SoftwareUpdateDownloadPercentComplete": {
+    "interval_seconds": 60
+  },
+  "SoftwareUpdateInstallationPercentComplete": {
+    "interval_seconds": 60
+  },
+  "SoftwareUpdateScheduledStartTime": {
+    "interval_seconds": 300
+  },
+  "SoftwareUpdateExpectedDurationMinutes": {
+    "interval_seconds": 300
+  },
+  "VehicleName": {
+    "interval_seconds": 300
+  }
+}
