@@ -16,6 +16,73 @@ type Leg struct {
 	Seconds float64 `json:"seconds"`
 	// Line is the road as [lat, lon] points.
 	Line [][2]float64 `json:"-"`
+	// Arrive is the battery the car is estimated to have on arriving, in
+	// percent; it goes below zero when the leg is out of reach. Charger is
+	// a charger on the way, suggested when the car would arrive low.
+	Arrive  *float64 `json:"arrive,omitempty"`
+	Charger *Hit     `json:"charger,omitempty"`
+}
+
+const (
+	// lowArrival is the charge below which a leg gets a charger suggested.
+	lowArrival = 10.0
+	// A charger this far from the road counts as on the way.
+	chargerDetour = 3000.0
+	// Used until the car has recorded drives with their energy use.
+	defaultWhPerMile = 270.0
+)
+
+// pickCharger chooses where to charge on a leg the car would finish low:
+// the charger near the road that is farthest along it while still reached
+// with lowArrival percent left. level is the charge at the start and
+// perMeter the percent used per meter. ok is false when none is in reach.
+func pickCharger(line [][2]float64, chargers []Hit, level, perMeter float64) (best Hit, ok bool) {
+	along, farthest := 0.0, -1.0
+	for i, p := range line {
+		if i > 0 {
+			along += meters(line[i-1][0], line[i-1][1], p[0], p[1])
+		}
+		if level-along*perMeter < lowArrival {
+			break
+		}
+		for _, c := range chargers {
+			if along > farthest && meters(p[0], p[1], c.Lat, c.Lon) <= chargerDetour {
+				best, farthest, ok = c, along, true
+			}
+		}
+	}
+	return best, ok
+}
+
+// usage reports what the car uses per meter, in percent of its battery, and
+// its charge now and its charge limit, from its own readings.
+func (a *api) usage(ctx context.Context) (perMeter, level, limit float64, ok bool) {
+	latest := func(field string) (v float64, found bool) {
+		found = a.db.QueryRow(ctx, `SELECT (value #>> '{}')::float8 FROM readings WHERE field = $1 AND jsonb_typeof(value) = 'number' ORDER BY ts DESC LIMIT 1`, field).Scan(&v) == nil
+		return
+	}
+	level, ok = latest("BatteryLevel")
+	energy, ok2 := latest("EnergyRemaining")
+	if !ok || !ok2 || level < 1 || energy <= 0 {
+		return 0, 0, 0, false
+	}
+	if limit, ok = latest("ChargeLimitSoc"); !ok {
+		limit = 80
+	}
+	whPerMile := defaultWhPerMile
+	if drives, err := a.drives(ctx, time.Now().AddDate(0, 0, -30), time.Now()); err == nil {
+		var wh, m float64
+		for _, d := range drives {
+			if d.EnergyUsed != nil && *d.EnergyUsed > 0 && d.Meters > 800 {
+				wh, m = wh+*d.EnergyUsed*1000, m+d.Meters
+			}
+		}
+		if m > 0 {
+			whPerMile = wh / (m / mile)
+		}
+	}
+	kwhPerPercent := energy / level
+	return whPerMile / mile / 1000 / kwhPerPercent, level, limit, true
 }
 
 // route asks the self-hosted router for the drive through the given
@@ -77,16 +144,48 @@ func (a *api) handlePlanLegs(w http.ResponseWriter, r *http.Request) {
 			from = &[2]float64{p.Lat, p.Lon}
 		}
 	}
+	perMeter, level, limit, known := a.usage(ctx)
 	for _, s := range stops {
 		to := [2]float64{s.Lat, s.Lon}
 		if s.ArrivedAt == nil && from != nil {
 			if leg, err := a.route(ctx, *from, to); err == nil {
 				legs[s.ID] = &leg
+				if known {
+					a.estimate(ctx, &leg, &level, perMeter)
+					// A stop at a charger sends the car on with a full charge
+					// as far as its limit goes.
+					if strings.Contains(strings.ToLower(s.Name+" "+s.Address), "supercharger") && level < limit {
+						level = limit
+					}
+				}
+			} else {
+				known = false
 			}
 		}
 		from = &to
 	}
 	writeJSON(w, legs)
+}
+
+// estimate fills in the charge a leg ends with, takes it off level, and
+// suggests a charger when that would be low.
+func (a *api) estimate(ctx context.Context, leg *Leg, level *float64, perMeter float64) {
+	start := *level
+	*level -= leg.Meters * perMeter
+	arrive := *level
+	leg.Arrive = &arrive
+	if arrive >= lowArrival || len(leg.Line) == 0 {
+		return
+	}
+	box := [4]float64{180, 90, -180, -90}
+	for _, p := range leg.Line {
+		box[0], box[1], box[2], box[3] = min(box[0], p[1]-0.05), min(box[1], p[0]-0.05), max(box[2], p[1]+0.05), max(box[3], p[0]+0.05)
+	}
+	if chargers, err := a.chargersIn(ctx, box); err == nil {
+		if c, ok := pickCharger(leg.Line, chargers, start, perMeter); ok {
+			leg.Charger = &c
+		}
+	}
 }
 
 // A jump this far between two positions, after this long a silence, means

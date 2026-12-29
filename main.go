@@ -120,8 +120,11 @@ func main() {
 	}
 
 	coverHistory(ctx, db, maps)
+	if box := os.Getenv("TILES_COVER"); box != "" {
+		go maps.coverBox(box)
+	}
 
-	a := &api{db: db, sender: os.Getenv("SENDER_URL"), alertURL: os.Getenv("ALERT_URL"), router: strings.TrimRight(os.Getenv("ROUTER_URL"), "/")}
+	a := &api{db: db, maps: maps, sender: os.Getenv("SENDER_URL"), alertURL: os.Getenv("ALERT_URL"), router: strings.TrimRight(os.Getenv("ROUTER_URL"), "/")}
 	if base := os.Getenv("GEOCODER_URL"); base != "" {
 		a.geo = newGeocoder(base, db)
 	}
@@ -212,6 +215,10 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 		// new time.
 		if m.Retained() || !json.Valid(m.Payload()) {
 			return
+		}
+		if p, ok := parsePosition(m.Payload()); field == "DestinationLocation" && ok {
+			// Where the car is headed gets its map before the car arrives.
+			maps.cover(p.Lat, p.Lon)
 		}
 		if p, ok := parsePosition(m.Payload()); field == "Location" && ok {
 			now := time.Now()

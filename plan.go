@@ -174,24 +174,33 @@ func (a *api) advancePlan(ctx context.Context, at position, alertURL string) {
 // Tesla chargers in view, from the self-hosted map data. It knows where
 // they are, not whether a stall is free.
 func (a *api) handleChargers(w http.ResponseWriter, r *http.Request) {
-	out := []Hit{}
 	var box [4]float64
 	if n, _ := fmt.Sscanf(r.URL.Query().Get("bbox"), "%f,%f,%f,%f", &box[0], &box[1], &box[2], &box[3]); n != 4 {
 		http.Error(w, "bbox must be west,south,east,north", http.StatusBadRequest)
 		return
 	}
-	if a.geo == nil {
-		writeJSON(w, out)
-		return
-	}
-	features, err := a.geo.get(r.Context(), "/api", url.Values{
-		"q": {"Tesla Supercharger"}, "osm_tag": {"amenity:charging_station"}, "limit": {"100"}, "lang": {"en"},
-		"bbox": {r.URL.Query().Get("bbox")},
-		"lat":  {fmt.Sprint((box[1] + box[3]) / 2)}, "lon": {fmt.Sprint((box[0] + box[2]) / 2)},
-	})
+	out, err := a.chargersIn(r.Context(), box)
 	if err != nil {
 		http.Error(w, "charger search is not available", http.StatusBadGateway)
 		return
+	}
+	writeJSON(w, out)
+}
+
+// chargersIn lists the Tesla chargers in a [west, south, east, north] box
+// from the map data kept at home.
+func (a *api) chargersIn(ctx context.Context, box [4]float64) ([]Hit, error) {
+	out := []Hit{}
+	if a.geo == nil {
+		return out, nil
+	}
+	features, err := a.geo.get(ctx, "/api", url.Values{
+		"q": {"Tesla Supercharger"}, "osm_tag": {"amenity:charging_station"}, "limit": {"100"}, "lang": {"en"},
+		"bbox": {fmt.Sprintf("%f,%f,%f,%f", box[0], box[1], box[2], box[3])},
+		"lat":  {fmt.Sprint((box[1] + box[3]) / 2)}, "lon": {fmt.Sprint((box[0] + box[2]) / 2)},
+	})
+	if err != nil {
+		return nil, err
 	}
 	// The map data often lists every stall of a site; one marker per site
 	// is enough, so results sharing a cell of about 300 m are merged.
@@ -209,7 +218,7 @@ func (a *api) handleChargers(w http.ResponseWriter, r *http.Request) {
 		name, detail := f.label()
 		out = append(out, Hit{Name: name, Detail: detail, Lat: lat, Lon: lon})
 	}
-	writeJSON(w, out)
+	return out, nil
 }
 
 // handleSavedPlans serves GET /api/plans: the names of the saved trips.

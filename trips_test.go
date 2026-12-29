@@ -244,3 +244,16 @@ func TestTurningTheCarAroundIsNotADrive(t *testing.T) {
 		t.Errorf("a short one-way drive gave %d drives, want 1", len(got))
 	}
 }
+
+func TestPickChargerTakesTheFarthestInReach(t *testing.T) {
+	// A road due north, about 111 km per degree, using 0.5% per km.
+	line := [][2]float64{{47.0, -122}, {47.5, -122}, {48.0, -122}, {48.5, -122}}
+	chargers := []Hit{{Name: "near", Lat: 47.5, Lon: -122.001}, {Name: "far", Lat: 48.0, Lon: -122.001}, {Name: "too far", Lat: 48.5, Lon: -122.001}, {Name: "off route", Lat: 47.5, Lon: -121.5}}
+	// 70% covers 120 km down to 10%: "far" at 111 km is in reach, the next is not.
+	if c, ok := pickCharger(line, chargers, 70, 0.0005); !ok || c.Name != "far" {
+		t.Errorf("picked %q %v, want far", c.Name, ok)
+	}
+	if _, ok := pickCharger(line, chargers, 12, 0.0005); ok {
+		t.Error("a charger 55 km away was picked with 4 km of range to spare")
+	}
+}

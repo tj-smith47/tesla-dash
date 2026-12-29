@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/protomaps/go-pmtiles/pmtiles"
@@ -198,6 +199,35 @@ func (t *tiles) cover(lat, lon float64) {
 	go t.fetch(name, fmt.Sprintf("%g,%g,%g,%g", cellLon, cellLat, cellLon+1, cellLat+1), detailZoom)
 }
 
+// coverBox downloads street-level tiles for every one-degree cell touching
+// a "west,south,east,north" box, one cell at a time. It is for the area the
+// owner wants whole from the start, where cover only follows the car.
+func (t *tiles) coverBox(box string) {
+	var w, s, e, n float64
+	if c, _ := fmt.Sscanf(box, "%f,%f,%f,%f", &w, &s, &e, &n); c != 4 || e <= w || n <= s || (e-w)*(n-s) > 400 {
+		slog.Error("TILES_COVER must be west,south,east,north and at most 400 square degrees", "value", box)
+		return
+	}
+	for lat := math.Floor(s); lat < n; lat++ {
+		for lon := math.Floor(w); lon < e; lon++ {
+			name := fmt.Sprintf("cell_%d_%d", int(lat), int(lon))
+			t.mu.Lock()
+			have := slices.ContainsFunc(t.archives, func(a archive) bool { return a.maxZoom >= detailZoom && a.contains(lat+0.5, lon+0.5) })
+			if !have {
+				t.tried[name] = time.Now()
+			}
+			t.mu.Unlock()
+			if !have {
+				t.fetch(name, fmt.Sprintf("%g,%g,%g,%g", lon, lat, lon+1, lat+1), detailZoom)
+			}
+		}
+	}
+}
+
+// minFreeBytes is the room a download needs left on the tiles volume. A
+// full volume would stop the downloads that matter most, where the car is.
+const minFreeBytes = 1 << 30
+
 // coverRegion makes sure the middle zooms exist for the wide blocks around
 // a position: its own and the eight next to it, which from western
 // Washington is the whole state and its neighbors. Without them, zooming
@@ -244,6 +274,10 @@ func (t *tiles) fetch(name, bbox string, maxZoom int8) {
 func (t *tiles) download(ctx context.Context, name, bbox string, maxZoom int8) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
+	var disk syscall.Statfs_t
+	if err := syscall.Statfs(t.dir, &disk); err == nil && disk.Bavail*uint64(disk.Bsize) < minFreeBytes {
+		return fmt.Errorf("under %d MB free on the tiles volume", minFreeBytes>>20)
+	}
 	build, err := t.latestBuild(ctx)
 	if err != nil {
 		return err

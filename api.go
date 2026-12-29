@@ -19,6 +19,8 @@ type api struct {
 	// sender is the address of the service that holds the car's login; empty
 	// when sending destinations is not set up.
 	sender string
+	// maps downloads map tiles for places that come up; nil in tests.
+	maps *tiles
 	// alertURL is the notification webhook; empty when alerts are not set up.
 	alertURL string
 	// router is the address of the self-hosted routing service; empty when
@@ -260,6 +262,9 @@ type Now struct {
 	Route  [][2]float64 `json:"route,omitempty"`
 	// Charge is set while the car is charging.
 	Charge *Charging `json:"charge,omitempty"`
+	// Suggest is set when the car is parked at a spot it has saved as work
+	// or a favorite and the owner has not named here: "Work" or "a favorite".
+	Suggest string `json:"suggest,omitempty"`
 	End
 }
 
@@ -382,7 +387,7 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 			for _, known := range [][2]string{{"LocatedAtWork", "Work"}, {"LocatedAtFavorite", "a favorite"}} {
 				var there bool
 				if a.db.QueryRow(ctx, `SELECT value = 'true' FROM readings WHERE field = $1 ORDER BY ts DESC LIMIT 1`, known[0]).Scan(&there); there {
-					now.Name = known[1]
+					now.Name, now.Suggest = known[1], known[1]
 					break
 				}
 			}
@@ -543,6 +548,10 @@ func (a *api) handleReverse(w http.ResponseWriter, r *http.Request) {
 		ID    int64 `json:"id"`
 		Alert bool  `json:"alert"`
 	}{End: End{Address: a.geo.at(r.Context(), lat, lon), Lat: lat, Lon: lon}}
+	// A place someone looks up is one they may drive to: have its map.
+	if a.maps != nil {
+		a.maps.cover(lat, lon)
+	}
 	if p := placeAt(places, lat, lon); p != nil {
 		out.Name, out.Alert, out.Home, out.ID = p.Name, p.Alert, p.Home, p.ID
 	}

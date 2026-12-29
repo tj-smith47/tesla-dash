@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -341,11 +342,20 @@ func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
 
 // CommandRequest asks the car to do something. Charging: {"action": "limit",
 // "percent": 80}, "start", "stop". Climate: "climate_on", "climate_off",
-// {"action": "temp", "celsius": 21}.
+// {"action": "temp", "celsius": 21}, {"action": "defrost", "on": true},
+// {"action": "seat_heat", "seat": 0, "level": 3}, {"action": "seat_cool",
+// "seat": 1, "level": 2}, {"action": "wheel_heat", "on": true}, {"action":
+// "keep", "level": 2}, {"action": "overheat", "on": true}.
 type CommandRequest struct {
 	Action  string  `json:"action"`
 	Percent int     `json:"percent"`
 	Celsius float64 `json:"celsius"`
+	On      bool    `json:"on"`
+	// Seat counts from the driver's: 0 driver, 1 passenger, 2 rear left,
+	// 4 rear middle, 5 rear right. Level is 0 (off) to 3, or for "keep"
+	// 0 off, 1 keep, 2 dog, 3 camp.
+	Seat  int `json:"seat"`
+	Level int `json:"level"`
 }
 
 // handleCommand serves POST /command. These commands are only accepted
@@ -354,6 +364,7 @@ func (s *sender) handleCommand(w http.ResponseWriter, r *http.Request) {
 	var req CommandRequest
 	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
 	command, body := "", map[string]any{}
+	level := req.Level >= 0 && req.Level <= 3
 	switch {
 	case req.Action == "limit" && req.Percent >= 50 && req.Percent <= 100:
 		command, body = "set_charge_limit", map[string]any{"percent": req.Percent}
@@ -367,6 +378,20 @@ func (s *sender) handleCommand(w http.ResponseWriter, r *http.Request) {
 		command = "auto_conditioning_stop"
 	case req.Action == "temp" && req.Celsius >= 15 && req.Celsius <= 28:
 		command, body = "set_temps", map[string]any{"driver_temp": req.Celsius, "passenger_temp": req.Celsius}
+	case req.Action == "defrost":
+		command, body = "set_preconditioning_max", map[string]any{"on": req.On, "manual_override": true}
+	case req.Action == "seat_heat" && slices.Contains([]int{0, 1, 2, 4, 5}, req.Seat) && level:
+		command, body = "remote_seat_heater_request", map[string]any{"seat_position": req.Seat, "level": req.Level}
+	case req.Action == "seat_cool" && (req.Seat == 0 || req.Seat == 1) && level:
+		// Tesla numbers the two ventilated seats from 1 and the levels
+		// from 1 for off.
+		command, body = "remote_seat_cooler_request", map[string]any{"seat_position": req.Seat + 1, "seat_cooler_level": req.Level + 1}
+	case req.Action == "wheel_heat":
+		command, body = "remote_steering_wheel_heater_request", map[string]any{"on": req.On}
+	case req.Action == "keep" && level:
+		command, body = "set_climate_keeper_mode", map[string]any{"climate_keeper_mode": req.Level, "manual_override": true}
+	case req.Action == "overheat":
+		command, body = "set_cabin_overheat_protection", map[string]any{"on": req.On, "fan_only": false}
 	default:
 		http.Error(w, "Not a valid request", http.StatusBadRequest)
 		return

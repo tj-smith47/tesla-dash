@@ -239,6 +239,9 @@ async function refreshNow() {
     : charge ? [charge.battery != null ? Math.round(charge.battery) + "%" + (charge.limit != null ? " → " + Math.round(charge.limit) + "%" : "") : "", charge.power ? Math.round(charge.power) + " kW" : "", charge.hoursLeft ? duration(charge.hoursLeft * 3600) + " left" : ""].filter(Boolean).join(" · ") : "";
   $("now-extra").hidden = !extra;
   $("now-extra").textContent = extra;
+  // The car has this spot saved, but not under a name it shares.
+  $("name-here").hidden = !now.suggest;
+  $("name-here").textContent = now.suggest === "Work" ? "The car has this saved as Work. Name it here" : "The car has this saved as a favorite. Name it here";
   if (!$("player").hidden) return;
   placeCar();
   if (first) showNow(0);
@@ -442,6 +445,19 @@ function drawPlan(message, bad) {
       if (!leg || !line) continue;
       line.textContent += " · " + miles(leg.meters) + ", " + duration(leg.seconds);
       meters += leg.meters; secs += leg.seconds; known++;
+      if (leg.arrive == null) continue;
+      // An estimate from the car's own energy use on recent drives.
+      const low = leg.arrive < 10;
+      line.append(el(`<span class="${low ? "low" : ""}"> · ${leg.arrive < 0 ? "out of range" : "arrive about " + Math.round(leg.arrive) + "%"}</span>`));
+      if (!low) continue;
+      const hint = el(`<div class="plan-charge"><span></span><button class="chip">Add</button></div>`);
+      hint.firstChild.textContent = leg.charger ? "Charge on the way: " + leg.charger.detail.split(",").slice(0, 2).join(",") : "No Supercharger found in reach on this leg";
+      hint.lastChild.hidden = !leg.charger;
+      hint.lastChild.addEventListener("click", () => {
+        const at = p.indexOf(s), c = leg.charger;
+        savePlan([...p.slice(0, at), { name: "Tesla Supercharger", address: c.detail, lat: c.lat, lon: c.lon }, ...p.slice(at)]).catch(() => drawPlan("Could not add the charger", true));
+      });
+      line.closest("[data-stop]").after(hint);
     }
     if (known) $("totals").textContent += " · " + miles(meters) + ", " + duration(secs) + (known < left.length ? " (some legs unknown)" : "");
   }).catch(() => {});
@@ -525,7 +541,7 @@ async function command(status, body, done) {
 
 // Climate on and off and the cabin temperature, sent to the car.
 function climateControl() {
-  const box = el(`<div class="charge-control"><label class="mono dim" for="cabin-temp">Cabin temperature</label><div class="limit-row"><input id="cabin-temp" type="range" min="60" max="82" step="1"><b></b><button class="chip primary">Set</button></div><div class="plan-actions"><button class="chip">Climate on</button><button class="chip">Climate off</button></div><p class="mono dim" role="status"></p></div>`);
+  const box = el(`<div class="charge-control"><label class="mono dim" for="cabin-temp">Cabin temperature</label><div class="limit-row"><span class="slider"><input id="cabin-temp" type="range" min="60" max="82" step="1"><span class="ends mono dim"><span>60°F</span><span>82°F</span></span></span><b></b><button class="chip primary">Set</button></div><div class="plan-actions"><button class="chip">Climate on</button><button class="chip">Climate off</button></div><p class="mono dim" role="status"></p></div>`);
   const slider = box.querySelector("input"), shown = box.querySelector("b"), status = box.querySelector("p");
   const [set, on, off] = box.querySelectorAll("button");
   const show = () => { shown.textContent = slider.value + "°F"; };
@@ -536,13 +552,49 @@ function climateControl() {
   set.addEventListener("click", async () => { if (await command(status, { action: "temp", celsius: Math.round((slider.value - 32) * 5 / 9 * 2) / 2 }, "Temperature set to " + slider.value + "°F")) state.cabinTarget = +slider.value; });
   on.addEventListener("click", () => command(status, { action: "climate_on" }, "Climate is on"));
   off.addEventListener("click", () => command(status, { action: "climate_off" }, "Climate is off"));
+
+  // The rest of the climate controls, each a row of choices. The choice the
+  // car last reported is marked, where it reports one.
+  const r = state.car || {};
+  const row = (label, choices, current, send) => {
+    const line = el(`<div class="pick"><span class="mono dim"></span><span class="seg"></span></div>`);
+    line.firstChild.textContent = label;
+    choices.forEach((name, n) => {
+      const b = el(`<button></button>`);
+      b.textContent = name;
+      b.setAttribute("aria-pressed", current === n);
+      b.addEventListener("click", async () => {
+        if (!(await command(status, send(n), label + ": " + name))) return;
+        line.querySelectorAll("button").forEach((o) => o.setAttribute("aria-pressed", o === b));
+      });
+      line.lastChild.append(b);
+    });
+    return line;
+  };
+  const levels = ["Off", "Low", "Med", "High"], onOff = ["Off", "On"];
+  const level = (k) => (typeof r[k] === "number" ? r[k] : undefined);
+  const more = el(`<details class="more"><summary class="mono dim">Seats, defrost and more</summary></details>`);
+  more.append(
+    row("Defrost", onOff, { DefrostModeStateOff: 0, DefrostModeStateNormal: 1, DefrostModeStateMax: 1 }[r.DefrostMode], (n) => ({ action: "defrost", on: !!n })),
+    row("Driver seat heat", levels, level("SeatHeaterLeft"), (n) => ({ action: "seat_heat", seat: 0, level: n })),
+    row("Driver seat vent", levels, level("ClimateSeatCoolingFrontLeft"), (n) => ({ action: "seat_cool", seat: 0, level: n })),
+    row("Passenger seat heat", levels, level("SeatHeaterRight"), (n) => ({ action: "seat_heat", seat: 1, level: n })),
+    row("Passenger seat vent", levels, level("ClimateSeatCoolingFrontRight"), (n) => ({ action: "seat_cool", seat: 1, level: n })),
+    row("Rear left heat", levels, level("SeatHeaterRearLeft"), (n) => ({ action: "seat_heat", seat: 2, level: n })),
+    row("Rear middle heat", levels, level("SeatHeaterRearCenter"), (n) => ({ action: "seat_heat", seat: 4, level: n })),
+    row("Rear right heat", levels, level("SeatHeaterRearRight"), (n) => ({ action: "seat_heat", seat: 5, level: n })),
+    row("Steering wheel heat", onOff, typeof r.HvacSteeringWheelHeatLevel === "number" ? Math.min(1, r.HvacSteeringWheelHeatLevel) : undefined, (n) => ({ action: "wheel_heat", on: !!n })),
+    row("Keep climate on", ["Off", "Keep", "Dog", "Camp"], { ClimateKeeperModeStateOff: 0, ClimateKeeperModeStateOn: 1, ClimateKeeperModeStateDog: 2, ClimateKeeperModeStateParty: 3 }[r.ClimateKeeperMode], (n) => ({ action: "keep", level: n })),
+    row("Cabin overheat protection", onOff, { CabinOverheatProtectionModeStateOff: 0, CabinOverheatProtectionModeStateOn: 1, CabinOverheatProtectionModeStateFanOnly: 1 }[r.CabinOverheatProtectionMode], (n) => ({ action: "overheat", on: !!n })),
+  );
+  status.before(more);
   return box;
 }
 
 // The charge limit and start and stop, sent to the car. The limit shown is
 // the car's last report.
 function chargeControl() {
-  const box = el(`<div class="charge-control"><label class="mono dim" for="limit">Charge limit</label><div class="limit-row"><input id="limit" type="range" min="50" max="100" step="1"><b></b><button class="chip primary">Set</button></div><div class="plan-actions"><button class="chip">Start charging</button><button class="chip">Stop charging</button></div><p class="mono dim" role="status"></p></div>`);
+  const box = el(`<div class="charge-control"><label class="mono dim" for="limit">Charge limit</label><div class="limit-row"><span class="slider"><input id="limit" type="range" min="50" max="100" step="1"><span class="ends mono dim"><span>50%</span><span>100%</span></span></span><b></b><button class="chip primary">Set</button></div><div class="plan-actions"><button class="chip">Start charging</button><button class="chip">Stop charging</button></div><p class="mono dim" role="status"></p></div>`);
   const slider = box.querySelector("input"), shown = box.querySelector("b"), status = box.querySelector("p");
   const [set, start, stop] = box.querySelectorAll("button");
   const show = () => { shown.textContent = slider.value + "%"; };
@@ -665,6 +717,7 @@ async function refreshVitals() {
   let car;
   try { car = await getJSON("api/car"); } catch (err) { return; }
   const r = car.readings, num = (k) => (typeof r[k] === "number" ? r[k] : null);
+  state.car = r;
   const cells = [];
   const icons = {
     Battery: '<rect x="1.5" y="4.5" width="11" height="7" rx="2"/><path d="M14.5 7 V9" stroke-linecap="round"/>',
@@ -1011,6 +1064,13 @@ function closePlace() {
 }
 $("back").addEventListener("click", closePlace);
 
+$("name-here").addEventListener("click", async () => {
+  const now = state.now;
+  await openPlace({ name: "", address: now.address, lat: now.lat, lon: now.lon, saved: false });
+  $("name-form").hidden = false;
+  $("place-input").value = now.suggest === "Work" ? "Work" : "";
+  $("place-input").focus();
+});
 $("name-place").addEventListener("click", () => {
   $("name-form").hidden = false;
   $("place-input").value = state.place.name || "";
