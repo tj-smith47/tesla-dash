@@ -666,13 +666,21 @@ async function refreshVitals() {
   try { car = await getJSON("api/car"); } catch (err) { return; }
   const r = car.readings, num = (k) => (typeof r[k] === "number" ? r[k] : null);
   const cells = [];
-  const cell = (label, value, note, warn, bar) => {
-    const c = el(`<div class="vital"><span class="mono dim"></span><b></b><span class="mono dim"></span></div>`);
-    c.children[0].textContent = label;
+  const icons = {
+    Battery: '<rect x="1.5" y="4.5" width="11" height="7" rx="2"/><path d="M14.5 7 V9" stroke-linecap="round"/>',
+    Charging: '<path d="M9 1.5 L4 9 H7.5 L7 14.5 L12 7 H8.5 Z" fill="currentColor" stroke="none"/>',
+    Tires: '<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2"/>',
+    Cabin: '<path d="M6.5 9.5 V3.5 a1.5 1.5 0 0 1 3 0 V9.5 a3 3 0 1 1 -3 0 Z"/>',
+    Doors: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7 V5 a2.5 2.5 0 0 1 5 0 V7"/>',
+  };
+  // One segment of the status bar: an icon, the figure, and a quiet note.
+  const cell = (label, value, note, warn) => {
+    const c = el(`<div class="vital"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">${icons[label]}</svg><b></b><span class="dim"></span></div>`);
     c.children[1].textContent = value;
-    c.children[2].textContent = note || "\u00a0";
+    c.children[2].textContent = note || "";
+    c.setAttribute("aria-label", [label, value, note].filter(Boolean).join(", "));
+    c.title = label;
     c.classList.toggle("warn", !!warn);
-    if (bar != null) c.children[1].after(el(`<span class="bar"><i style="width:${Math.max(0, Math.min(100, bar))}%"></i></span>`));
     cells.push(c);
   };
   if (num("ChargeLimitSoc") != null) state.limit = Math.round(num("ChargeLimitSoc"));
@@ -689,7 +697,7 @@ async function refreshVitals() {
     c.addEventListener("keydown", (e) => { if (e.key === "Enter") c.click(); });
   };
   const battery = num("BatteryLevel");
-  if (battery != null) cell("Battery", Math.round(battery) + "%", num("RatedRange") != null ? Math.round(num("RatedRange")) + " mi of range" : "", battery < 20, battery);
+  if (battery != null) cell("Battery", Math.round(battery) + "%", num("RatedRange") != null ? Math.round(num("RatedRange")) + " mi" : "", battery < 20);
   const charge = { DetailedChargeStateCharging: "Charging", DetailedChargeStateStarting: "Starting", DetailedChargeStateComplete: "Charged", DetailedChargeStateStopped: "Plugged in", DetailedChargeStateNoPower: "No power", DetailedChargeStateDisconnected: "Unplugged" }[r.DetailedChargeState];
   if (charge) {
     const power = (num("ACChargingPower") || 0) + (num("DCChargingPower") || 0), left = num("TimeToFullCharge");
@@ -702,12 +710,12 @@ async function refreshVitals() {
   if (tires.length) {
     const want = num("TpmsRecommendedFront"), low = Math.min(...tires);
     const psi = (v) => Math.round(v * 14.5038);
-    cell("Tires", psi(low) === psi(Math.max(...tires)) ? psi(low) + " psi" : psi(low) + "–" + psi(Math.max(...tires)) + " psi", want ? "recommended " + psi(want) : "", want && low < want * 0.85);
+    cell("Tires", psi(low) === psi(Math.max(...tires)) ? psi(low) + " psi" : psi(low) + "–" + psi(Math.max(...tires)) + " psi", "", want && low < want * 0.85);
   }
   if (num("HvacLeftTemperatureRequest") != null) state.cabinTarget = Math.round(num("HvacLeftTemperatureRequest") * 9 / 5 + 32);
   if (num("InsideTemp") != null || num("OutsideTemp") != null) {
     const climate = { HvacPowerStateOn: "climate on", HvacPowerStatePrecondition: "preconditioning", HvacPowerStateOverheatProtect: "overheat protection", HvacPowerStateOff: "climate off" }[r.HvacPower];
-    cell("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : "No data", [climate, num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) + " outside" : ""].filter(Boolean).join(" · "));
+    cell("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : "No data", [climate, num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) + " out" : ""].filter(Boolean).join(" · "));
     opens("car", "Climate control");
   }
   if (typeof r.Locked === "boolean") cell("Doors", r.Locked ? "Locked" : "Unlocked", "", !r.Locked);
