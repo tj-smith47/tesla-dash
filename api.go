@@ -324,6 +324,9 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	var now Now
 	if name := vehicleName.Load(); name != nil {
 		now.Car = *name
+	} else if last := nameAsked.Load(); time.Now().Unix()-last > 60 && nameAsked.CompareAndSwap(last, time.Now().Unix()) {
+		// The sender may not have been up when the site started.
+		go a.askName(context.WithoutCancel(ctx))
 	}
 	var raw, gear, dest []byte
 	var at time.Time

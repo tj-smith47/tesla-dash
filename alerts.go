@@ -277,6 +277,9 @@ func (w *watcher) carAlert(field string, payload []byte) (setting, message strin
 // stands in for "the car" wherever the site speaks to the owner.
 var vehicleName atomic.Pointer[string]
 
+// nameAsked is when Tesla was last asked for the name, in Unix seconds.
+var nameAsked atomic.Int64
+
 var theCar = regexp.MustCompile(`\b[Tt]he car\b`)
 
 // named puts the car's name where a message says "the car".
