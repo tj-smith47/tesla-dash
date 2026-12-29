@@ -142,3 +142,48 @@ func TestNameDestinationsPrefersASavedPlace(t *testing.T) {
 		t.Errorf("names = %q, %q, %q", dests[0].Name, dests[1].Name, dests[2].Name)
 	}
 }
+
+// Counter steps slightly longer than the road between their reports overlap;
+// the overlap must not be counted twice.
+func TestSelfDrivenNeverExceedsTheDrive(t *testing.T) {
+	t0 := time.Date(2026, 12, 29, 16, 0, 0, 0, time.UTC)
+	var pts []Point
+	var counters []Counter
+	for i := 0; i <= 60; i++ {
+		// About 290 m every 10 s, due north.
+		pts = append(pts, Point{T: t0.Add(time.Duration(i) * 10 * time.Second), Lat: 47 + float64(i)*0.0026, Lon: -122})
+	}
+	for i := 0; i <= 10; i++ {
+		// One mile on the counter per minute, while the track covers 1.08.
+		counters = append(counters, Counter{T: t0.Add(time.Duration(i) * time.Minute), Miles: 100 + float64(i)*1.2})
+	}
+	drives := segment(pts, nil, nil, counters, nil)
+	if len(drives) != 1 {
+		t.Fatalf("drives = %d", len(drives))
+	}
+	d := drives[0]
+	if d.SelfDrivenMeters > d.Meters || d.SelfDrivenMeters < d.Meters*0.9 {
+		t.Errorf("self-driven %.0f of %.0f m", d.SelfDrivenMeters, d.Meters)
+	}
+	for _, p := range d.Track {
+		if p[3] != 0 && p[3] != flagSelfDriving {
+			t.Fatalf("flags = %v", p[3])
+		}
+	}
+}
+
+func TestRouteLine(t *testing.T) {
+	// Field 1 holds "_p~iF~ps|U_ulLnnqC" scaled for six decimals:
+	// (3.85, -12.02) then (4.07, -12.095).
+	got := routeLine("ChJfcH5pRn5wc3xVX3VsTG5ucUMSAQA=")
+	if len(got) != 2 || got[0] != [2]float64{3.85, -12.02} || got[1] != [2]float64{4.07, -12.095} {
+		t.Errorf("route = %v", got)
+	}
+	if routeLine("not base64!") != nil || routeLine("AAAA") != nil {
+		t.Error("garbage gave a route")
+	}
+	rest := ahead([][2]float64{{47.0, -122}, {47.1, -122}, {47.2, -122}}, 47.11, -122)
+	if len(rest) != 2 || rest[0] != [2]float64{47.11, -122} || rest[1] != [2]float64{47.2, -122} {
+		t.Errorf("ahead = %v", rest)
+	}
+}

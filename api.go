@@ -216,6 +216,12 @@ type Now struct {
 	Dest    *End     `json:"dest,omitempty"`
 	Miles   *float64 `json:"miles,omitempty"`
 	Minutes *float64 `json:"minutes,omitempty"`
+	// Arrive is the battery the car expects to have left on arrival, in
+	// percent, Delay the minutes traffic adds, and Route the planned road
+	// from the car to the destination as [lat, lon] points.
+	Arrive *float64     `json:"arrive,omitempty"`
+	Delay  *float64     `json:"delay,omitempty"`
+	Route  [][2]float64 `json:"route,omitempty"`
 	End
 }
 
@@ -249,8 +255,13 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 			if name := placeName(places, t.Lat, t.Lon); name != "" {
 				now.Heading, now.Dest.Name = name, name
 			}
-			if left, err := a.series(ctx, at.Add(-10*time.Minute), time.Now(), "MilesToArrival", "MinutesToArrival"); err == nil {
+			if left, err := a.series(ctx, at.Add(-10*time.Minute), time.Now(), "MilesToArrival", "MinutesToArrival", "ExpectedEnergyPercentAtTripArrival", "RouteTrafficMinutesDelay"); err == nil {
 				now.Miles, now.Minutes = valueAt(left["MilesToArrival"], time.Now()), valueAt(left["MinutesToArrival"], time.Now())
+				now.Arrive, now.Delay = valueAt(left["ExpectedEnergyPercentAtTripArrival"], time.Now()), valueAt(left["RouteTrafficMinutesDelay"], time.Now())
+			}
+			var line string
+			if a.db.QueryRow(ctx, `SELECT value #>> '{}' FROM readings WHERE field = 'RouteLine' AND jsonb_typeof(value) = 'string' AND ts > $1 ORDER BY ts DESC LIMIT 1`, at.Add(-30*time.Minute)).Scan(&line) == nil {
+				now.Route = ahead(routeLine(line), p.Lat, p.Lon)
 			}
 		}
 	}

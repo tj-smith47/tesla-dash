@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -163,13 +164,16 @@ func newDrive(pts []Point, dests []Destination, counters []Counter, places []Pla
 		d.Track[i] = [4]float64{float64(p.T.Unix()), p.Lat, p.Lon, flags}
 	}
 	d.Meters = along[len(pts)-1]
-	for _, r := range selfDriven(pts, along, counters) {
-		for i := 1; i < len(pts); i++ {
-			// A stretch counts when its midpoint falls in a self-driven range.
-			if mid := (along[i-1] + along[i]) / 2; mid >= r[0] && mid < r[1] {
-				d.Track[i][3] += flagSelfDriving
-				d.SelfDrivenMeters += along[i] - along[i-1]
-			}
+	ranges := selfDriven(pts, along, counters)
+	for i := 1; i < len(pts); i++ {
+		// A stretch counts when its midpoint falls in a self-driven range.
+		// Ranges can overlap, because the counter's miles and the distance
+		// between reported positions do not agree exactly, so each stretch
+		// is counted once however many ranges cover it.
+		mid := (along[i-1] + along[i]) / 2
+		if slices.ContainsFunc(ranges, func(r [2]float64) bool { return mid >= r[0] && mid < r[1] }) {
+			d.Track[i][3] += flagSelfDriving
+			d.SelfDrivenMeters += along[i] - along[i-1]
 		}
 	}
 	if d.Meters < minDriveMeters {

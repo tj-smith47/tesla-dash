@@ -69,6 +69,9 @@ const ready = new Promise((resolve) => map.on("load", () => {
   // A dashed line says "roughly this way": the car did not report these points.
   map.addLayer({ id: "route-estimated", type: "line", source: "route", filter: kind("estimated"), layout: { "line-join": "round" }, paint: { "line-color": "#4da3ff", "line-opacity": 0.75, "line-width": 3, "line-dasharray": [1.5, 2] } });
   map.addLayer({ id: "route", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: line, paint: { "line-color": ["case", kind("self"), "#5ff2e0", "#4da3ff"], "line-width": 4 } });
+  // The road the car plans to take from where it is now.
+  map.addSource("ahead", { type: "geojson", data: empty });
+  map.addLayer({ id: "ahead", type: "line", source: "ahead", layout: { "line-join": "round" }, paint: { "line-color": "#e6f0fb", "line-opacity": 0.55, "line-width": 2.5, "line-dasharray": [0.5, 2] } });
   map.addLayer({ id: "done", type: "line", source: "done", layout: line, paint: { "line-color": "#e6f0fb", "line-width": 4 } });
   resolve();
 }));
@@ -214,6 +217,9 @@ async function refreshNow() {
   $("now-title").textContent = now.driving ? (now.heading ? "Driving to " + now.heading : "Driving") : "Parked at " + title(now);
   const left = now.driving && now.minutes != null ? " · " + (now.miles != null ? miles(now.miles * 1609.344) + ", " : "") + duration(now.minutes * 60) + " to go" : "";
   $("now-sub").textContent = since ? "since " + (startOfDay(since) < startOfDay(new Date()) ? fmtShort.format(since) + " " : "") + fmtTime.format(since) + (left || " · " + duration((Date.now() - since) / 1000)) : "";
+  const extra = now.driving ? [now.arrive != null ? "Arrive with " + Math.round(now.arrive) + "%" : "", now.delay >= 1 ? Math.round(now.delay) + " min traffic delay" : ""].filter(Boolean).join(" · ") : "";
+  $("now-extra").hidden = !extra;
+  $("now-extra").textContent = extra;
   if (!$("player").hidden) return;
   placeCar();
   if (first) showNow(0);
@@ -229,6 +235,7 @@ function placeCar() {
   const heading = b ? Math.atan2((b[2] - a[2]) * Math.cos(b[1] * Math.PI / 180), b[1] - a[1]) * 180 / Math.PI : 0;
   car.setLngLat([now.lon, now.lat]).setRotation(heading).addTo(map);
   if (now.dest) flag.setLngLat([now.dest.lon, now.dest.lat]).addTo(map); else flag.remove();
+  map.getSource("ahead")?.setData(now.route ? { type: "Feature", geometry: { type: "LineString", coordinates: now.route.map(([lat, lon]) => [lon, lat]) } } : empty);
 }
 // Frames the car, together with its destination while it is driving to one.
 function showNow(ms) {
@@ -297,6 +304,7 @@ function render() {
   $("feed-view").dataset.tab = state.tab;
   $("play-all").hidden = true;
   $("list").replaceChildren();
+  $("self-line").hidden = true;
   ({ activity: renderFeed, charging: renderCharges, totals: renderTotals, car: renderCar })[state.tab]();
 }
 document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => {
@@ -442,25 +450,54 @@ async function renderCar() {
   list.replaceChildren(grid);
 }
 
+// Home is the saved place of that name. Trips are counted from it.
+function isHome(end) { return (end.name || "").trim().toLowerCase() === "home"; }
+
 function renderFeed() {
   const d = state.drives;
   const total = d.reduce((s, x) => s + x.meters, 0), self = selfShare(d);
   $("count").textContent = d.length ? d.length + (d.length === 1 ? " drive" : " drives") : "No drives";
   $("totals").textContent = d.length
-    ? miles(total) + " · " + duration(d.reduce((s, x) => s + seconds(x), 0)) + (self.share > 0 ? " · " + self.share + "% self-driven" : "")
+    ? miles(total) + " · " + duration(d.reduce((s, x) => s + seconds(x), 0))
     : state.range === "recent" ? "Nothing in the last " + RECENT_DAYS + " days" : "Nothing recorded in this range";
+  $("self-line").hidden = !self.share;
+  $("self-line").textContent = self.share + "% self-driven";
   $("play-all").hidden = !d.length;
 
   const list = $("list");
   list.replaceChildren();
-  let lastDay = "";
-  const heading = (when) => {
-    const day = dayLabel(when);
-    if (day !== lastDay) list.append(el(`<div class="day mono dim">${day}</div>`));
-    lastDay = day;
+  const all = stops();
+  // Without a place called Home there is nothing to count trips from.
+  const grouped = all.some((s) => isHome(s.end));
+  let box = null, lastDay = "";
+
+  // A trip is everything between leaving Home and coming back: the stops
+  // from index first on, the drives to them, and the drive back home.
+  const openTrip = (first, driveHome) => {
+    const run = [];
+    for (let i = first; i < all.length && !isHome(all[i].end); i++) run.push(all[i]);
+    const drives = [...run.map((s) => s.drive), driveHome].filter(Boolean).reverse();
+    const meters = drives.reduce((s, x) => s + x.meters, 0);
+    box = el(`<div class="trip"><div class="trip-head"><span class="stop-main"><b></b><span class="mono dim"></span></span><button class="chip">Play</button></div></div>`);
+    box.querySelector("b").textContent = "Trip · " + run.length + (run.length === 1 ? " stop" : " stops");
+    box.querySelector(".mono").textContent = miles(meters) + " · " + duration(drives.reduce((s, x) => s + seconds(x), 0));
+    // The newest trip has no drive home yet.
+    if (!driveHome && first === 0) box.querySelector(".mono").append(el(`<span class="live"> · in progress</span>`));
+    box.querySelector(".chip").setAttribute("aria-label", "Play this trip");
+    box.querySelector(".chip").addEventListener("click", () => { state.sel = null; markLegs(); openPlayer(drives); play(); });
+    list.append(box);
+    lastDay = "";
   };
-  for (const s of stops()) {
-    heading(s.arrive || s.leave);
+
+  all.forEach((s, i) => {
+    const home = grouped && isHome(s.end);
+    if (home) box = null;
+    else if (grouped && !box) openTrip(i, null);
+    const into = () => box || list;
+    const day = dayLabel(s.arrive || s.leave);
+    if (day !== lastDay) into().append(el(`<div class="day mono dim">${day}</div>`));
+    lastDay = day;
+
     const here = s.last && !s.leave && state.now && !state.now.driving;
     // The newest drive is still under way while the car reports driving.
     const underWay = s.last && state.now && state.now.driving;
@@ -473,20 +510,29 @@ function renderFeed() {
     row.querySelector(".stop-name").textContent = title(s.end);
     row.querySelector(".mono").textContent = when;
     row.addEventListener("click", () => openPlace(s.end));
-    list.append(row);
-    if (s.drive) {
-      const x = s.drive;
-      const leg = el(`<button class="leg"><span class="marker"><i></i></span><span class="mono"></span></button>`);
-      const share = x.meters ? Math.round((x.selfDrivenMeters / x.meters) * 100) : 0;
-      leg.querySelector(".mono").textContent = "Drove " + miles(x.meters) + " · " + duration(seconds(x)) + (estimated(x) ? " · partly estimated" : "");
-      if (share > 0) leg.querySelector(".mono").append(el(`<span class="self"> · ${share}% self-driven</span>`));
-      if (x.label) leg.querySelector(".mono").append(" · " + x.label);
-      leg.setAttribute("aria-label", "Show the drive to " + title(x.to));
-      leg.addEventListener("click", () => selectDrive(x, leg));
-      leg.drive = x;
-      list.append(leg);
+    into().append(row);
+    if (!s.drive) return;
+
+    const x = s.drive;
+    // The drive home closes the trip listed below it.
+    if (home && all[i + 1] && !isHome(all[i + 1].end)) openTrip(i + 1, x);
+    const leg = el(`<button class="leg"><span class="marker"><i></i></span><span class="leg-main"><span class="mono"></span></span></button>`);
+    const share = x.meters ? Math.round((x.selfDrivenMeters / x.meters) * 100) : 0;
+    leg.querySelector(".mono").textContent = "Drove " + miles(x.meters) + " · " + duration(seconds(x));
+    // Everything else about the drive goes on a second line, so the first
+    // never wraps.
+    const more = [estimated(x) ? "partly estimated" : "", x.label].filter(Boolean).join(" · ");
+    if (share > 0 || more) {
+      const second = el(`<span class="mono"></span>`);
+      if (share > 0) second.append(el(`<span class="self">${share}% self-driven</span>`));
+      second.append((share > 0 && more ? " · " : "") + more);
+      leg.querySelector(".leg-main").append(second);
     }
-  }
+    leg.setAttribute("aria-label", "Show the drive to " + title(x.to));
+    leg.addEventListener("click", () => selectDrive(x, leg));
+    leg.drive = x;
+    into().append(leg);
+  });
   if (!d.length) list.append(el(`<p class="empty">Drives appear here a few seconds after the car parks.</p>`));
 }
 
@@ -761,6 +807,7 @@ function index() {
 function openPlayer(drives) {
   if (state.place) closePlace();
   flag.remove();
+  map.getSource("ahead")?.setData(empty);
   pause();
   state.playSet = drives;
   index();

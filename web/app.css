@@ -100,6 +100,13 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .marker i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--blue); background: var(--panel); }
 .stop.here .marker i { background: var(--blue); }
 .leg { min-height: 40px; color: var(--dim); }
+.leg-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.trip { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; padding: 4px; border: 1px solid var(--line); border-left: 2px solid var(--blue); border-radius: 4px; background: rgba(18, 35, 58, 0.35); }
+.trip-head { display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 8px; }
+.trip-head .stop-main { gap: 4px; }
+.trip-head b { font-family: "Space Grotesk", sans-serif; font-size: 15px; font-weight: 600; }
+.trip-head .chip { height: 32px; padding: 0 12px; font-size: 13px; }
+.live { color: var(--self); }
 .leg .marker i { width: 2px; height: 24px; border: 0; border-radius: 1px; background: var(--line); }
 .leg[aria-current="true"] .marker i { background: var(--blue); }
 .stop-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
