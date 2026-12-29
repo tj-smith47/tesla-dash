@@ -30,39 +30,65 @@ func (r SendRequest) valid() bool {
 	return r.Lat >= -90 && r.Lat <= 90 && r.Lon >= -180 && r.Lon <= 180 && (r.Lat != 0 || r.Lon != 0) && len(r.Address) <= 200
 }
 
-// handleSend serves POST /api/send by passing the destination to the
-// sender, which is the only part of the system holding the car's login.
-func (a *api) handleSend(w http.ResponseWriter, r *http.Request) {
+// errNoSender means sending destinations is not configured.
+var errNoSender = errors.New("Sending to the car is not set up")
+
+// sendToCar passes a destination to the sender, which is the only part of
+// the system holding the car's login. A failure the sender explained comes
+// back as a reply.
+func (a *api) sendToCar(ctx context.Context, req SendRequest) error {
 	if a.sender == "" {
-		http.Error(w, "Sending to the car is not set up", http.StatusServiceUnavailable)
-		return
+		return errNoSender
 	}
+	body, _ := json.Marshal(req)
+	ctx, cancel := context.WithTimeout(ctx, 75*time.Second)
+	defer cancel()
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, a.sender+"/send", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	res, err := http.DefaultClient.Do(out)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		text, _ := io.ReadAll(io.LimitReader(res.Body, 512))
+		return reply(strings.TrimSpace(string(text)))
+	}
+	return nil
+}
+
+// sendFailed answers a request whose destination did not reach the car.
+func sendFailed(w http.ResponseWriter, err error) {
+	var said reply
+	switch {
+	case errors.Is(err, errNoSender):
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	case errors.As(err, &said):
+		http.Error(w, string(said), http.StatusBadGateway)
+	default:
+		log.Printf("send: %v", err)
+		http.Error(w, "Could not reach the car", http.StatusBadGateway)
+	}
+}
+
+// handleSend serves POST /api/send.
+func (a *api) handleSend(w http.ResponseWriter, r *http.Request) {
 	var req SendRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || !req.valid() {
 		http.Error(w, "Not a valid destination", http.StatusBadRequest)
 		return
 	}
-	body, _ := json.Marshal(req)
-	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
-	defer cancel()
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, a.sender+"/send", bytes.NewReader(body))
-	if err != nil {
-		http.Error(w, "Could not reach the car", http.StatusBadGateway)
+	if err := a.sendToCar(r.Context(), req); err != nil {
+		sendFailed(w, err)
 		return
 	}
-	res, err := http.DefaultClient.Do(out)
-	if err != nil {
-		log.Printf("send: %v", err)
-		http.Error(w, "Could not reach the car", http.StatusBadGateway)
-		return
-	}
-	defer res.Body.Close()
-	w.WriteHeader(res.StatusCode)
-	io.Copy(w, io.LimitReader(res.Body, 512))
+	w.WriteHeader(http.StatusNoContent)
 }
 
-// sender holds the Tesla login and does one thing with it: set the car's
-// navigation destination. Tesla's refresh tokens are single use, so each
+// sender holds the Tesla login and does two things with it: set the car's
+// navigation destination, and read its tire pressures. Tesla's refresh tokens are single use, so each
 // new one is written to stateDir before it is relied on.
 type sender struct {
 	clientID string
@@ -97,6 +123,7 @@ func runSender() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /send", s.handle)
+	mux.HandleFunc("GET /tires", s.handleTires)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	log.Print("sender listening on :8081")
 	log.Fatal((&http.Server{Addr: ":8081", Handler: mux, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
@@ -180,13 +207,50 @@ func (s *sender) send(ctx context.Context, req SendRequest) error {
 	}
 }
 
+// handleTires serves GET /tires: the four tire pressures and the pressures
+// the car recommends, in bar. The car's live stream reports tire pressure
+// as unavailable, so this reads them from Tesla's API instead. A sleeping
+// car is left asleep and answers 503.
+func (s *sender) handleTires(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.vin+"/vehicle_data?endpoints=vehicle_state", nil)
+	if err != nil || status != http.StatusOK {
+		http.Error(w, "The car did not answer", http.StatusServiceUnavailable)
+		return
+	}
+	var out struct {
+		Response struct {
+			State struct {
+				FL    *float64 `json:"tpms_pressure_fl"`
+				FR    *float64 `json:"tpms_pressure_fr"`
+				RL    *float64 `json:"tpms_pressure_rl"`
+				RR    *float64 `json:"tpms_pressure_rr"`
+				Front *float64 `json:"tpms_rcp_front_value"`
+				Rear  *float64 `json:"tpms_rcp_rear_value"`
+			} `json:"vehicle_state"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(text, &out) != nil {
+		http.Error(w, "The car did not answer", http.StatusServiceUnavailable)
+		return
+	}
+	t := out.Response.State
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]*float64{"TpmsPressureFl": t.FL, "TpmsPressureFr": t.FR, "TpmsPressureRl": t.RL, "TpmsPressureRr": t.RR, "TpmsRecommendedFront": t.Front, "TpmsRecommendedRear": t.Rear})
+}
+
 func (s *sender) call(ctx context.Context, path string, body any) (int, []byte, error) {
+	return s.request(ctx, http.MethodPost, path, body)
+}
+
+func (s *sender) request(ctx context.Context, method, path string, body any) (int, []byte, error) {
 	token, err := s.token(ctx)
 	if err != nil {
 		return 0, nil, err
 	}
 	payload, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.api+path, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, s.api+path, bytes.NewReader(payload))
 	if err != nil {
 		return 0, nil, err
 	}

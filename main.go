@@ -41,6 +41,16 @@ CREATE TABLE IF NOT EXISTS places (
 	lon  double precision NOT NULL
 );
 ALTER TABLE places ADD COLUMN IF NOT EXISTS alert boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS plan_stops (
+	id         bigserial PRIMARY KEY,
+	position   integer NOT NULL,
+	name       text NOT NULL,
+	address    text NOT NULL DEFAULT '',
+	lat        double precision NOT NULL,
+	lon        double precision NOT NULL,
+	sent_at    timestamptz,
+	arrived_at timestamptz
+);
 CREATE TABLE IF NOT EXISTS labels (
 	start timestamptz PRIMARY KEY,
 	label text NOT NULL
@@ -90,13 +100,12 @@ func main() {
 
 	coverHistory(ctx, db, maps)
 
-	client := subscribe(ctx, db, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
-	defer client.Disconnect(250)
-
 	a := &api{db: db, sender: os.Getenv("SENDER_URL")}
 	if base := os.Getenv("GEOCODER_URL"); base != "" {
 		a.geo = newGeocoder(base, db)
 	}
+	client := subscribe(ctx, a, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
+	defer client.Disconnect(250)
 	pages, _ := fs.Sub(web, "web")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/drives", a.handleDrives)
@@ -111,6 +120,10 @@ func main() {
 	mux.HandleFunc("DELETE /api/places/{id}", a.handleDeletePlace)
 	mux.HandleFunc("POST /api/send", a.handleSend)
 	mux.HandleFunc("POST /api/labels", a.handleLabel)
+	mux.HandleFunc("GET /api/plan", a.handlePlan)
+	mux.HandleFunc("PUT /api/plan", a.handleSavePlan)
+	mux.HandleFunc("POST /api/plan/send", a.handleSendNext)
+	mux.HandleFunc("GET /api/chargers", a.handleChargers)
 	mux.HandleFunc("GET /api/export", a.handleExport)
 	mux.HandleFunc("GET /tiles/{z}/{x}/{y}", maps.handle)
 	mux.Handle("GET /", http.FileServerFS(pages))
@@ -137,7 +150,8 @@ func main() {
 	}
 }
 
-func subscribe(ctx context.Context, db *pgxpool.Pool, maps *tiles, url, user, password, vin string) mqtt.Client {
+func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vin string) mqtt.Client {
+	db := a.db
 	prefix := "telemetry/" + vin + "/v/"
 	// The broker client delivers messages one at a time, in order, so the
 	// watcher needs no lock.
@@ -170,10 +184,16 @@ func subscribe(ctx context.Context, db *pgxpool.Pool, maps *tiles, url, user, pa
 				maps.cover(p.Lat, p.Lon)
 			}
 		}
-		if alertURL == "" || (field != "Location" && field != "Gear") {
+		if field != "Location" && field != "Gear" {
 			return
 		}
-		places, err := (&api{db: db}).places(ctx)
+		parked := string(m.Payload()) == `"ShiftStateP"`
+		if field == "Gear" && parked && watch.prev != nil {
+			// Sending can wait on a sleeping car, and must not hold up the
+			// readings behind it.
+			go a.advancePlan(ctx, *watch.prev, alertURL)
+		}
+		places, err := a.places(ctx)
 		if err != nil {
 			slog.Error("alert places", "err", err)
 			return
@@ -181,13 +201,15 @@ func subscribe(ctx context.Context, db *pgxpool.Pool, maps *tiles, url, user, pa
 		var alerts []string
 		if p, ok := parsePosition(m.Payload()); field == "Location" && ok {
 			alerts = watch.moved(p, places)
-		} else if string(m.Payload()) == `"ShiftStateP"` {
+		} else if parked {
 			if msg := watch.parked(places); msg != "" {
 				alerts = []string{msg}
 			}
 		}
 		for _, msg := range alerts {
-			go notify(ctx, alertURL, msg)
+			if alertURL != "" {
+				go notify(ctx, alertURL, msg)
+			}
 		}
 	}
 	opts := mqtt.NewClientOptions().

@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -207,11 +209,12 @@ type Car struct {
 	DrainPerDay *float64 `json:"drainPerDay"`
 }
 
-var carFields = []string{"BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge"}
+var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge"}
 
 // handleCar serves GET /api/car.
 func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	a.tires(ctx)
 	car := Car{Readings: map[string]json.RawMessage{}}
 	rows, err := a.db.Query(ctx, `SELECT DISTINCT ON (field) field, ts, value FROM readings WHERE field = ANY($1) AND jsonb_typeof(value) <> 'null' ORDER BY field, ts DESC`, carFields)
 	if err != nil {
@@ -242,6 +245,41 @@ func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {
 		car.DrainPerDay = drain(drives, sessions, battery["BatteryLevel"], now)
 	}
 	writeJSON(w, car)
+}
+
+// tires stores the car's tire pressures from Tesla's API when the newest
+// ones on record are over half an hour old. The live stream reports them as
+// unavailable on this car, so without this there would be none. A sleeping
+// car is not woken: its last pressures stay on record.
+func (a *api) tires(ctx context.Context) {
+	if a.sender == "" {
+		return
+	}
+	var fresh bool
+	a.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM readings WHERE field = 'TpmsPressureFl' AND jsonb_typeof(value) = 'number' AND ts > now() - interval '30 minutes')`).Scan(&fresh)
+	if fresh {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.sender+"/tires", nil)
+	if err != nil {
+		return
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer res.Body.Close()
+	var values map[string]*float64
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&values) != nil {
+		return
+	}
+	for field, v := range values {
+		if v != nil && strings.HasPrefix(field, "Tpms") {
+			a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, to_jsonb($2::float8))`, field, *v)
+		}
+	}
 }
 
 // drain is the battery lost per day across the stretches the car sat parked

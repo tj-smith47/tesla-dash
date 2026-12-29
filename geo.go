@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,7 +46,51 @@ type photonFeature struct {
 		City        string `json:"city"`
 		State       string `json:"state"`
 		Country     string `json:"countrycode"`
+		Key         string `json:"osm_key"`
+		Value       string `json:"osm_value"`
 	} `json:"properties"`
+}
+
+// A parked car is named after a business only when it is this close to it;
+// further away it is more likely next door or across the street.
+const businessMeters = 40
+
+// business reports whether a feature is somewhere people go by name: a shop,
+// a restaurant, a charger. Street furniture and parking are not.
+func (f photonFeature) business() bool {
+	p := f.Properties
+	if p.Name == "" {
+		return false
+	}
+	switch p.Key {
+	case "shop", "tourism", "office", "craft", "healthcare":
+		return true
+	case "amenity":
+		return !slices.Contains([]string{"parking", "parking_space", "parking_entrance", "bicycle_parking", "bench", "waste_basket", "recycling", "toilets", "vending_machine", "post_box", "drinking_water", "shelter", "atm"}, p.Value)
+	case "leisure":
+		return slices.Contains([]string{"fitness_centre", "sports_centre", "park", "golf_course", "stadium", "bowling_alley", "marina"}, p.Value)
+	}
+	return false
+}
+
+// nearest picks what to call a position from the features around it,
+// nearest first: a business right there, else the first street address,
+// else whatever is nearest.
+func nearest(features []photonFeature, lat, lon float64) (photonFeature, bool) {
+	for _, f := range features {
+		if f.business() && meters(lat, lon, f.Geometry.Coordinates[1], f.Geometry.Coordinates[0]) <= businessMeters {
+			return f, true
+		}
+	}
+	for _, f := range features {
+		if f.Properties.HouseNumber != "" && f.Properties.Street != "" {
+			return f, true
+		}
+	}
+	if len(features) > 0 {
+		return features[0], true
+	}
+	return photonFeature{}, false
 }
 
 // label splits a result into the line that identifies it and the line that
@@ -140,17 +185,18 @@ func (g *geocoder) known(ctx context.Context) (map[[2]int]string, error) {
 	return out, rows.Err()
 }
 
-// reverse returns the address nearest a position and stores it. An empty
+// reverse returns what is at a position, a business by name or else the
+// nearest street address, and stores it. An empty
 // answer is stored too: open road has no address, and asking again would
 // not find one.
 func (g *geocoder) reverse(ctx context.Context, lat, lon float64) (string, error) {
-	features, err := g.get(ctx, "/reverse", url.Values{"lat": {fmt.Sprint(lat)}, "lon": {fmt.Sprint(lon)}, "limit": {"1"}, "lang": {"en"}, "radius": {"0.2"}})
+	features, err := g.get(ctx, "/reverse", url.Values{"lat": {fmt.Sprint(lat)}, "lon": {fmt.Sprint(lon)}, "limit": {"10"}, "lang": {"en"}, "radius": {"0.2"}})
 	if err != nil {
 		return "", err
 	}
 	label := ""
-	if len(features) > 0 {
-		name, detail := features[0].label()
+	if f, ok := nearest(features, lat, lon); ok {
+		name, detail := f.label()
 		label = strings.Trim(name+", "+detail, ", ")
 	}
 	a, b := cell(lat, lon)

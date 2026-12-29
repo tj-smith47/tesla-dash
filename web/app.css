@@ -72,7 +72,7 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .tabs button { flex: 1; height: 40px; min-width: 0; padding: 0 4px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--dim); font-weight: 500; }
 .tabs button:hover { color: var(--text); }
 .tabs button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--blue); }
-[data-tab="car"] .ranges, [data-tab="car"] .datenav, [data-tab="car"] .custom { display: none !important; }
+[data-tab="car"] .ranges, [data-tab="car"] .datenav, [data-tab="car"] .custom, [data-tab="plan"] .ranges, [data-tab="plan"] .datenav, [data-tab="plan"] .custom { display: none !important; }
 .ranges { display: flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
 .ranges button { flex: 1; height: 36px; min-width: 0; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--dim); font-weight: 500; }
 .ranges button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
@@ -107,6 +107,14 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .trip-head b { font-family: "Space Grotesk", sans-serif; font-size: 15px; font-weight: 600; }
 .trip-head .chip { height: 32px; padding: 0 12px; font-size: 13px; }
 .live { color: var(--self); }
+.plan-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px; }
+.plan-stop { display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 8px; border-radius: 4px; }
+.plan-stop .n { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--blue); border-radius: 50%; font-size: 12px; font-weight: 600; }
+.plan-stop.reached .n { background: var(--blue); color: var(--ink); }
+.plan-stop .icon { width: 36px; height: 36px; }
+.plan-stop .icon:disabled { opacity: 0.3; cursor: default; }
+.charger { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 1px solid var(--ink); border-radius: 50%; background: var(--self); color: var(--ink); cursor: pointer; }
+.between { padding: 6px 12px; text-align: center; }
 .leg .marker i { width: 2px; height: 24px; border: 0; border-radius: 1px; background: var(--line); }
 .leg[aria-current="true"] .marker i { background: var(--blue); }
 .stop-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

@@ -261,7 +261,11 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 			}
 			var line string
 			if a.db.QueryRow(ctx, `SELECT value #>> '{}' FROM readings WHERE field = 'RouteLine' AND jsonb_typeof(value) = 'string' AND ts > $1 ORDER BY ts DESC LIMIT 1`, at.Add(-30*time.Minute)).Scan(&line) == nil {
-				now.Route = ahead(routeLine(line), p.Lat, p.Lon)
+				// The route on record may still be the one to the previous
+				// destination; it counts only if it ends at this one.
+				if route := routeLine(line); len(route) > 0 && meters(route[len(route)-1][0], route[len(route)-1][1], t.Lat, t.Lon) <= arrivedMeters {
+					now.Route = ahead(route, p.Lat, p.Lon)
+				}
 			}
 		}
 	}

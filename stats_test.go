@@ -89,3 +89,15 @@ func TestCSVCell(t *testing.T) {
 		}
 	}
 }
+
+func TestNextPlanStop(t *testing.T) {
+	now := time.Now()
+	stops := []PlanStop{{ID: 1, ArrivedAt: &now}, {ID: 2, SentAt: &now}, {ID: 3}}
+	if s := next(stops); s == nil || s.ID != 2 {
+		t.Errorf("next = %+v", s)
+	}
+	stops[1].ArrivedAt, stops[2].ArrivedAt = &now, &now
+	if next(stops) != nil {
+		t.Error("a finished trip has no next stop")
+	}
+}

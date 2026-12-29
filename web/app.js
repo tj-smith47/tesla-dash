@@ -109,6 +109,8 @@ const state = {
   drives: [],     // every drive in the shown range, oldest first
   charges: [],    // charging sessions in the shown range
   car: null,      // the car's latest readings
+  plan: [],       // the planned trip's stops, in order
+  chargers: false, // whether chargers are drawn on the map
   playing: false,
   playSet: [],    // the drives the player runs over
   sel: null,      // the selected drive, when one is picked from the feed
@@ -204,6 +206,9 @@ async function getJSON(url, options) {
 async function refreshNow() {
   let now;
   try { now = await getJSON("api/now"); } catch (err) { return; }
+  if (state.tab === "plan" && !$("feed-view").hidden) getJSON("api/plan").then((p) => {
+    if (JSON.stringify(p) !== JSON.stringify(state.plan) && state.tab === "plan") { state.plan = p; drawPlan(); }
+  }).catch(() => {});
   const moved = !state.now || state.now.at !== now.at;
   const first = !state.now;
   state.now = now;
@@ -286,26 +291,12 @@ async function load(quiet) {
   } else if ($("player").hidden) { drawRoutes(drives); placeCar(); }
 }
 
-// stops turns drives into the places the car stayed between them, newest
-// first, each with the drive that brought the car there.
-function stops() {
-  const out = [];
-  const d = state.drives;
-  for (let i = d.length - 1; i >= 0; i--) {
-    const next = d[i + 1];
-    const stayed = next && apart(next.from, d[i].to) <= NEAR_METERS;
-    out.push({ end: d[i].to, arrive: new Date(d[i].end), leave: stayed ? new Date(next.start) : null, last: i === d.length - 1, drive: d[i] });
-  }
-  if (d.length) out.push({ end: d[0].from, arrive: null, leave: new Date(d[0].start), drive: null });
-  return out;
-}
-
 function render() {
   $("feed-view").dataset.tab = state.tab;
   $("play-all").hidden = true;
   $("list").replaceChildren();
   $("self-line").hidden = true;
-  ({ activity: renderFeed, charging: renderCharges, totals: renderTotals, car: renderCar })[state.tab]();
+  ({ activity: renderFeed, charging: renderCharges, totals: renderTotals, car: renderCar, plan: renderPlan })[state.tab]();
 }
 document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => {
   state.tab = b.dataset.tab;
@@ -329,6 +320,103 @@ function efficiency(drives) {
   const m = known.reduce((s, d) => s + d.meters, 0);
   return m ? Math.round(known.reduce((s, d) => s + d.energyUsed, 0) * 1000 / (m / 1609.344)) + " Wh/mi" : "";
 }
+
+// --- the trip plan --------------------------------------------------------
+
+const ICONS = {
+  up: '<path d="M3 10 L8 5 L13 10"/>',
+  down: '<path d="M3 6 L8 11 L13 6"/>',
+  remove: '<path d="M3 3 L13 13 M13 3 L3 13"/>',
+};
+function iconButton(kind, label) {
+  const b = el(`<button class="icon"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${ICONS[kind]}</svg></button>`);
+  b.setAttribute("aria-label", label);
+  return b;
+}
+
+async function savePlan(stops) {
+  state.plan = await getJSON("api/plan", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(stops) });
+  if (state.tab === "plan") drawPlan();
+}
+
+async function renderPlan() {
+  $("count").textContent = "Trip plan";
+  $("totals").textContent = "Loading";
+  try { state.plan = await getJSON("api/plan"); } catch (err) { $("totals").textContent = "Could not load"; return; }
+  if (state.tab === "plan") drawPlan();
+}
+
+function drawPlan(message, bad) {
+  const p = state.plan, list = $("list");
+  const left = p.filter((s) => !s.arrivedAt), current = left[0];
+  $("totals").textContent = !p.length ? "No stops yet" : !left.length ? "Trip finished" : left.length + (left.length === 1 ? " stop to go" : " stops to go");
+  list.replaceChildren();
+  const actions = el(`<div class="plan-actions"><button class="chip primary"></button><button class="chip" aria-pressed="false">Chargers</button><button class="chip">Clear</button></div>`);
+  const [send, chargers, clear] = actions.children;
+  send.textContent = !current ? "Start trip" : current.sentAt ? "Send again" : p.some((s) => s.sentAt) ? "Send next stop" : "Start trip";
+  send.disabled = !current;
+  clear.disabled = !p.length;
+  chargers.setAttribute("aria-pressed", state.chargers);
+  chargers.title = "Show Tesla chargers on the map";
+  send.addEventListener("click", async () => {
+    send.disabled = true;
+    drawStatus("Sending to the car");
+    try {
+      const res = await fetch("api/plan/send", { method: "POST" });
+      if (!res.ok) throw new Error((await res.text()).trim() || res.status);
+      state.plan = await res.json();
+      drawPlan("Sent. Each next stop goes to the car when it parks at the one before.");
+    } catch (err) {
+      drawPlan(String(err.message || err).slice(0, 120), true);
+    }
+  });
+  chargers.addEventListener("click", () => { state.chargers = !state.chargers; chargers.setAttribute("aria-pressed", state.chargers); loadChargers(); });
+  clear.addEventListener("click", () => savePlan([]).catch(() => drawPlan("Could not save", true)));
+  const status = el(`<p class="mono dim" id="plan-status" role="status"></p>`);
+  status.textContent = message || "";
+  if (bad) status.className = "mono bad";
+  list.append(actions, status);
+
+  p.forEach((s, i) => {
+    const row = el(`<div class="plan-stop${s.arrivedAt ? " reached" : ""}"><span class="n">${i + 1}</span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></div>`);
+    row.querySelector(".stop-name").textContent = s.name;
+    row.querySelector(".mono").textContent = s.arrivedAt ? "Reached " + fmtTime.format(new Date(s.arrivedAt)) : s.sentAt ? "On the car's screen since " + fmtTime.format(new Date(s.sentAt)) : s === current ? "Next" : "Waiting";
+    const move = (to) => { const next = [...p]; next.splice(to, 0, ...next.splice(i, 1)); savePlan(next).catch(() => drawPlan("Could not save", true)); };
+    const up = iconButton("up", "Move " + s.name + " earlier"), down = iconButton("down", "Move " + s.name + " later"), remove = iconButton("remove", "Remove " + s.name);
+    up.disabled = i === 0;
+    down.disabled = i === p.length - 1;
+    up.addEventListener("click", () => move(i - 1));
+    down.addEventListener("click", () => move(i + 1));
+    remove.addEventListener("click", () => savePlan(p.filter((o) => o !== s)).catch(() => drawPlan("Could not save", true)));
+    row.querySelector(".stop-main").addEventListener("click", () => map.flyTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 13), duration: reducedMotion ? 0 : 900 }));
+    row.append(up, down, remove);
+    list.append(row);
+  });
+  if (!p.length) list.append(el(`<p class="empty">Search a place or drop a pin, then choose Add to trip. The first stop goes to the car when you start; each next one is sent when the car parks at the stop before it.</p>`));
+}
+function drawStatus(text) { const s = $("plan-status"); if (s) { s.className = "mono dim"; s.textContent = text; } }
+
+// Tesla chargers in view, from the map data kept at home: where they are,
+// not whether a stall is free.
+let chargerPins = [], chargerRequest = 0;
+async function loadChargers() {
+  const mine = ++chargerRequest;
+  let found = [];
+  // Zoomed far out there are more than is useful to draw.
+  if (state.chargers && map.getZoom() >= 6.5) {
+    const b = map.getBounds();
+    try { found = await getJSON("api/chargers?bbox=" + [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(4)).join(",")); } catch (err) { found = []; }
+  }
+  if (mine !== chargerRequest) return;
+  chargerPins.forEach((m) => m.remove());
+  chargerPins = found.map((c) => {
+    const pin = el(`<button class="charger"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M7 0 L2 7 H5.5 L4.5 12 L10 5 H6.5 Z"/></svg></button>`);
+    pin.setAttribute("aria-label", c.name + ", " + c.detail);
+    pin.addEventListener("click", (ev) => { ev.stopPropagation(); openPlace({ name: "", address: [c.name, c.detail].filter(Boolean).join(", "), lat: c.lat, lon: c.lon, saved: false }); });
+    return new maplibregl.Marker({ element: pin }).setLngLat([c.lon, c.lat]).addTo(map);
+  });
+}
+map.on("moveend", () => { if (state.chargers) loadChargers(); });
 
 function renderCharges() {
   const c = state.charges, list = $("list");
@@ -438,12 +526,13 @@ async function renderCar() {
   show("Outside", num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) : null);
   // The car reports tire pressure in bar.
   const psi = (k) => (num(k) != null ? Math.round(num(k) * 14.5038) + " psi" : "No data");
-  const tires = el(`<div class="stat wide"><span class="mono dim">Tires</span><div class="tires"></div></div>`);
+  const tires = el(`<div class="stat wide"><span class="mono dim">Tires</span><div class="tires"></div><span class="dim"></span></div>`);
+  if (num("TpmsRecommendedFront") != null) tires.lastChild.textContent = "Recommended " + psi("TpmsRecommendedFront") + " front, " + psi("TpmsRecommendedRear") + " rear";
   for (const [label, k] of [["Front left", "Fl"], ["Front right", "Fr"], ["Rear left", "Rl"], ["Rear right", "Rr"]]) {
     const cell = el(`<span><span class="dim"></span><span></span></span>`);
     cell.children[0].textContent = label;
     cell.children[1].textContent = psi("TpmsPressure" + k);
-    tires.lastChild.append(cell);
+    tires.children[1].append(cell);
   }
   grid.append(tires);
   show("Software", typeof r.Version === "string" && r.Version ? r.Version : null, "", true);
@@ -466,74 +555,74 @@ function renderFeed() {
 
   const list = $("list");
   list.replaceChildren();
-  const all = stops();
-  // Without a place called Home there is nothing to count trips from.
-  const grouped = all.some((s) => isHome(s.end));
-  let box = null, lastDay = "";
+  if (!d.length) return list.append(el(`<p class="empty">Drives appear here a few seconds after the car parks.</p>`));
 
-  // A trip is everything between leaving Home and coming back: the stops
-  // from index first on, the drives to them, and the drive back home.
-  const openTrip = (first, driveHome) => {
-    const run = [];
-    for (let i = first; i < all.length && !isHome(all[i].end); i++) run.push(all[i]);
-    const drives = [...run.map((s) => s.drive), driveHome].filter(Boolean).reverse();
-    const meters = drives.reduce((s, x) => s + x.meters, 0);
-    box = el(`<div class="trip"><div class="trip-head"><span class="stop-main"><b></b><span class="mono dim"></span></span><button class="chip">Play</button></div></div>`);
-    box.querySelector("b").textContent = "Trip · " + run.length + (run.length === 1 ? " stop" : " stops");
-    box.querySelector(".mono").textContent = miles(meters) + " · " + duration(drives.reduce((s, x) => s + seconds(x), 0));
-    // The newest trip has no drive home yet.
-    if (!driveHome && first === 0) box.querySelector(".mono").append(el(`<span class="live"> · in progress</span>`));
-    box.querySelector(".chip").setAttribute("aria-label", "Play this trip");
-    box.querySelector(".chip").addEventListener("click", () => { state.sel = null; markLegs(); openPlayer(drives); play(); });
-    list.append(box);
-    lastDay = "";
-  };
-
-  all.forEach((s, i) => {
-    const home = grouped && isHome(s.end);
-    if (home) box = null;
-    else if (grouped && !box) openTrip(i, null);
-    const into = () => box || list;
-    const day = dayLabel(s.arrive || s.leave);
-    if (day !== lastDay) into().append(el(`<div class="day mono dim">${day}</div>`));
-    lastDay = day;
-
-    const here = s.last && !s.leave && state.now && !state.now.driving;
-    // The newest drive is still under way while the car reports driving.
-    const underWay = s.last && state.now && state.now.driving;
-    let when;
-    if (underWay) when = "On the way now";
-    else if (!s.arrive) when = "Left " + fmtTime.format(s.leave);
-    else if (!s.leave) when = "Arrived " + fmtTime.format(s.arrive) + (here ? " · here now" : "");
-    else when = fmtTime.format(s.arrive) + " – " + fmtTime.format(s.leave) + " · " + duration((s.leave - s.arrive) / 1000);
-    const row = el(`<button class="stop${here ? " here" : ""}"><span class="marker"><i></i></span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></button>`);
-    row.querySelector(".stop-name").textContent = title(s.end);
-    row.querySelector(".mono").textContent = when;
-    row.addEventListener("click", () => openPlace(s.end));
-    into().append(row);
-    if (!s.drive) return;
-
-    const x = s.drive;
-    // The drive home closes the trip listed below it.
-    if (home && all[i + 1] && !isHome(all[i + 1].end)) openTrip(i + 1, x);
-    const leg = el(`<button class="leg"><span class="marker"><i></i></span><span class="leg-main"><span class="mono"></span></span></button>`);
-    const share = x.meters ? Math.round((x.selfDrivenMeters / x.meters) * 100) : 0;
-    leg.querySelector(".mono").textContent = "Drove " + miles(x.meters) + " · " + duration(seconds(x));
-    // Everything else about the drive goes on a second line, so the first
-    // never wraps.
-    const more = [estimated(x) ? "partly estimated" : "", x.label].filter(Boolean).join(" · ");
-    if (share > 0 || more) {
-      const second = el(`<span class="mono"></span>`);
-      if (share > 0) second.append(el(`<span class="self">${share}% self-driven</span>`));
-      second.append((share > 0 && more ? " · " : "") + more);
-      leg.querySelector(".leg-main").append(second);
+  // A trip runs from Home to Home: it starts with the drive that leaves
+  // Home and ends with the drive that returns. Without a place called Home
+  // there is nothing to count from, and the drives are listed as one run.
+  const grouped = d.some((x) => isHome(x.from) || isHome(x.to));
+  const trips = [];
+  for (const x of d) {
+    const open = trips[trips.length - 1];
+    if (grouped && open && !isHome(open[open.length - 1].to)) open.push(x); else if (grouped || !open) trips.push([x]); else open.push(x);
+  }
+  const newest = d[d.length - 1];
+  trips.reverse().forEach((drives, n) => {
+    const first = drives[0], last = drives[drives.length - 1];
+    // A drive still under way has not brought the car home yet, even when
+    // home is where it is headed.
+    const closed = isHome(last.to) && !(last === newest && state.now && state.now.driving);
+    let into = list;
+    if (grouped) {
+      const stopCount = drives.filter((x) => !isHome(x.to)).length;
+      into = el(`<div class="trip"><div class="trip-head"><span class="stop-main"><b></b><span class="mono dim"></span></span><button class="chip">Play</button></div></div>`);
+      into.querySelector("b").textContent = "Trip · " + stopCount + (stopCount === 1 ? " stop" : " stops");
+      into.querySelector(".mono").textContent = miles(drives.reduce((s, x) => s + x.meters, 0)) + " · " + duration(drives.reduce((s, x) => s + seconds(x), 0));
+      if (!closed && last === newest) into.querySelector(".mono").append(el(`<span class="live"> · in progress</span>`));
+      into.querySelector(".chip").setAttribute("aria-label", "Play this trip");
+      into.querySelector(".chip").addEventListener("click", () => { state.sel = null; markLegs(); openPlayer(drives); play(); });
+      // Between two trips the car sat at home.
+      const later = trips[n - 1];
+      if (later && closed && isHome(later[0].from)) list.append(el(`<div class="between mono dim">At home ${duration((new Date(later[0].start) - new Date(last.end)) / 1000)}</div>`));
+      list.append(into);
     }
-    leg.setAttribute("aria-label", "Show the drive to " + title(x.to));
-    leg.addEventListener("click", () => selectDrive(x, leg));
-    leg.drive = x;
-    into().append(leg);
+    let lastDay = "";
+    const stop = (end, when, at, here) => {
+      const day = dayLabel(at);
+      if (day !== lastDay) into.append(el(`<div class="day mono dim">${day}</div>`));
+      lastDay = day;
+      const row = el(`<button class="stop${here ? " here" : ""}"><span class="marker"><i></i></span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></button>`);
+      row.querySelector(".stop-name").textContent = title(end);
+      row.querySelector(".mono").textContent = when;
+      row.addEventListener("click", () => openPlace(end));
+      into.append(row);
+    };
+    for (let i = drives.length - 1; i >= 0; i--) {
+      const x = drives[i], after = drives[i + 1], arrive = new Date(x.end);
+      const here = x === newest && state.now && !state.now.driving;
+      if (x === newest && state.now && state.now.driving) stop(x.to, "On the way now", arrive);
+      else if (after) stop(x.to, fmtTime.format(arrive) + " – " + fmtTime.format(new Date(after.start)) + " · " + duration((new Date(after.start) - arrive) / 1000), arrive);
+      else stop(x.to, "Arrived " + fmtTime.format(arrive) + (here ? " · here now" : ""), arrive, here);
+
+      const leg = el(`<button class="leg"><span class="marker"><i></i></span><span class="leg-main"><span class="mono"></span></span></button>`);
+      const share = x.meters ? Math.round((x.selfDrivenMeters / x.meters) * 100) : 0;
+      leg.querySelector(".mono").textContent = "Drove " + miles(x.meters) + " · " + duration(seconds(x));
+      // Everything else about the drive goes on a second line, so the first
+      // never wraps.
+      const more = [estimated(x) ? "partly estimated" : "", x.label].filter(Boolean).join(" · ");
+      if (share > 0 || more) {
+        const second = el(`<span class="mono"></span>`);
+        if (share > 0) second.append(el(`<span class="self">${share}% self-driven</span>`));
+        second.append((share > 0 && more ? " · " : "") + more);
+        leg.querySelector(".leg-main").append(second);
+      }
+      leg.setAttribute("aria-label", "Show the drive to " + title(x.to));
+      leg.addEventListener("click", () => selectDrive(x, leg));
+      leg.drive = x;
+      into.append(leg);
+    }
+    stop(first.from, "Left " + fmtTime.format(new Date(first.start)), new Date(first.start));
   });
-  if (!d.length) list.append(el(`<p class="empty">Drives appear here a few seconds after the car parks.</p>`));
 }
 
 // --- the map --------------------------------------------------------------
@@ -690,6 +779,19 @@ $("name-form").addEventListener("submit", async (e) => {
   renderPlace();
   load(true);
   refreshNow();
+});
+
+$("add-stop").addEventListener("click", async () => {
+  const p = state.place, status = $("send-status");
+  try {
+    const plan = await getJSON("api/plan");
+    await savePlan([...plan, { name: title(p), address: /^\d/.test(p.address || "") ? p.address : "", lat: p.lat, lon: p.lon }]);
+    status.className = "mono dim";
+    status.textContent = "Added as stop " + state.plan.length + " of the trip";
+  } catch (err) {
+    status.className = "mono bad";
+    status.textContent = "Could not add it to the trip";
+  }
 });
 
 $("alert").addEventListener("click", async () => {

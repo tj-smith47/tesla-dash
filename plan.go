@@ -1,0 +1,213 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// PlanStop is one stop of the planned trip. The car takes one destination
+// at a time, so the site keeps the list and sends the next stop each time
+// the car parks at the current one.
+type PlanStop struct {
+	ID      int64   `json:"id"`
+	Name    string  `json:"name"`
+	Address string  `json:"address"`
+	Lat     float64 `json:"lat"`
+	Lon     float64 `json:"lon"`
+	// SentAt is when the stop was put on the car's screen, ArrivedAt when
+	// the car parked there.
+	SentAt    *time.Time `json:"sentAt"`
+	ArrivedAt *time.Time `json:"arrivedAt"`
+}
+
+// A car parked this close to a planned stop has arrived at it. Wider than a
+// saved place's reach, because a stop is often a large car park.
+const arrivedMeters = 300
+
+func (a *api) plan(ctx context.Context) ([]PlanStop, error) {
+	rows, err := a.db.Query(ctx, `SELECT id, name, address, lat, lon, sent_at, arrived_at FROM plan_stops ORDER BY position`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PlanStop{}
+	for rows.Next() {
+		var s PlanStop
+		if err := rows.Scan(&s.ID, &s.Name, &s.Address, &s.Lat, &s.Lon, &s.SentAt, &s.ArrivedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// handlePlan serves GET /api/plan.
+func (a *api) handlePlan(w http.ResponseWriter, r *http.Request) {
+	stops, err := a.plan(r.Context())
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, stops)
+}
+
+// handleSavePlan serves PUT /api/plan: the stops in their new order. A stop
+// with an id keeps its progress, one without is new, and any stop left out
+// is removed.
+func (a *api) handleSavePlan(w http.ResponseWriter, r *http.Request) {
+	var in []PlanStop
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil || len(in) > 50 {
+		http.Error(w, "body must be a JSON list of at most 50 stops", http.StatusBadRequest)
+		return
+	}
+	ctx := r.Context()
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback(ctx)
+	keep := []int64{}
+	for i, s := range in {
+		s.Name = strings.TrimSpace(s.Name)
+		if s.Name == "" || len(s.Name) > 120 || !(SendRequest{Lat: s.Lat, Lon: s.Lon, Address: s.Address}).valid() {
+			http.Error(w, "every stop needs a name and valid coordinates", http.StatusBadRequest)
+			return
+		}
+		if s.ID != 0 {
+			_, err = tx.Exec(ctx, `UPDATE plan_stops SET position = $1 WHERE id = $2`, i, s.ID)
+		} else {
+			err = tx.QueryRow(ctx, `INSERT INTO plan_stops (position, name, address, lat, lon) VALUES ($1, $2, $3, $4, $5) RETURNING id`, i, s.Name, s.Address, s.Lat, s.Lon).Scan(&s.ID)
+		}
+		if err != nil {
+			http.Error(w, "database error", http.StatusInternalServerError)
+			return
+		}
+		keep = append(keep, s.ID)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM plan_stops WHERE NOT (id = ANY($1))`, keep); err != nil || tx.Commit(ctx) != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	a.handlePlan(w, r)
+}
+
+// next is the first stop the car has not arrived at.
+func next(stops []PlanStop) *PlanStop {
+	for i := range stops {
+		if stops[i].ArrivedAt == nil {
+			return &stops[i]
+		}
+	}
+	return nil
+}
+
+func (a *api) sendStop(ctx context.Context, s *PlanStop) error {
+	if err := a.sendToCar(ctx, SendRequest{Lat: s.Lat, Lon: s.Lon, Address: s.Address}); err != nil {
+		return err
+	}
+	_, err := a.db.Exec(ctx, `UPDATE plan_stops SET sent_at = now() WHERE id = $1`, s.ID)
+	return err
+}
+
+// handleSendNext serves POST /api/plan/send: put the next stop on the car's
+// screen now. It starts a trip, and resends a stop if the automatic send
+// did not get through.
+func (a *api) handleSendNext(w http.ResponseWriter, r *http.Request) {
+	stops, err := a.plan(r.Context())
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	s := next(stops)
+	if s == nil {
+		http.Error(w, "The trip has no stops left", http.StatusConflict)
+		return
+	}
+	if err := a.sendStop(r.Context(), s); err != nil {
+		sendFailed(w, err)
+		return
+	}
+	a.handlePlan(w, r)
+}
+
+// advancePlan runs when the car parks. If it parked at the stop it was sent
+// to, the stop is marked reached and the next one goes to the car.
+func (a *api) advancePlan(ctx context.Context, at position, alertURL string) {
+	stops, err := a.plan(ctx)
+	if err != nil {
+		slog.Error("plan", "err", err)
+		return
+	}
+	current := next(stops)
+	if current == nil || current.SentAt == nil || meters(at.Lat, at.Lon, current.Lat, current.Lon) > arrivedMeters {
+		return
+	}
+	now := time.Now()
+	if _, err := a.db.Exec(ctx, `UPDATE plan_stops SET arrived_at = $1 WHERE id = $2`, now, current.ID); err != nil {
+		slog.Error("plan", "err", err)
+		return
+	}
+	current.ArrivedAt = &now
+	following := next(stops)
+	if following == nil {
+		return
+	}
+	message := "Next stop sent to the car: " + following.Name
+	if err := a.sendStop(ctx, following); err != nil {
+		slog.Error("plan: sending the next stop", "err", err)
+		message = "Could not send the next stop, " + following.Name + ". Send it from the Plan tab."
+	}
+	if alertURL != "" {
+		notify(ctx, alertURL, message)
+	}
+}
+
+// handleChargers serves GET /api/chargers?bbox=west,south,east,north: the
+// Tesla chargers in view, from the self-hosted map data. It knows where
+// they are, not whether a stall is free.
+func (a *api) handleChargers(w http.ResponseWriter, r *http.Request) {
+	out := []Hit{}
+	var box [4]float64
+	if n, _ := fmt.Sscanf(r.URL.Query().Get("bbox"), "%f,%f,%f,%f", &box[0], &box[1], &box[2], &box[3]); n != 4 {
+		http.Error(w, "bbox must be west,south,east,north", http.StatusBadRequest)
+		return
+	}
+	if a.geo == nil {
+		writeJSON(w, out)
+		return
+	}
+	features, err := a.geo.get(r.Context(), "/api", url.Values{
+		"q": {"Tesla Supercharger"}, "osm_tag": {"amenity:charging_station"}, "limit": {"100"}, "lang": {"en"},
+		"bbox": {r.URL.Query().Get("bbox")},
+		"lat":  {fmt.Sprint((box[1] + box[3]) / 2)}, "lon": {fmt.Sprint((box[0] + box[2]) / 2)},
+	})
+	if err != nil {
+		http.Error(w, "charger search is not available", http.StatusBadGateway)
+		return
+	}
+	// The map data often lists every stall of a site; one marker per site
+	// is enough, so results sharing a cell of about 300 m are merged.
+	seen := map[[2]int]bool{}
+	for _, f := range features {
+		if !strings.Contains(strings.ToLower(f.Properties.Name), "tesla") {
+			continue
+		}
+		lon, lat := f.Geometry.Coordinates[0], f.Geometry.Coordinates[1]
+		cell := [2]int{int(math.Round(lat * 300)), int(math.Round(lon * 300))}
+		if seen[cell] {
+			continue
+		}
+		seen[cell] = true
+		name, detail := f.label()
+		out = append(out, Hit{Name: name, Detail: detail, Lat: lat, Lon: lon})
+	}
+	writeJSON(w, out)
+}

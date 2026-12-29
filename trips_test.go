@@ -187,3 +187,27 @@ func TestRouteLine(t *testing.T) {
 		t.Errorf("ahead = %v", rest)
 	}
 }
+
+func TestNearestPrefersABusinessRightThere(t *testing.T) {
+	feature := func(name, key, value, number, street string, lat float64) photonFeature {
+		var f photonFeature
+		f.Properties.Name, f.Properties.Key, f.Properties.Value = name, key, value
+		f.Properties.HouseNumber, f.Properties.Street = number, street
+		f.Geometry.Coordinates = [2]float64{-122, lat}
+		return f
+	}
+	house := feature("", "building", "house", "12", "Oak St", 47.00005)
+	lot := feature("Lot B", "amenity", "parking", "", "", 47.0001)
+	shop := feature("Corner Cafe", "amenity", "cafe", "14", "Oak St", 47.0002)
+	far := feature("Big Store", "shop", "supermarket", "90", "Oak St", 47.001)
+
+	if f, _ := nearest([]photonFeature{house, lot, shop}, 47, -122); f.Properties.Name != "Corner Cafe" {
+		t.Errorf("with a cafe 22 m away got %+v", f.Properties)
+	}
+	if f, _ := nearest([]photonFeature{lot, house, far}, 47, -122); f.Properties.Street != "Oak St" || f.Properties.Name != "" {
+		t.Errorf("with the only business 110 m away got %+v", f.Properties)
+	}
+	if _, ok := nearest(nil, 47, -122); ok {
+		t.Error("nothing around should give nothing")
+	}
+}
