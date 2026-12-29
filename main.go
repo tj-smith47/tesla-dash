@@ -130,6 +130,10 @@ func main() {
 		a.geo = newGeocoder(base, db)
 	}
 	go a.watchDeparture(ctx)
+	var name []byte
+	if db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'VehicleName' AND jsonb_typeof(value) = 'string' ORDER BY ts DESC LIMIT 1`).Scan(&name) == nil {
+		setVehicleName(name)
+	}
 	client := subscribe(ctx, a, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
 	defer client.Disconnect(250)
 	pages, _ := fs.Sub(web, "web")
@@ -233,6 +237,9 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 				a.fillGap(ctx, *watch.prev, p, seen, now)
 			}
 			seen = now
+		}
+		if field == "VehicleName" {
+			setVehicleName(m.Payload())
 		}
 		if _, err := db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, $2)`, field, m.Payload()); err != nil {
 			slog.Error("store reading", "field", field, "err", err)

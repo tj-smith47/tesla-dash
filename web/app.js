@@ -221,6 +221,7 @@ async function refreshNow() {
   const moved = !state.now || state.now.at !== now.at;
   const first = !state.now;
   state.now = now;
+  if (now.car && now.car !== carName) { carName = now.car; rename(document.body); }
   if (!now.at) {
     $("now-title").textContent = "No position yet";
     $("now-sub").textContent = "Waiting for the car to report";
@@ -1613,3 +1614,28 @@ else {
   // The car reports its position every few seconds while it moves.
   setInterval(refreshNow, 10000);
 }
+
+// --- the car's name ---------------------------------------------------------
+
+// Wherever the page says "the car", it says the car's own name once the car
+// has reported one. Done on the finished page so every message, present and
+// future, is covered, the server's replies included.
+let carName = "";
+const THE_CAR = /\b[Tt]he car\b/g, HAS_CAR = /\b[Tt]he car\b/;
+function rename(root) {
+  if (!carName) return;
+  const swap = (s) => s.replace(THE_CAR, carName);
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = root.nodeType === 3 ? root : walk.nextNode(); n; n = walk.nextNode()) if (HAS_CAR.test(n.nodeValue)) n.nodeValue = swap(n.nodeValue);
+  if (root.nodeType !== 1) return;
+  for (const e of [root, ...root.querySelectorAll("[aria-label], [title], [placeholder]")]) for (const attr of ["aria-label", "title", "placeholder"]) {
+    const v = e.getAttribute && e.getAttribute(attr);
+    if (v && HAS_CAR.test(v)) e.setAttribute(attr, swap(v));
+  }
+}
+new MutationObserver((changes) => {
+  for (const c of changes) {
+    if (c.type === "characterData") rename(c.target);
+    for (const n of c.addedNodes) rename(n);
+  }
+}).observe(document.body, { childList: true, subtree: true, characterData: true });

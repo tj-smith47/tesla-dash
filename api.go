@@ -262,6 +262,8 @@ type Now struct {
 	Route  [][2]float64 `json:"route,omitempty"`
 	// Charge is set while the car is charging.
 	Charge *Charging `json:"charge,omitempty"`
+	// Car is the name the owner gave the car, empty until the car reports it.
+	Car string `json:"car,omitempty"`
 	// Suggest is set when the car is parked at a spot it has saved as work
 	// or a favorite and the owner has not named here: "Work" or "a favorite".
 	Suggest string `json:"suggest,omitempty"`
@@ -320,6 +322,9 @@ func (a *api) charging(ctx context.Context) *Charging {
 func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var now Now
+	if name := vehicleName.Load(); name != nil {
+		now.Car = *name
+	}
 	var raw, gear, dest []byte
 	var at time.Time
 	if err := a.db.QueryRow(ctx, `SELECT ts, value FROM readings WHERE field = 'Location' AND jsonb_typeof(value) = 'object' ORDER BY ts DESC LIMIT 1`).Scan(&at, &raw); err != nil {

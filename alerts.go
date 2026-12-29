@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -61,6 +63,7 @@ func (w *watcher) parked(places []Place) string {
 
 // notify posts an alert to the notification webhook.
 func notify(ctx context.Context, url, message string) {
+	message = named(message)
 	body, _ := json.Marshal(map[string]string{"message": message})
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -267,4 +270,28 @@ func (w *watcher) carAlert(field string, payload []byte) (setting, message strin
 		}
 	}
 	return "", ""
+}
+
+// vehicleName is what the owner called the car, once the car has said. It
+// stands in for "the car" wherever the site speaks to the owner.
+var vehicleName atomic.Pointer[string]
+
+var theCar = regexp.MustCompile(`\b[Tt]he car\b`)
+
+// named puts the car's name where a message says "the car".
+func named(message string) string {
+	name := vehicleName.Load()
+	if name == nil || *name == "" {
+		return message
+	}
+	return theCar.ReplaceAllLiteralString(message, *name)
+}
+
+// setVehicleName takes the name from a VehicleName reading.
+func setVehicleName(payload []byte) {
+	var name string
+	if json.Unmarshal(payload, &name) == nil {
+		name = strings.TrimSpace(name)
+		vehicleName.Store(&name)
+	}
 }
