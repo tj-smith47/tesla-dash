@@ -380,7 +380,7 @@ function drawPlan(message, bad) {
       for (const c of sites) {
         const row = el(`<button class="stop near"><span class="marker"><i></i></span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></button>`);
         row.querySelector(".stop-name").textContent = c.name;
-        row.querySelector(".mono").textContent = (c.closed ? "Closed" : c.available + " of " + c.total + " free") + " · " + miles(c.miles * 1609.344);
+        row.querySelector(".mono").textContent = [c.closed ? "Closed" : c.total ? c.available + " of " + c.total + " free" : "", miles(c.miles * 1609.344)].filter(Boolean).join(" · ");
         row.addEventListener("click", () => openPlace({ name: "", address: c.name, lat: c.lat, lon: c.lon, saved: false }));
         $("plan-status").after(row);
       }
