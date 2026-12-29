@@ -82,6 +82,7 @@
       <div class="actions">
         <button id="send" class="chip primary">Send to car</button>
         <button id="name-place" class="chip">Name this place</button>
+        <button id="alert" class="chip" aria-pressed="false" hidden>Alerts off</button>
       </div>
       <p class="mono dim" id="send-status" role="status"></p>
       <form class="name-form" id="name-form" hidden>
@@ -109,6 +110,12 @@
     <button id="speed" class="speed" aria-label="Playback speed, 1 times">1×</button>
     <button id="close-player" class="icon" aria-label="Close playback"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3 L13 13 M13 3 L3 13"/></svg></button>
     <div class="drive-stats" id="drive-stats" hidden></div>
+    <form class="label-form" id="label-form" hidden>
+      <label class="mono dim" for="label">Label</label>
+      <input id="label" list="labels" maxlength="40" placeholder="Work, errand, trip…" autocomplete="off">
+      <datalist id="labels"></datalist>
+      <span class="mono dim" id="label-status" role="status"></span>
+    </form>
   </div>
 </div>
 

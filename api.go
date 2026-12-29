@@ -42,7 +42,7 @@ func parsePosition(raw []byte) (p position, ok bool) {
 }
 
 func (a *api) places(ctx context.Context) ([]Place, error) {
-	rows, err := a.db.Query(ctx, `SELECT id, name, lat, lon FROM places ORDER BY name`)
+	rows, err := a.db.Query(ctx, `SELECT id, name, lat, lon, alert FROM places ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (a *api) places(ctx context.Context) ([]Place, error) {
 	places := []Place{}
 	for rows.Next() {
 		var p Place
-		if err := rows.Scan(&p.ID, &p.Name, &p.Lat, &p.Lon); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Lat, &p.Lon, &p.Alert); err != nil {
 			return nil, err
 		}
 		places = append(places, p)
@@ -133,7 +133,7 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 			drives[i].detail(readings)
 		}
 	}
-	return drives, nil
+	return drives, a.label(ctx, drives)
 }
 
 // timeRange reads from and to, RFC 3339 instants. Without them the range
@@ -237,8 +237,9 @@ func (a *api) handlePlaces(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, places)
 }
 
-// handleNamePlace serves POST /api/places. Naming a spot within reach of an
-// existing place renames that place, so one spot never carries two names.
+// handleNamePlace serves POST /api/places, which sets a place's name and
+// whether it alerts. Naming a spot within reach of an existing place changes
+// that place, so one spot never carries two names.
 func (a *api) handleNamePlace(w http.ResponseWriter, r *http.Request) {
 	var in Place
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
@@ -261,9 +262,9 @@ func (a *api) handleNamePlace(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.ID != 0 {
-		_, err = a.db.Exec(r.Context(), `UPDATE places SET name = $1 WHERE id = $2`, in.Name, in.ID)
+		_, err = a.db.Exec(r.Context(), `UPDATE places SET name = $1, alert = $2 WHERE id = $3`, in.Name, in.Alert, in.ID)
 	} else {
-		err = a.db.QueryRow(r.Context(), `INSERT INTO places (name, lat, lon) VALUES ($1, $2, $3) RETURNING id`, in.Name, in.Lat, in.Lon).Scan(&in.ID)
+		err = a.db.QueryRow(r.Context(), `INSERT INTO places (name, lat, lon, alert) VALUES ($1, $2, $3, $4) RETURNING id`, in.Name, in.Lat, in.Lon, in.Alert).Scan(&in.ID)
 	}
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
@@ -362,12 +363,20 @@ func (a *api) handleSearch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, hits)
 }
 
-// handleReverse serves GET /api/reverse?lat=&lon=: the address at a pin.
+// handleReverse serves GET /api/reverse?lat=&lon=: the address at a pin, and
+// the saved place there if there is one.
 func (a *api) handleReverse(w http.ResponseWriter, r *http.Request) {
 	lat, lon, ok := latLon(w, r)
 	if !ok {
 		return
 	}
 	places, _ := a.places(r.Context())
-	writeJSON(w, End{Name: placeName(places, lat, lon), Address: a.geo.at(r.Context(), lat, lon), Lat: lat, Lon: lon})
+	out := struct {
+		End
+		Alert bool `json:"alert"`
+	}{End: End{Address: a.geo.at(r.Context(), lat, lon), Lat: lat, Lon: lon}}
+	if p := placeAt(places, lat, lon); p != nil {
+		out.Name, out.Alert = p.Name, p.Alert
+	}
+	writeJSON(w, out)
 }

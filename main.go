@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS places (
 	lat  double precision NOT NULL,
 	lon  double precision NOT NULL
 );
+ALTER TABLE places ADD COLUMN IF NOT EXISTS alert boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS labels (
+	start timestamptz PRIMARY KEY,
+	label text NOT NULL
+);
 `
 
 //go:embed web
@@ -105,6 +110,8 @@ func main() {
 	mux.HandleFunc("POST /api/places", a.handleNamePlace)
 	mux.HandleFunc("DELETE /api/places/{id}", a.handleDeletePlace)
 	mux.HandleFunc("POST /api/send", a.handleSend)
+	mux.HandleFunc("POST /api/labels", a.handleLabel)
+	mux.HandleFunc("GET /api/export", a.handleExport)
 	mux.HandleFunc("GET /tiles/{z}/{x}/{y}", maps.handle)
 	mux.Handle("GET /", http.FileServerFS(pages))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -132,6 +139,17 @@ func main() {
 
 func subscribe(ctx context.Context, db *pgxpool.Pool, maps *tiles, url, user, password, vin string) mqtt.Client {
 	prefix := "telemetry/" + vin + "/v/"
+	// The broker client delivers messages one at a time, in order, so the
+	// watcher needs no lock.
+	alertURL, watch := os.Getenv("ALERT_URL"), &watcher{}
+	var last []byte
+	if db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'Location' AND jsonb_typeof(value) = 'object' ORDER BY ts DESC LIMIT 1`).Scan(&last) == nil {
+		// Start from where the car already is, so a restart while it sits at
+		// a place does not miss its departure.
+		if p, ok := parsePosition(last); ok {
+			watch.prev = &p
+		}
+	}
 	handler := func(_ mqtt.Client, m mqtt.Message) {
 		field := strings.TrimPrefix(m.Topic(), prefix)
 		// Every field the car streams is kept: which ones exist is decided by
@@ -151,6 +169,25 @@ func subscribe(ctx context.Context, db *pgxpool.Pool, maps *tiles, url, user, pa
 			if p, ok := parsePosition(m.Payload()); ok {
 				maps.cover(p.Lat, p.Lon)
 			}
+		}
+		if alertURL == "" || (field != "Location" && field != "Gear") {
+			return
+		}
+		places, err := (&api{db: db}).places(ctx)
+		if err != nil {
+			slog.Error("alert places", "err", err)
+			return
+		}
+		var alerts []string
+		if p, ok := parsePosition(m.Payload()); field == "Location" && ok {
+			alerts = watch.moved(p, places)
+		} else if string(m.Payload()) == `"ShiftStateP"` {
+			if msg := watch.parked(places); msg != "" {
+				alerts = []string{msg}
+			}
+		}
+		for _, msg := range alerts {
+			go notify(ctx, alertURL, msg)
 		}
 	}
 	opts := mqtt.NewClientOptions().

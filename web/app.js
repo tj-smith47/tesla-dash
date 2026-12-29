@@ -352,8 +352,17 @@ function renderTotals() {
     list.append(row);
   }
 
-  if (state.range === "day") return;
+  const byLabel = new Map();
+  for (const x of d) if (x.label) byLabel.set(x.label, { meters: (byLabel.get(x.label)?.meters || 0) + x.meters, n: (byLabel.get(x.label)?.n || 0) + 1 });
+  if (byLabel.size) {
+    const labels = el(`<div class="stats"></div>`);
+    for (const [label, v] of byLabel) labels.append(stat(label, miles(v.meters), v.n + (v.n === 1 ? " drive" : " drives")));
+    list.append(el(`<div class="section mono dim">By label</div>`), labels);
+  }
   const [from, to] = bounds();
+  const file = el(`<a class="chip export" download="drives.csv">Export these drives</a>`);
+  file.href = "api/export?" + new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+  if (state.range === "day") return list.append(file);
   const perDay = new Map();
   for (const x of d) {
     const key = +startOfDay(new Date(x.start)), day = perDay.get(key) || { meters: 0, n: 0 };
@@ -376,7 +385,7 @@ function renderTotals() {
     });
     cal.append(cell);
   }
-  list.append(el(`<div class="section mono dim">By day</div>`), cal);
+  list.append(el(`<div class="section mono dim">By day</div>`), cal, file);
 }
 
 async function renderCar() {
@@ -451,6 +460,7 @@ function renderFeed() {
       const share = x.meters ? Math.round((x.selfDrivenMeters / x.meters) * 100) : 0;
       leg.querySelector(".mono").textContent = "Drove " + miles(x.meters) + " · " + duration(seconds(x)) + (estimated(x) ? " · partly estimated" : "");
       if (share > 0) leg.querySelector(".mono").append(el(`<span class="self"> · ${share}% self-driven</span>`));
+      if (x.label) leg.querySelector(".mono").append(" · " + x.label);
       leg.setAttribute("aria-label", "Show the drive to " + title(x.to));
       leg.addEventListener("click", () => selectDrive(x, leg));
       leg.drive = x;
@@ -539,13 +549,14 @@ async function openPlace(spot) {
   map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(map.getZoom(), 14), padding: padding(), duration: reducedMotion ? 0 : 900 });
   $("visits").replaceChildren(el(`<p class="empty">Loading visits</p>`));
   const at = new URLSearchParams({ lat: spot.lat, lon: spot.lon });
-  // A dropped pin or a search result arrives without the name the user may
-  // have given this spot before.
-  if (!spot.name || !spot.address) getJSON("api/reverse?" + at).then((e) => {
+  // What the feed calls a spot may be the car's navigation name; only the
+  // server knows whether the spot is a saved place and whether it alerts.
+  getJSON("api/reverse?" + at).then((e) => {
     if (state.place.lat !== spot.lat || state.place.lon !== spot.lon) return;
     state.place.name = e.name || state.place.name || "";
     state.place.address = state.place.address || e.address;
     state.place.saved = !!e.name;
+    state.place.alert = e.alert;
     renderPlace();
   }).catch(() => {});
   try {
@@ -560,7 +571,12 @@ function renderPlace() {
   const p = state.place;
   $("place-name").textContent = title(p);
   $("place-address").textContent = p.address && title(p) !== p.address ? p.address : p.detail || "";
-  $("name-place").textContent = p.name && p.saved !== false ? "Rename" : "Name this place";
+  $("name-place").textContent = p.saved ? "Rename" : "Name this place";
+  // Alerts hang on a saved place, so an unnamed spot has to be named first.
+  $("alert").hidden = !p.saved;
+  $("alert").setAttribute("aria-pressed", !!p.alert);
+  $("alert").textContent = p.alert ? "Alerts on" : "Alerts off";
+  $("alert").title = "Notify me when the car arrives here or leaves";
 }
 
 function renderVisits(visits) {
@@ -596,17 +612,31 @@ $("name-form").addEventListener("submit", async (e) => {
   const name = $("place-input").value.trim();
   if (!name) return;
   try {
-    await getJSON("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, lat: state.place.lat, lon: state.place.lon }) });
+    await getJSON("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, lat: state.place.lat, lon: state.place.lon, alert: !!state.place.alert }) });
   } catch (err) {
     $("place-input").setCustomValidity("Could not save");
     return $("place-input").reportValidity();
   }
   state.place.name = name;
   state.place.saved = true;
+  getJSON("api/places").then((p) => { places = p; }).catch(() => {});
   $("name-form").hidden = true;
   renderPlace();
   load(true);
   refreshNow();
+});
+
+$("alert").addEventListener("click", async () => {
+  const p = state.place;
+  try {
+    await getJSON("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: p.name, lat: p.lat, lon: p.lon, alert: !p.alert }) });
+  } catch (err) {
+    $("send-status").className = "mono bad";
+    $("send-status").textContent = "Could not change alerts";
+    return;
+  }
+  p.alert = !p.alert;
+  renderPlace();
 });
 
 $("send").addEventListener("click", async () => {
@@ -729,8 +759,11 @@ function openPlayer(drives) {
 // The figures for one drive, shown under the timeline.
 function showDriveStats(d) {
   const box = $("drive-stats");
-  box.hidden = !d;
+  box.hidden = $("label-form").hidden = !d;
   if (!d) return;
+  $("label").value = d.label || "";
+  $("label-status").textContent = "";
+  $("labels").replaceChildren(...[...new Set(state.drives.map((x) => x.label).filter(Boolean))].map((l) => Object.assign(document.createElement("option"), { value: l })));
   const mi = d.meters / 1609.344, hours = seconds(d) / 3600;
   const items = [
     ["Distance", miles(d.meters)],
@@ -750,6 +783,21 @@ function showDriveStats(d) {
     return item;
   }));
 }
+
+$("label-form").addEventListener("submit", (e) => { e.preventDefault(); $("label").blur(); });
+$("label").addEventListener("change", async () => {
+  const d = state.playSet[0], label = $("label").value.trim();
+  try {
+    const res = await fetch("api/labels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ start: d.start, label }) });
+    if (!res.ok) throw new Error(res.status);
+  } catch (err) {
+    $("label-status").textContent = "Could not save";
+    return;
+  }
+  d.label = label;
+  $("label-status").textContent = label ? "Saved" : "Removed";
+  if (state.tab === "activity") { renderFeed(); markLegs(); }
+});
 
 function closePlayer() {
   if ($("player").hidden) return;

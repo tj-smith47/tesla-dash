@@ -48,6 +48,8 @@ type Place struct {
 	Name string  `json:"name"`
 	Lat  float64 `json:"lat"`
 	Lon  float64 `json:"lon"`
+	// Alert asks for a notification when the car arrives here or leaves.
+	Alert bool `json:"alert"`
 }
 
 // End is where a drive started or finished. Name is empty when the spot
@@ -81,6 +83,8 @@ type Drive struct {
 	BatteryEnd   *float64 `json:"batteryEnd,omitempty"`
 	EnergyUsed   *float64 `json:"energyUsed,omitempty"`
 	OutsideTemp  *float64 `json:"outsideTemp,omitempty"`
+	// Label is the owner's own tag for the drive, such as "Work".
+	Label string `json:"label"`
 }
 
 const (
@@ -191,21 +195,30 @@ func newDrive(pts []Point, dests []Destination, counters []Counter, places []Pla
 	return d, true
 }
 
-func placeName(places []Place, lat, lon float64) string {
-	best, name := float64(placeRadiusMeters), ""
-	for _, p := range places {
+// placeAt returns the named place nearest a position, or nil when none is
+// within reach.
+func placeAt(places []Place, lat, lon float64) *Place {
+	best, found := float64(placeRadiusMeters), (*Place)(nil)
+	for i, p := range places {
 		if m := meters(lat, lon, p.Lat, p.Lon); m <= best {
-			best, name = m, p.Name
+			best, found = m, &places[i]
 		}
 	}
-	return name
+	return found
 }
 
-// matches reports whether a drive starts or ends somewhere whose name
-// contains q, ignoring case.
+func placeName(places []Place, lat, lon float64) string {
+	if p := placeAt(places, lat, lon); p != nil {
+		return p.Name
+	}
+	return ""
+}
+
+// matches reports whether a drive's label, or the name of where it starts
+// or ends, contains q, ignoring case.
 func (d Drive) matches(q string) bool {
 	q = strings.ToLower(q)
-	return strings.Contains(strings.ToLower(d.To.Name), q) || strings.Contains(strings.ToLower(d.From.Name), q)
+	return strings.Contains(strings.ToLower(d.To.Name), q) || strings.Contains(strings.ToLower(d.From.Name), q) || strings.Contains(strings.ToLower(d.Label), q)
 }
 
 // selfDriven returns the ranges of a drive, as distances from its start, that
