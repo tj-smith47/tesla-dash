@@ -158,7 +158,24 @@ body.playing-open .vitals { display: none; }
 .plan-charge .chip { height: 30px; padding: 0 10px; font-size: 13px; color: var(--text); }
 .low { color: #ffb454; }
 .more summary { cursor: pointer; padding: 6px 0; }
-.pick { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; }
+.pick { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 4px 0; font-size: 14px; }
+.pick.stack { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 0 4px; }
+.pick + .pick, .seats + .pick { border-top: 1px solid var(--line-soft); }
+.switch { flex: none; position: relative; width: 44px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 13px; background: var(--bg); transition: background 0.15s, border-color 0.15s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--dim); transition: transform 0.15s, background 0.15s; }
+.switch[aria-checked="true"] { background: var(--blue); border-color: var(--blue); }
+.switch[aria-checked="true"]::after { transform: translateX(18px); background: #fff; }
+.seats { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 12px; }
+.seat-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.seat { grid-column: span 2; display: flex; flex-direction: column; gap: 4px; padding: 10px; text-align: left; background: var(--row); border: 1px solid var(--line); border-radius: 12px; color: var(--dim); }
+.seat.front { grid-column: span 3; }
+.seat b { color: var(--text); font-size: 13px; font-weight: 600; }
+.seat span { font-size: 11px; }
+.seat[data-mode="heat"] span { color: #ff9f5a; }
+.seat[data-mode="cool"] span { color: var(--blue); }
+.seat[data-mode="auto"] span { color: var(--self); }
+.seat[aria-checked="true"] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+.seat-edit { display: flex; flex-direction: column; gap: 6px; }
 .seg { display: flex; padding: 3px; gap: 3px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
 .seg button { flex: 1; min-width: 0; height: 32px; border: 0; border-radius: 7px; background: none; color: var(--dim); font-size: 13px; }
 .seg button:hover { color: var(--text); }
@@ -275,7 +292,7 @@ body.playing-open .vitals { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .ring .spin, .dot.driving, .dot.charging { animation: none; }
-  .chev { transition: none; }
+  .chev, .switch, .switch::after { transition: none; }
 }
 
 .plan-leave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0 10px; }

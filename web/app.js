@@ -658,13 +658,28 @@ function climateControl() {
   on.addEventListener("click", () => command(status, { action: "climate_on" }, "Climate is on"));
   off.addEventListener("click", () => command(status, { action: "climate_off" }, "Climate is off"));
 
-  // The rest of the climate controls, each a row of choices. The choice the
-  // car last reported is marked, where it reports one.
+  // The rest of the climate controls. What the car last reported is shown,
+  // where it reports it.
   const r = state.car || {};
-  const row = (label, choices, current, send) => {
-    const line = el(`<div class="pick"><span class="mono dim"></span><span class="seg"></span></div>`);
+  const level = (k) => (typeof r[k] === "number" ? r[k] : 0);
+  // A switch, with its label on the same line.
+  const toggle = (label, on, send) => {
+    const line = el(`<div class="pick"><span></span><button class="switch" role="switch"></button></div>`);
+    const b = line.lastChild;
     line.firstChild.textContent = label;
-    choices.forEach((name, n) => {
+    b.setAttribute("aria-label", label);
+    b.setAttribute("aria-checked", !!on);
+    b.addEventListener("click", async () => {
+      const want = b.getAttribute("aria-checked") !== "true";
+      if (await command(status, send(want), label + (want ? " on" : " off"))) b.setAttribute("aria-checked", want);
+    });
+    return line;
+  };
+  // One choice out of a few, on the line under its label.
+  const choice = (label, names, current, send) => {
+    const line = el(`<div class="pick stack"><span></span><span class="seg"></span></div>`);
+    line.firstChild.textContent = label;
+    names.forEach((name, n) => {
       const b = el(`<button></button>`);
       b.textContent = name;
       b.setAttribute("aria-pressed", current === n);
@@ -676,25 +691,82 @@ function climateControl() {
     });
     return line;
   };
-  const levels = ["Off", "Low", "Med", "High"], onOff = ["Off", "On"];
-  const level = (k) => (typeof r[k] === "number" ? r[k] : undefined);
-  const more = el(`<details class="more"><summary class="mono dim">Seats, defrost and more</summary></details>`);
+
+  // The seats, laid out as they sit in the car. A seat is off, heated,
+  // cooled or left to the car, never two at once, so each has one setting:
+  // pick a seat, then what it should do.
+  const seats = [
+    { id: 0, name: "Driver", heat: "SeatHeaterLeft", cool: "ClimateSeatCoolingFrontLeft", front: true },
+    { id: 1, name: "Passenger", heat: "SeatHeaterRight", cool: "ClimateSeatCoolingFrontRight", front: true },
+    { id: 2, name: "Rear left", heat: "SeatHeaterRearLeft" },
+    { id: 4, name: "Rear middle", heat: "SeatHeaterRearCenter" },
+    { id: 5, name: "Rear right", heat: "SeatHeaterRearRight" },
+  ];
+  for (const s of seats) {
+    s.mode = level(s.heat) ? "heat" : s.cool && level(s.cool) ? "cool" : "off";
+    s.level = level(s.heat) || (s.cool && level(s.cool)) || 2;
+  }
+  const strength = ["", "Low", "Med", "High"];
+  const says = (s) => ({ off: "Off", auto: "Auto", heat: "Heat · " + strength[s.level], cool: "Cool · " + strength[s.level] }[s.mode]);
+  const cabin = el(`<div class="seats"><div class="seat-grid" role="radiogroup" aria-label="Seat"></div><div class="seat-edit"></div></div>`);
+  const [grid, edit] = cabin.children;
+  let picked = seats[0];
+  // Whatever the seat is doing now is switched off before the new setting,
+  // since the car keeps heat, cooling and auto as separate switches.
+  const apply = async (s, mode, lvl) => {
+    const sends = [];
+    if (s.mode === "heat" && mode !== "heat") sends.push({ action: "seat_heat", seat: s.id, level: 0 });
+    if (s.mode === "cool" && mode !== "cool") sends.push({ action: "seat_cool", seat: s.id, level: 0 });
+    if (s.mode === "auto" && mode !== "auto") sends.push({ action: "seat_auto", seat: s.id, on: false });
+    if (mode === "heat") sends.push({ action: "seat_heat", seat: s.id, level: lvl });
+    if (mode === "cool") sends.push({ action: "seat_cool", seat: s.id, level: lvl });
+    if (mode === "auto") sends.push({ action: "seat_auto", seat: s.id, on: true });
+    for (const body of sends) if (!(await command(status, body, s.name + " seat: " + says({ mode, level: lvl })))) return;
+    s.mode = mode;
+    s.level = lvl;
+    draw();
+  };
+  const draw = () => {
+    grid.replaceChildren(...seats.map((s) => {
+      const b = el(`<button class="seat" role="radio"><b></b><span class="mono"></span></button>`);
+      b.classList.toggle("front", !!s.front);
+      b.dataset.mode = s.mode;
+      b.setAttribute("aria-checked", s === picked);
+      b.firstChild.textContent = s.name;
+      b.lastChild.textContent = says(s);
+      b.addEventListener("click", () => { picked = s; draw(); });
+      return b;
+    }));
+    const modes = el(`<span class="seg" role="group"></span>`), levels = el(`<span class="seg" role="group" aria-label="Strength"></span>`);
+    modes.setAttribute("aria-label", picked.name + " seat");
+    for (const [mode, name] of [["off", "Off"], ["heat", "Heat"], ...(picked.front ? [["cool", "Cool"], ["auto", "Auto"]] : [])]) {
+      const b = el(`<button></button>`);
+      b.textContent = name;
+      b.setAttribute("aria-pressed", picked.mode === mode);
+      b.addEventListener("click", () => apply(picked, mode, picked.level));
+      modes.append(b);
+    }
+    [1, 2, 3].forEach((n) => {
+      const b = el(`<button></button>`);
+      b.textContent = strength[n];
+      b.setAttribute("aria-pressed", picked.level === n);
+      b.addEventListener("click", () => apply(picked, picked.mode, n));
+      levels.append(b);
+    });
+    levels.hidden = picked.mode !== "heat" && picked.mode !== "cool";
+    edit.replaceChildren(modes, levels);
+  };
+  draw();
+
+  const more = el(`<details class="more"><summary class="mono dim">Seats and cabin</summary></details>`);
   more.append(
-    row("Defrost", onOff, { DefrostModeStateOff: 0, DefrostModeStateNormal: 1, DefrostModeStateMax: 1 }[r.DefrostMode], (n) => ({ action: "defrost", on: !!n })),
-    row("Driver seat heat", levels, level("SeatHeaterLeft"), (n) => ({ action: "seat_heat", seat: 0, level: n })),
-    row("Driver seat vent", levels, level("ClimateSeatCoolingFrontLeft"), (n) => ({ action: "seat_cool", seat: 0, level: n })),
-    row("Driver seat auto", onOff, undefined, (n) => ({ action: "seat_auto", seat: 0, on: !!n })),
-    row("Passenger seat heat", levels, level("SeatHeaterRight"), (n) => ({ action: "seat_heat", seat: 1, level: n })),
-    row("Passenger seat vent", levels, level("ClimateSeatCoolingFrontRight"), (n) => ({ action: "seat_cool", seat: 1, level: n })),
-    row("Passenger seat auto", onOff, undefined, (n) => ({ action: "seat_auto", seat: 1, on: !!n })),
-    row("Rear left heat", levels, level("SeatHeaterRearLeft"), (n) => ({ action: "seat_heat", seat: 2, level: n })),
-    row("Rear middle heat", levels, level("SeatHeaterRearCenter"), (n) => ({ action: "seat_heat", seat: 4, level: n })),
-    row("Rear right heat", levels, level("SeatHeaterRearRight"), (n) => ({ action: "seat_heat", seat: 5, level: n })),
-    row("Steering wheel heat", onOff, typeof r.HvacSteeringWheelHeatLevel === "number" ? Math.min(1, r.HvacSteeringWheelHeatLevel) : undefined, (n) => ({ action: "wheel_heat", on: !!n })),
-    row("Keep climate on", ["Off", "Keep", "Dog", "Camp"], { ClimateKeeperModeStateOff: 0, ClimateKeeperModeStateOn: 1, ClimateKeeperModeStateDog: 2, ClimateKeeperModeStateParty: 3 }[r.ClimateKeeperMode], (n) => ({ action: "keep", level: n })),
-    row("Cabin overheat protection", onOff, { CabinOverheatProtectionModeStateOff: 0, CabinOverheatProtectionModeStateOn: 1, CabinOverheatProtectionModeStateFanOnly: 1 }[r.CabinOverheatProtectionMode], (n) => ({ action: "overheat", on: !!n })),
+    cabin,
+    toggle("Steering wheel heat", level("HvacSteeringWheelHeatLevel") > 0, (on) => ({ action: "wheel_heat", on })),
+    toggle("Defrost", r.DefrostMode && r.DefrostMode !== "DefrostModeStateOff", (on) => ({ action: "defrost", on })),
+    toggle("Cabin overheat protection", r.CabinOverheatProtectionMode && r.CabinOverheatProtectionMode !== "CabinOverheatProtectionModeStateOff", (on) => ({ action: "overheat", on })),
+    choice("Keep climate on after leaving", ["Off", "Keep", "Dog", "Camp"], { ClimateKeeperModeStateOff: 0, ClimateKeeperModeStateOn: 1, ClimateKeeperModeStateDog: 2, ClimateKeeperModeStateParty: 3 }[r.ClimateKeeperMode], (n) => ({ action: "keep", level: n })),
   );
-  const guard = row("Sentry mode", onOff, r.SentryMode ? +(r.SentryMode !== "SentryModeStateOff") : undefined, (n) => ({ action: "sentry", on: !!n }));
+  const guard = toggle("Sentry mode", r.SentryMode && r.SentryMode !== "SentryModeStateOff", (on) => ({ action: "sentry", on }));
   status.before(guard, more);
   return box;
 }
