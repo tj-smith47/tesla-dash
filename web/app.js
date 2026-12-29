@@ -445,7 +445,7 @@ function renderTotals() {
   $("totals").textContent = state.range === "recent" ? "Last " + RECENT_DAYS + " days" : rangeLabel();
   const grid = el(`<div class="stats"></div>`);
   grid.append(
-    stat("Distance", miles(total), d.length + (d.length === 1 ? " drive" : " drives")),
+    stat("Distance", miles(total), (tripsOf(d).grouped ? tripsOf(d).trips.length + (tripsOf(d).trips.length === 1 ? " trip · " : " trips · ") : "") + d.length + (d.length === 1 ? " drive" : " drives")),
     stat("Driving time", d.length ? duration(d.reduce((s, x) => s + seconds(x), 0)) : "0 min"),
     stat("Self-driven", self.share + "%", self.meters ? miles(self.meters) + " of recorded driving" : ""),
     stat("Energy used", used ? kwh(used) : "No data", efficiency(d)),
@@ -542,6 +542,19 @@ async function renderCar() {
 // Home is the saved place of that name. Trips are counted from it.
 function isHome(end) { return (end.name || "").trim().toLowerCase() === "home"; }
 
+// A trip runs from Home to Home: it starts with the drive that leaves Home
+// and ends with the drive that returns. Without a place called Home there
+// is nothing to count from, and the drives come back as one run.
+function tripsOf(d) {
+  const grouped = d.some((x) => isHome(x.from) || isHome(x.to));
+  const trips = [];
+  for (const x of d) {
+    const open = trips[trips.length - 1];
+    if (grouped && open && !isHome(open[open.length - 1].to)) open.push(x); else if (grouped || !open) trips.push([x]); else open.push(x);
+  }
+  return { grouped, trips };
+}
+
 function renderFeed() {
   const d = state.drives;
   const total = d.reduce((s, x) => s + x.meters, 0), self = selfShare(d);
@@ -557,15 +570,8 @@ function renderFeed() {
   list.replaceChildren();
   if (!d.length) return list.append(el(`<p class="empty">Drives appear here a few seconds after the car parks.</p>`));
 
-  // A trip runs from Home to Home: it starts with the drive that leaves
-  // Home and ends with the drive that returns. Without a place called Home
-  // there is nothing to count from, and the drives are listed as one run.
-  const grouped = d.some((x) => isHome(x.from) || isHome(x.to));
-  const trips = [];
-  for (const x of d) {
-    const open = trips[trips.length - 1];
-    if (grouped && open && !isHome(open[open.length - 1].to)) open.push(x); else if (grouped || !open) trips.push([x]); else open.push(x);
-  }
+  const { grouped, trips } = tripsOf(d);
+  if (grouped) $("count").textContent = trips.length + (trips.length === 1 ? " trip · " : " trips · ") + $("count").textContent;
   const newest = d[d.length - 1];
   trips.reverse().forEach((drives, n) => {
     const first = drives[0], last = drives[drives.length - 1];
