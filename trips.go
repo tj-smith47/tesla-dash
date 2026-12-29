@@ -11,7 +11,23 @@ type Point struct {
 	T   time.Time
 	Lat float64
 	Lon float64
+	// Estimated marks a position that was reconstructed after the fact
+	// instead of reported by the car.
+	Estimated bool
 }
+
+// Counter is a reading of the car's running total of self-driven miles. The
+// car reports it in whole miles.
+type Counter struct {
+	T     time.Time
+	Miles float64
+}
+
+// Flags on a track point, describing the stretch that ends at it.
+const (
+	flagEstimated   = 1
+	flagSelfDriving = 2
+)
 
 // GearChange is a recorded change of the gear selector.
 type GearChange struct {
@@ -37,9 +53,12 @@ type Place struct {
 // End is where a drive started or finished. Name is empty when the spot
 // matches no named place and no navigation destination.
 type End struct {
-	Name string  `json:"name"`
-	Lat  float64 `json:"lat"`
-	Lon  float64 `json:"lon"`
+	Name string `json:"name"`
+	// Address is the street address nearest the spot, when a geocoder is
+	// configured and knows one.
+	Address string  `json:"address"`
+	Lat     float64 `json:"lat"`
+	Lon     float64 `json:"lon"`
 }
 
 // Drive is one continuous trip, from pulling away to parking.
@@ -49,8 +68,12 @@ type Drive struct {
 	Meters float64   `json:"meters"`
 	From   End       `json:"from"`
 	To     End       `json:"to"`
-	// Track holds the drive's points as [unix seconds, lat, lon].
-	Track [][3]float64 `json:"track"`
+	// SelfDrivenMeters is how much of the drive the car drove itself.
+	SelfDrivenMeters float64 `json:"selfDrivenMeters"`
+	// Track holds the drive's points as [unix seconds, lat, lon, flags].
+	// Flags describe the stretch ending at the point: 1 estimated, 2 driven
+	// by the car.
+	Track [][4]float64 `json:"track"`
 }
 
 const (
@@ -61,6 +84,11 @@ const (
 	minDriveMeters = 150
 	// A drive that ends this close to a named place ended at that place.
 	placeRadiusMeters = 150
+	mile              = 1609.344
+	// Self-driving is usually switched off to park, and the counter cannot
+	// show it: the end of a self-driven drive is taken to be manual for this
+	// distance.
+	manualFinishMeters = mile / 2
 )
 
 // meters is the great-circle distance between two positions.
@@ -75,11 +103,11 @@ func meters(lat1, lon1, lat2, lon2 float64) float64 {
 // segment splits recorded positions into drives. All inputs must be sorted by
 // time. gears and dests may start before the first point so the state at the
 // start of the range is known.
-func segment(points []Point, gears []GearChange, dests []Destination, places []Place) []Drive {
+func segment(points []Point, gears []GearChange, dests []Destination, counters []Counter, places []Place) []Drive {
 	var drives []Drive
 	var cur []Point
 	flush := func() {
-		if d, ok := newDrive(cur, dests, places); ok {
+		if d, ok := newDrive(cur, dests, counters, places); ok {
 			drives = append(drives, d)
 		}
 		cur = nil
@@ -105,16 +133,32 @@ func segment(points []Point, gears []GearChange, dests []Destination, places []P
 	return drives
 }
 
-func newDrive(pts []Point, dests []Destination, places []Place) (Drive, bool) {
+func newDrive(pts []Point, dests []Destination, counters []Counter, places []Place) (Drive, bool) {
 	if len(pts) < 2 {
 		return Drive{}, false
 	}
 	first, last := pts[0], pts[len(pts)-1]
-	d := Drive{Start: first.T, End: last.T, Track: make([][3]float64, len(pts))}
+	d := Drive{Start: first.T, End: last.T, Track: make([][4]float64, len(pts))}
+	// along[i] is the distance driven from the start to point i.
+	along := make([]float64, len(pts))
 	for i, p := range pts {
-		d.Track[i] = [3]float64{float64(p.T.Unix()), p.Lat, p.Lon}
 		if i > 0 {
-			d.Meters += meters(pts[i-1].Lat, pts[i-1].Lon, p.Lat, p.Lon)
+			along[i] = along[i-1] + meters(pts[i-1].Lat, pts[i-1].Lon, p.Lat, p.Lon)
+		}
+		flags := 0.0
+		if p.Estimated {
+			flags = flagEstimated
+		}
+		d.Track[i] = [4]float64{float64(p.T.Unix()), p.Lat, p.Lon, flags}
+	}
+	d.Meters = along[len(pts)-1]
+	for _, r := range selfDriven(pts, along, counters) {
+		for i := 1; i < len(pts); i++ {
+			// A stretch counts when its midpoint falls in a self-driven range.
+			if mid := (along[i-1] + along[i]) / 2; mid >= r[0] && mid < r[1] {
+				d.Track[i][3] += flagSelfDriving
+				d.SelfDrivenMeters += along[i] - along[i-1]
+			}
 		}
 	}
 	if d.Meters < minDriveMeters {
@@ -155,4 +199,49 @@ func placeName(places []Place, lat, lon float64) string {
 func (d Drive) matches(q string) bool {
 	q = strings.ToLower(q)
 	return strings.Contains(strings.ToLower(d.To.Name), q) || strings.Contains(strings.ToLower(d.From.Name), q)
+}
+
+// selfDriven returns the ranges of a drive, as distances from its start, that
+// the car drove itself. The counter only moves in whole miles, so each step
+// of n miles marks the n miles of road that end where the step was reported.
+// After the last step the car is taken to have kept driving itself unless it
+// went a full mile with no further step, and to have been driven by hand for
+// the last half mile before it stopped.
+func selfDriven(pts []Point, along []float64, counters []Counter) [][2]float64 {
+	first, last := pts[0].T, pts[len(pts)-1].T
+	total := along[len(pts)-1]
+	// at is the distance driven by time t, taken from the last point at or
+	// before it.
+	at := func(t time.Time) float64 {
+		d := 0.0
+		for i, p := range pts {
+			if p.T.After(t) {
+				break
+			}
+			d = along[i]
+		}
+		return d
+	}
+	var ranges [][2]float64
+	prev, havePrev := 0.0, false
+	lastStep := -1.0
+	for _, c := range counters {
+		if c.T.After(last) {
+			break
+		}
+		// A lower value means the counter was reset; it restarts the count.
+		if havePrev && c.Miles > prev && !c.T.Before(first) {
+			end := at(c.T)
+			start := max(end-(c.Miles-prev)*mile, 0)
+			ranges = append(ranges, [2]float64{start, end})
+			lastStep = end
+		}
+		prev, havePrev = c.Miles, true
+	}
+	if lastStep >= 0 && total-lastStep < mile {
+		if end := total - manualFinishMeters; end > lastStep {
+			ranges = append(ranges, [2]float64{lastStep, end})
+		}
+	}
+	return ranges
 }

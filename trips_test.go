@@ -37,7 +37,7 @@ func TestSegment(t *testing.T) {
 		{T: t0.Add(3 * time.Minute), Name: ""},
 	}
 
-	drives := segment(points, gears, dests, []Place{home})
+	drives := segment(points, gears, dests, nil, []Place{home})
 	if len(drives) != 2 {
 		t.Fatalf("got %d drives, want 2 (drift while parked must not count)", len(drives))
 	}
@@ -58,17 +58,77 @@ func TestSegment(t *testing.T) {
 
 func TestSegmentKeepsDriveWhenShiftWasMissed(t *testing.T) {
 	gears := []GearChange{{T: t0.Add(-time.Hour), Parked: true}, {T: t0.Add(10 * time.Minute), Parked: true}}
-	if got := len(segment(line(t0, 47, 20), gears, nil, nil)); got != 1 {
+	if got := len(segment(line(t0, 47, 20), gears, nil, nil, nil)); got != 1 {
 		t.Fatalf("got %d drives, want 1: the car moved 2 km, so the missing shift out of park must not drop it", got)
 	}
 }
 
 func TestSegmentWithoutGear(t *testing.T) {
 	points := append(line(t0, 47, 10), line(t0.Add(20*time.Minute), 47.5, 10)...)
-	if got := len(segment(points, nil, nil, nil)); got != 2 {
+	if got := len(segment(points, nil, nil, nil, nil)); got != 2 {
 		t.Fatalf("got %d drives, want 2: a long silence splits drives when no gear change was recorded", got)
 	}
-	if got := len(segment(line(t0, 47, 2), nil, nil, nil)); got != 0 {
+	if got := len(segment(line(t0, 47, 2), nil, nil, nil, nil)); got != 0 {
 		t.Fatalf("got %d drives, want 0: 111 m is below the minimum", got)
+	}
+}
+
+func TestSelfDriven(t *testing.T) {
+	// 60 points 111 m apart: a 6.6 km drive over 590 s.
+	pts := line(t0, 47, 60)
+	at := func(i int) time.Time { return pts[i].T }
+	counters := []Counter{
+		{T: t0.Add(-time.Hour), Miles: 100}, // before the drive: the baseline
+		{T: at(20), Miles: 101},             // a mile ending at point 20
+		{T: at(35), Miles: 102},             // a mile ending at point 35
+	}
+	d := segment(pts, nil, nil, counters, nil)[0]
+	self := func(i int) bool { return int(d.Track[i][3])&flagSelfDriving != 0 }
+	// Point 20 is 2.2 km in; the mile before it starts 0.6 km in, near point 6.
+	if self(3) || !self(10) || !self(20) {
+		t.Errorf("first counted mile: points 3, 10, 20 self-driven = %v %v %v, want false true true", self(3), self(10), self(20))
+	}
+	// 1.67 km separates the two steps, so about 60 m just after point 20 was
+	// driven by hand.
+	if self(21) || !self(30) {
+		t.Errorf("between steps: points 21, 30 = %v %v, want false true", self(21), self(30))
+	}
+	// 2.7 km remain after the last step: a full mile passed with no further
+	// step, so the car was not driving itself to the end.
+	if self(40) || self(59) {
+		t.Errorf("after the last step: points 40, 59 = %v %v, want false false", self(40), self(59))
+	}
+
+	// The same drive cut 1 km after the last step: the car is taken to have
+	// driven itself until half a mile before the stop.
+	short := segment(pts[:45], nil, nil, counters, nil)[0]
+	selfShort := func(i int) bool { return int(short.Track[i][3])&flagSelfDriving != 0 }
+	if !selfShort(37) || selfShort(43) {
+		t.Errorf("short finish: points 37, 43 = %v %v, want true false (last half mile is manual)", selfShort(37), selfShort(43))
+	}
+	if short.SelfDrivenMeters < 3200 || short.SelfDrivenMeters > 3800 {
+		t.Errorf("self-driven distance %.0f m, want about 3.5 km", short.SelfDrivenMeters)
+	}
+}
+
+func TestVisits(t *testing.T) {
+	home := End{Lat: 47, Lon: -122}
+	shop := End{Lat: 47.1, Lon: -122}
+	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
+	drives := []Drive{
+		{Start: at(0), End: at(10), From: home, To: shop},
+		{Start: at(30), End: at(40), From: shop, To: home},
+		{Start: at(90), End: at(100), From: home, To: shop},
+	}
+	got := visits(drives, 47, -122)
+	if len(got) != 2 {
+		t.Fatalf("got %d visits to home, want 2", len(got))
+	}
+	// Newest first: back at 40, gone at 90; before that, only the departure.
+	if !got[0].Arrive.Equal(at(40)) || !got[0].Leave.Equal(at(90)) || got[1].Arrive != nil || !got[1].Leave.Equal(at(0)) {
+		t.Errorf("visits = %+v", got)
+	}
+	if last := visits(drives, 47.1, -122)[0]; last.Leave != nil {
+		t.Error("the car is still at the shop, so the newest visit has no departure")
 	}
 }

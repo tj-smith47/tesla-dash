@@ -13,6 +13,9 @@ import (
 
 type api struct {
 	db *pgxpool.Pool
+	// geo is nil when no geocoder is configured: stops then show without
+	// addresses and address search finds nothing.
+	geo *geocoder
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -21,8 +24,9 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 type position struct {
-	Lat float64 `json:"latitude"`
-	Lon float64 `json:"longitude"`
+	Lat       float64 `json:"latitude"`
+	Lon       float64 `json:"longitude"`
+	Estimated bool    `json:"estimated"`
 }
 
 // parsePosition reads the car's position payload. ok is false for null and
@@ -65,20 +69,23 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 	}
 	rows, err := a.db.Query(ctx, `
 		SELECT ts, field, value FROM readings
-		WHERE ts >= $1 AND ts < $2 AND field IN ('Location', 'Gear', 'DestinationName')
+		WHERE ts >= $1 AND ts < $2 AND field IN ('Location', 'Gear', 'DestinationName', 'SelfDrivingMilesSinceReset')
 		UNION ALL
 		(SELECT ts, field, value FROM readings WHERE field = 'Gear' AND ts < $1 ORDER BY ts DESC LIMIT 1)
 		UNION ALL
 		(SELECT ts, field, value FROM readings WHERE field = 'DestinationName' AND ts < $1 ORDER BY ts DESC LIMIT 1)
+		UNION ALL
+		(SELECT ts, field, value FROM readings WHERE field = 'SelfDrivingMilesSinceReset' AND ts < $1 ORDER BY ts DESC LIMIT 1)
 		ORDER BY ts`, from, to)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var (
-		points []Point
-		gears  []GearChange
-		dests  []Destination
+		points   []Point
+		gears    []GearChange
+		dests    []Destination
+		counters []Counter
 	)
 	for rows.Next() {
 		var (
@@ -92,7 +99,7 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 		switch field {
 		case "Location":
 			if p, ok := parsePosition(raw); ok {
-				points = append(points, Point{T: ts, Lat: p.Lat, Lon: p.Lon})
+				points = append(points, Point{T: ts, Lat: p.Lat, Lon: p.Lon, Estimated: p.Estimated})
 			}
 		case "Gear":
 			var g string
@@ -102,12 +109,19 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 			var name string
 			json.Unmarshal(raw, &name)
 			dests = append(dests, Destination{T: ts, Name: name})
+		case "SelfDrivingMilesSinceReset":
+			var miles float64
+			if json.Unmarshal(raw, &miles) == nil {
+				counters = append(counters, Counter{T: ts, Miles: miles})
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return segment(points, gears, dests, places), nil
+	drives := segment(points, gears, dests, counters, places)
+	a.geo.address(ctx, drives)
+	return drives, nil
 }
 
 // handleDrives serves GET /api/drives?from=&to=&q=. from and to are RFC 3339
@@ -215,4 +229,95 @@ func (a *api) handleDeletePlace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Visit is one stay at a place. Arrive is nil when the stay began before
+// recording did, and Leave is nil while the car is still there.
+type Visit struct {
+	Arrive *time.Time `json:"arrive"`
+	Leave  *time.Time `json:"leave"`
+	From   *End       `json:"from"`
+	To     *End       `json:"to"`
+}
+
+// visits lists every stay within reach of a position, newest first.
+func visits(drives []Drive, lat, lon float64) []Visit {
+	here := func(e End) bool { return meters(lat, lon, e.Lat, e.Lon) <= placeRadiusMeters }
+	out := []Visit{}
+	for i := range drives {
+		d := &drives[i]
+		if here(d.To) {
+			v := Visit{Arrive: &d.End, From: &d.From}
+			if i+1 < len(drives) && here(drives[i+1].From) {
+				v.Leave, v.To = &drives[i+1].Start, &drives[i+1].To
+			}
+			out = append(out, v)
+		} else if here(d.From) && (i == 0 || !here(drives[i-1].To)) {
+			out = append(out, Visit{Leave: &d.Start, To: &d.To})
+		}
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+func latLon(w http.ResponseWriter, r *http.Request) (lat, lon float64, ok bool) {
+	lat, errA := strconv.ParseFloat(r.URL.Query().Get("lat"), 64)
+	lon, errB := strconv.ParseFloat(r.URL.Query().Get("lon"), 64)
+	if errA != nil || errB != nil || lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+		http.Error(w, "lat and lon must be valid coordinates", http.StatusBadRequest)
+		return 0, 0, false
+	}
+	return lat, lon, true
+}
+
+// handleVisits serves GET /api/visits?lat=&lon=.
+func (a *api) handleVisits(w http.ResponseWriter, r *http.Request) {
+	lat, lon, ok := latLon(w, r)
+	if !ok {
+		return
+	}
+	drives, err := a.drives(r.Context(), time.Unix(0, 0), time.Now().Add(time.Hour))
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, visits(drives, lat, lon))
+}
+
+// handleSearch serves GET /api/search?q=&lat=&lon=: addresses and place
+// names from the geocoder, nearest the given position first.
+func (a *api) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if a.geo == nil || len(q) < 3 {
+		writeJSON(w, []Hit{})
+		return
+	}
+	var near *[2]float64
+	if lat, err := strconv.ParseFloat(r.URL.Query().Get("lat"), 64); err == nil {
+		if lon, err := strconv.ParseFloat(r.URL.Query().Get("lon"), 64); err == nil {
+			near = &[2]float64{lat, lon}
+		}
+	}
+	hits, err := a.geo.search(r.Context(), q, near)
+	if err != nil {
+		http.Error(w, "address search is unavailable", http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, hits)
+}
+
+// handleReverse serves GET /api/reverse?lat=&lon=: the address at a pin.
+func (a *api) handleReverse(w http.ResponseWriter, r *http.Request) {
+	lat, lon, ok := latLon(w, r)
+	if !ok {
+		return
+	}
+	address := ""
+	if a.geo != nil {
+		address, _ = a.geo.reverse(r.Context(), lat, lon)
+	}
+	places, _ := a.places(r.Context())
+	writeJSON(w, End{Name: placeName(places, lat, lon), Address: address, Lat: lat, Lon: lon})
 }

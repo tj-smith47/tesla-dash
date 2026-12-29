@@ -20,18 +20,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// recorded lists the telemetry fields worth keeping. Everything else the car
-// sends (lock state, charge port) belongs to other consumers.
-// SelfDrivingMilesSinceReset is a running counter: the stretches of a drive
-// where it climbs were driven by the car.
-var recorded = map[string]bool{
-	"SelfDrivingMilesSinceReset": true,
-	"Location":                   true,
-	"DestinationName":            true,
-	"DestinationLocation":        true,
-	"Gear":                       true,
-}
-
 const schema = `
 CREATE TABLE IF NOT EXISTS readings (
 	id    bigserial PRIMARY KEY,
@@ -40,6 +28,12 @@ CREATE TABLE IF NOT EXISTS readings (
 	value jsonb NOT NULL
 );
 CREATE INDEX IF NOT EXISTS readings_field_ts ON readings (field, ts);
+CREATE TABLE IF NOT EXISTS addresses (
+	lat_e4 integer NOT NULL,
+	lon_e4 integer NOT NULL,
+	label  text NOT NULL,
+	PRIMARY KEY (lat_e4, lon_e4)
+);
 CREATE TABLE IF NOT EXISTS places (
 	id   bigserial PRIMARY KEY,
 	name text NOT NULL,
@@ -91,10 +85,16 @@ func main() {
 	defer client.Disconnect(250)
 
 	a := &api{db: db}
+	if base := os.Getenv("GEOCODER_URL"); base != "" {
+		a.geo = newGeocoder(base, db)
+	}
 	pages, _ := fs.Sub(web, "web")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/drives", a.handleDrives)
 	mux.HandleFunc("GET /api/span", a.handleSpan)
+	mux.HandleFunc("GET /api/visits", a.handleVisits)
+	mux.HandleFunc("GET /api/search", a.handleSearch)
+	mux.HandleFunc("GET /api/reverse", a.handleReverse)
 	mux.HandleFunc("GET /api/places", a.handlePlaces)
 	mux.HandleFunc("POST /api/places", a.handleNamePlace)
 	mux.HandleFunc("DELETE /api/places/{id}", a.handleDeletePlace)
@@ -127,9 +127,12 @@ func subscribe(ctx context.Context, db *pgxpool.Pool, maps *tiles, url, user, pa
 	prefix := "telemetry/" + vin + "/v/"
 	handler := func(_ mqtt.Client, m mqtt.Message) {
 		field := strings.TrimPrefix(m.Topic(), prefix)
-		// A retained message is the broker replaying the last value on
-		// (re)subscribe. Recording it would stamp an old value with a new time.
-		if m.Retained() || !recorded[field] || !json.Valid(m.Payload()) {
+		// Every field the car streams is kept: which ones exist is decided by
+		// the telemetry config, and a reading that was not stored cannot be
+		// recovered later. A retained message is the broker replaying the last
+		// value on (re)subscribe; recording it would stamp an old value with a
+		// new time.
+		if m.Retained() || !json.Valid(m.Payload()) {
 			return
 		}
 		if _, err := db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, $2)`, field, m.Payload()); err != nil {
