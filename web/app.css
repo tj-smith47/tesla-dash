@@ -127,17 +127,20 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .link .mono { flex: 1 1 100%; }
 .shared .search-wrap, .shared .now, .shared .tabs, .shared .ranges, .shared .datenav, .shared .custom, .shared #label-form, .shared .model { display: none !important; }
 /* The car's figures are one slim bar along the bottom of the map, clear of
-   the feed. The layers button, top right, shows or hides it. */
-.vitals { position: fixed; left: 428px; bottom: 24px; z-index: 1; max-width: calc(100vw - 452px); display: flex; align-items: center; height: 40px; padding: 0 6px; background: rgba(11, 20, 34, 0.82); border: 1px solid var(--line); border-radius: 20px; backdrop-filter: blur(8px); overflow-x: auto; scrollbar-width: none; }
+   the feed. The layers button, bottom right, shows or hides it. */
+.vitals { position: fixed; left: 428px; bottom: 24px; z-index: 1; max-width: calc(100vw - 512px); display: flex; align-items: center; height: 40px; padding: 0 6px; background: rgba(11, 20, 34, 0.82); border: 1px solid var(--line); border-radius: 20px; backdrop-filter: blur(8px); overflow-x: auto; scrollbar-width: none; }
 .vital { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; color: var(--dim); font-size: 13px; white-space: nowrap; }
 .vital + .vital { margin-left: 1px; box-shadow: -1px 0 0 var(--line-soft); }
 .vital b { color: var(--text); font-weight: 600; }
 .vital.warn, .vital.warn b { color: #ffb454; }
 header { position: relative; z-index: 2; }
-.layers { position: fixed; top: 88px; right: 24px; z-index: 1; display: flex; flex-direction: row-reverse; align-items: center; gap: 8px; }
+.foot { display: contents; }
+.layers { position: fixed; bottom: 24px; right: 24px; z-index: 1; }
+.layer-menu { position: absolute; right: 0; bottom: 48px; flex-direction: column; }
 .round { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: rgba(11, 20, 34, 0.82); backdrop-filter: blur(8px); color: var(--dim); }
 .round:hover, .round[aria-expanded="true"] { color: var(--text); border-color: var(--blue); }
-.layer-menu { display: flex; gap: 6px; padding: 4px; background: rgba(11, 20, 34, 0.92); border: 1px solid var(--line); border-radius: 20px; }
+.layer-menu:not([hidden]) { display: flex; }
+.layer-menu { gap: 6px; padding: 4px; background: rgba(11, 20, 34, 0.92); border: 1px solid var(--line); border-radius: 16px; }
 .layer-menu .chip { height: 30px; padding: 0 12px; font-size: 13px; border-radius: 15px; }
 /* The player takes the bottom edge while a drive is open. */
 body.playing-open .vitals { display: none; }
@@ -236,11 +239,11 @@ body.playing-open .vitals { display: none; }
 
 @media (max-width: 760px) {
   /* On a phone the bar sits just above the feed's sheet. */
-  .vitals { position: static; margin-top: auto; align-self: flex-start; max-width: 100%; height: 36px; }
+  .foot { display: flex; align-items: center; gap: 8px; margin-top: auto; }
+  .vitals { position: static; flex: 1; min-width: 0; max-width: 100%; height: 36px; }
   .vital { padding: 0 9px; }
-  .vitals:not([hidden]) + .side { margin-top: 0; }
-  .layers { top: 112px; right: 12px; flex-direction: column; align-items: flex-end; }
-  .layer-menu { flex-direction: column; border-radius: 16px; }
+  .foot + .side { margin-top: 0; }
+  .layers { position: relative; bottom: auto; right: auto; margin-left: auto; flex: none; }
   .hud { padding: 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); gap: 10px; }
   header { gap: 8px; }
   .model { display: none; }
@@ -279,3 +282,5 @@ body.playing-open .vitals { display: none; }
 .plan-leave input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; color-scheme: dark; }
 .plan-leave p, .plan-leave label { flex-basis: 100%; margin: 0; }
 .plan-stop.auto .n { border-style: dashed; }
+/* The layers button holds the corner; the map credit sits beside it. */
+@media (min-width: 761px) { .maplibregl-ctrl-bottom-right { right: 56px; } }

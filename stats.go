@@ -209,7 +209,7 @@ type Car struct {
 	DrainPerDay *float64 `json:"drainPerDay"`
 }
 
-var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel", "SentryMode"}
+var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel", "SentryMode", "ChargeCurrentRequest", "ChargeCurrentRequestMax", "SoftwareUpdateVersion", "SoftwareUpdateDownloadPercentComplete", "SoftwareUpdateInstallationPercentComplete", "SoftwareUpdateScheduledStartTime", "SoftwareUpdateExpectedDurationMinutes"}
 
 // handleCar serves GET /api/car.
 func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {

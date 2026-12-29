@@ -385,6 +385,11 @@ type CommandRequest struct {
 	// 0 off, 1 keep, 2 dog, 3 camp.
 	Seat  int `json:"seat"`
 	Level int `json:"level"`
+	// Amps is the charging current for "amps". Minutes is how long from now
+	// "update" installs the waiting software update; "update_cancel" calls
+	// a scheduled install off.
+	Amps    int `json:"amps"`
+	Minutes int `json:"minutes"`
 }
 
 // handleCommand serves POST /command. These commands are only accepted
@@ -421,6 +426,13 @@ func (s *sender) handleCommand(w http.ResponseWriter, r *http.Request) {
 		command, body = "remote_steering_wheel_heater_request", map[string]any{"on": req.On}
 	case req.Action == "keep" && level:
 		command, body = "set_climate_keeper_mode", map[string]any{"climate_keeper_mode": req.Level, "manual_override": true}
+	case req.Action == "amps" && req.Amps >= 1 && req.Amps <= 80:
+		command, body = "set_charging_amps", map[string]any{"charging_amps": req.Amps}
+	case req.Action == "update" && req.Minutes >= 0 && req.Minutes <= 24*60:
+		// The car wants at least two minutes' notice before an install.
+		command, body = "schedule_software_update", map[string]any{"offset_sec": max(req.Minutes, 2) * 60}
+	case req.Action == "update_cancel":
+		command = "cancel_software_update"
 	case req.Action == "sentry":
 		command, body = "set_sentry_mode", map[string]any{"on": req.On}
 	case req.Action == "overheat":

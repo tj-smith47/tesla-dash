@@ -636,6 +636,16 @@ function chargeControl() {
   set.addEventListener("click", async () => { if (await command(status, { action: "limit", percent: +slider.value }, "Limit set to " + slider.value + "%")) state.limit = +slider.value; });
   start.addEventListener("click", () => command(status, { action: "start" }, "Charging started"));
   stop.addEventListener("click", () => command(status, { action: "stop" }, "Charging stopped"));
+  // The charging current, up to what the charger and cable allow.
+  const r = state.car || {}, most = typeof r.ChargeCurrentRequestMax === "number" && r.ChargeCurrentRequestMax >= 5 ? Math.round(r.ChargeCurrentRequestMax) : 48;
+  const amps = el(`<div class="limit-row"><span class="slider"><input type="range" min="5" max="${most}" step="1" aria-label="Charging current"><span class="ends mono dim"><span>5 A</span><span>${most} A</span></span></span><b></b><button class="chip primary">Set</button></div>`);
+  const current = amps.querySelector("input"), reads = amps.querySelector("b");
+  current.value = typeof r.ChargeCurrentRequest === "number" ? Math.round(r.ChargeCurrentRequest) : most;
+  const showAmps = () => { reads.textContent = current.value + " A"; };
+  showAmps();
+  current.addEventListener("input", showAmps);
+  amps.querySelector("button").addEventListener("click", () => command(status, { action: "amps", amps: +current.value }, "Charging current set to " + current.value + " A"));
+  status.before(el(`<label class="mono dim">Charging current</label>`), amps);
   return box;
 }
 
@@ -841,7 +851,29 @@ async function renderCar() {
   }
   grid.append(tires);
   show("Software", typeof r.Version === "string" && r.Version ? r.Version : null, "", true);
-  list.replaceChildren(climateControl(), grid, el(`<div class="section mono dim">Notify me when</div>`));
+  // A downloaded update waits for the owner to say when to install it.
+  const waiting = typeof r.SoftwareUpdateVersion === "string" ? r.SoftwareUpdateVersion.trim() : "";
+  let update = null;
+  if (waiting && waiting !== r.Version) {
+    update = el(`<div class="charge-control"><label class="mono dim">Software update</label><b></b><p class="mono dim"></p><div class="plan-leave"><button class="chip primary">Install now</button><button class="chip">Cancel</button><label class="mono dim" for="install-at">Or install at</label><input type="time" id="install-at"><button class="chip">Set</button></div><p class="mono dim" role="status"></p></div>`);
+    const [now, cancel, at, then] = update.querySelectorAll("button, input"), [detail, said] = update.querySelectorAll("p");
+    update.querySelector("b").textContent = waiting;
+    // The car reports 1% installed when no install has started.
+    const pct = (k) => (typeof r[k] === "number" && r[k] > 1 && r[k] < 100 ? Math.round(r[k]) + "%" : "");
+    const set = typeof r.SoftwareUpdateScheduledStartTime === "number" && r.SoftwareUpdateScheduledStartTime > Date.now() / 1000 ? new Date(r.SoftwareUpdateScheduledStartTime * 1000) : null;
+    detail.textContent = [pct("SoftwareUpdateDownloadPercentComplete") && "downloading " + pct("SoftwareUpdateDownloadPercentComplete"), pct("SoftwareUpdateInstallationPercentComplete") && "installing " + pct("SoftwareUpdateInstallationPercentComplete"), set && "installs " + dayLabel(set) + " " + fmtTime.format(set), typeof r.SoftwareUpdateExpectedDurationMinutes === "number" && r.SoftwareUpdateExpectedDurationMinutes > 0 && "takes about " + Math.round(r.SoftwareUpdateExpectedDurationMinutes) + " min"].filter(Boolean).join(" · ") || "Ready to install. The car cannot be driven while it installs.";
+    now.addEventListener("click", () => command(said, { action: "update", minutes: 2 }, "Installing in two minutes"));
+    then.addEventListener("click", () => {
+      if (!at.value) return at.focus();
+      // The next time the clock reads that, today or tomorrow.
+      const [h, m] = at.value.split(":").map(Number), when = new Date();
+      when.setHours(h, m, 0, 0);
+      if (when <= new Date()) when.setDate(when.getDate() + 1);
+      command(said, { action: "update", minutes: Math.round((when - new Date()) / 60000) }, "Installs " + dayLabel(when) + " " + fmtTime.format(when));
+    });
+    cancel.addEventListener("click", () => command(said, { action: "update_cancel" }, "Install cancelled"));
+  }
+  list.replaceChildren(...[climateControl(), update, grid, el(`<div class="section mono dim">Notify me when</div>`)].filter(Boolean));
   const switches = el(`<div class="switches"></div>`);
   list.append(switches);
   const names = { alertChargeDone: "Charging finishes", alertLowBattery: "Battery drops below 20%", alertLowTire: "A tire is low" };
