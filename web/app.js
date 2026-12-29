@@ -227,11 +227,16 @@ async function refreshNow() {
     return;
   }
   const since = now.since ? new Date(now.since) : null;
-  $("now-dot").className = "dot " + (now.driving ? "driving" : "parked");
-  $("now-title").textContent = now.driving ? (now.heading ? "Driving to " + now.heading : "Driving") : "Parked at " + title(now);
+  const charge = now.charge;
+  $("now-dot").className = "dot " + (now.driving ? "driving" : charge ? "charging" : "parked");
+  $("now-title").textContent = now.driving ? (now.heading ? "Driving to " + now.heading : "Driving") : (charge ? "Charging at " : "Parked at ") + title(now);
+  // A change in charging shows in the overlay cards at once.
+  if (!!charge !== state.wasCharging) { state.wasCharging = !!charge; refreshVitals(); }
   const left = now.driving && now.minutes != null ? " · " + (now.miles != null ? miles(now.miles * 1609.344) + ", " : "") + duration(now.minutes * 60) + " to go" : "";
   $("now-sub").textContent = since ? "since " + (startOfDay(since) < startOfDay(new Date()) ? fmtShort.format(since) + " " : "") + fmtTime.format(since) + (left || " · " + duration((Date.now() - since) / 1000)) : "";
-  const extra = now.driving ? [now.arrive != null ? "Arrive with " + Math.round(now.arrive) + "%" : "", now.delay >= 1 ? Math.round(now.delay) + " min traffic delay" : ""].filter(Boolean).join(" · ") : "";
+  const extra = now.driving
+    ? [now.arrive != null ? "Arrive with " + Math.round(now.arrive) + "%" : "", now.delay >= 1 ? Math.round(now.delay) + " min traffic delay" : ""].filter(Boolean).join(" · ")
+    : charge ? [charge.battery != null ? Math.round(charge.battery) + "%" + (charge.limit != null ? " → " + Math.round(charge.limit) + "%" : "") : "", charge.power ? Math.round(charge.power) + " kW" : "", charge.hoursLeft ? duration(charge.hoursLeft * 3600) + " left" : ""].filter(Boolean).join(" · ") : "";
   $("now-extra").hidden = !extra;
   $("now-extra").textContent = extra;
   if (!$("player").hidden) return;
@@ -501,6 +506,39 @@ document.querySelectorAll("[data-layer]").forEach((b) => {
   });
 });
 
+// Sends one command to the car and reports the outcome in a status line.
+async function command(status, body, done) {
+  status.className = "mono dim";
+  status.textContent = "Sending to the car";
+  try {
+    const res = await fetch("api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error((await res.text()).trim() || res.status);
+    status.textContent = done;
+    setTimeout(refreshVitals, 5000);
+    return true;
+  } catch (err) {
+    status.className = "mono bad";
+    status.textContent = String(err.message || err).slice(0, 140);
+    return false;
+  }
+}
+
+// Climate on and off and the cabin temperature, sent to the car.
+function climateControl() {
+  const box = el(`<div class="charge-control"><label class="mono dim" for="cabin-temp">Cabin temperature</label><div class="limit-row"><input id="cabin-temp" type="range" min="60" max="82" step="1"><b></b><button class="chip primary">Set</button></div><div class="plan-actions"><button class="chip">Climate on</button><button class="chip">Climate off</button></div><p class="mono dim" role="status"></p></div>`);
+  const slider = box.querySelector("input"), shown = box.querySelector("b"), status = box.querySelector("p");
+  const [set, on, off] = box.querySelectorAll("button");
+  const show = () => { shown.textContent = slider.value + "°F"; };
+  slider.value = state.cabinTarget ?? 70;
+  show();
+  slider.addEventListener("input", show);
+  // The car takes Celsius, in half degrees.
+  set.addEventListener("click", async () => { if (await command(status, { action: "temp", celsius: Math.round((slider.value - 32) * 5 / 9 * 2) / 2 }, "Temperature set to " + slider.value + "°F")) state.cabinTarget = +slider.value; });
+  on.addEventListener("click", () => command(status, { action: "climate_on" }, "Climate is on"));
+  off.addEventListener("click", () => command(status, { action: "climate_off" }, "Climate is off"));
+  return box;
+}
+
 // The charge limit and start and stop, sent to the car. The limit shown is
 // the car's last report.
 function chargeControl() {
@@ -511,23 +549,9 @@ function chargeControl() {
   slider.value = state.limit ?? 80;
   show();
   slider.addEventListener("input", show);
-  const run = async (body, done) => {
-    status.className = "mono dim";
-    status.textContent = "Sending to the car";
-    try {
-      const res = await fetch("api/charge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      if (!res.ok) throw new Error((await res.text()).trim() || res.status);
-      status.textContent = done;
-      if (body.action === "limit") state.limit = body.percent;
-      setTimeout(refreshVitals, 5000);
-    } catch (err) {
-      status.className = "mono bad";
-      status.textContent = String(err.message || err).slice(0, 140);
-    }
-  };
-  set.addEventListener("click", () => run({ action: "limit", percent: +slider.value }, "Limit set to " + slider.value + "%"));
-  start.addEventListener("click", () => run({ action: "start" }, "Charging started"));
-  stop.addEventListener("click", () => run({ action: "stop" }, "Charging stopped"));
+  set.addEventListener("click", async () => { if (await command(status, { action: "limit", percent: +slider.value }, "Limit set to " + slider.value + "%")) state.limit = +slider.value; });
+  start.addEventListener("click", () => command(status, { action: "start" }, "Charging started"));
+  stop.addEventListener("click", () => command(status, { action: "stop" }, "Charging stopped"));
   return box;
 }
 
@@ -652,6 +676,18 @@ async function refreshVitals() {
     cells.push(c);
   };
   if (num("ChargeLimitSoc") != null) state.limit = Math.round(num("ChargeLimitSoc"));
+  // Makes the newest card a button that opens the tab holding its controls.
+  const opens = (tab, hint) => {
+    const c = cells[cells.length - 1];
+    c.setAttribute("role", "button");
+    c.tabIndex = 0;
+    c.title = hint;
+    c.addEventListener("click", () => {
+      $("side").setAttribute("data-open", "");
+      document.querySelector(`.tabs [data-tab="${tab}"]`).click();
+    });
+    c.addEventListener("keydown", (e) => { if (e.key === "Enter") c.click(); });
+  };
   const battery = num("BatteryLevel");
   if (battery != null) cell("Battery", Math.round(battery) + "%", num("RatedRange") != null ? Math.round(num("RatedRange")) + " mi of range" : "", battery < 20, battery);
   const charge = { DetailedChargeStateCharging: "Charging", DetailedChargeStateStarting: "Starting", DetailedChargeStateComplete: "Charged", DetailedChargeStateStopped: "Plugged in", DetailedChargeStateNoPower: "No power", DetailedChargeStateDisconnected: "Unplugged" }[r.DetailedChargeState];
@@ -659,12 +695,7 @@ async function refreshVitals() {
     const power = (num("ACChargingPower") || 0) + (num("DCChargingPower") || 0), left = num("TimeToFullCharge");
     const note = charge === "Charging" ? [power ? Math.round(power) + " kW" : "", left ? duration(left * 3600) + " left" : ""].filter(Boolean).join(" · ") : num("ChargeLimitSoc") != null ? "limit " + Math.round(num("ChargeLimitSoc")) + "%" : "";
     cell("Charging", charge, note);
-    const c = cells[cells.length - 1];
-    c.setAttribute("role", "button");
-    c.tabIndex = 0;
-    c.title = "Charging and the charge limit";
-    c.addEventListener("click", () => document.querySelector('.tabs [data-tab="charging"]').click());
-    c.addEventListener("keydown", (e) => { if (e.key === "Enter") c.click(); });
+    opens("charging", "Charging and the charge limit");
   }
   // The car reports tire pressure in bar.
   const tires = ["Fl", "Fr", "Rl", "Rr"].map((k) => num("TpmsPressure" + k)).filter((v) => v != null);
@@ -673,8 +704,13 @@ async function refreshVitals() {
     const psi = (v) => Math.round(v * 14.5038);
     cell("Tires", psi(low) === psi(Math.max(...tires)) ? psi(low) + " psi" : psi(low) + "–" + psi(Math.max(...tires)) + " psi", want ? "recommended " + psi(want) : "", want && low < want * 0.85);
   }
-  if (num("InsideTemp") != null || num("OutsideTemp") != null) cell("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : "No data", num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) + " outside" : "");
-  if (typeof r.Locked === "boolean") cells[cells.length - 1].children[2].textContent += (cells[cells.length - 1].children[2].textContent.trim() ? " · " : "") + (r.Locked ? "locked" : "unlocked");
+  if (num("HvacLeftTemperatureRequest") != null) state.cabinTarget = Math.round(num("HvacLeftTemperatureRequest") * 9 / 5 + 32);
+  if (num("InsideTemp") != null || num("OutsideTemp") != null) {
+    const climate = { HvacPowerStateOn: "climate on", HvacPowerStatePrecondition: "preconditioning", HvacPowerStateOverheatProtect: "overheat protection", HvacPowerStateOff: "climate off" }[r.HvacPower];
+    cell("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : "No data", [climate, num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) + " outside" : ""].filter(Boolean).join(" · "));
+    opens("car", "Climate control");
+  }
+  if (typeof r.Locked === "boolean") cell("Doors", r.Locked ? "Locked" : "Unlocked", "", !r.Locked);
   $("vitals").replaceChildren(...cells);
   $("vitals").hidden = !cells.length || !state.vehicle;
 }
@@ -711,7 +747,7 @@ async function renderCar() {
   }
   grid.append(tires);
   show("Software", typeof r.Version === "string" && r.Version ? r.Version : null, "", true);
-  list.replaceChildren(grid, el(`<div class="section mono dim">Notify me when</div>`));
+  list.replaceChildren(climateControl(), grid, el(`<div class="section mono dim">Notify me when</div>`));
   const switches = el(`<div class="switches"></div>`);
   list.append(switches);
   const names = { alertChargeDone: "Charging finishes", alertLowBattery: "Battery drops below 20%", alertLowTire: "A tire is low" };

@@ -146,10 +146,10 @@ func main() {
 	mux.HandleFunc("PUT /api/plan", a.handleSavePlan)
 	mux.HandleFunc("POST /api/plan/send", a.handleSendNext)
 	mux.HandleFunc("GET /api/chargers", a.handleChargers)
-	// Superchargers near the car with their free stalls, and charging
-	// control, both through the sender.
+	// Superchargers near the car with their free stalls, and charging and
+	// climate control, both through the sender.
 	mux.HandleFunc("GET /api/nearby", a.pass(http.MethodGet, "/nearby", 16*time.Second))
-	mux.HandleFunc("POST /api/charge", a.pass(http.MethodPost, "/charge", 75*time.Second))
+	mux.HandleFunc("POST /api/command", a.pass(http.MethodPost, "/command", 75*time.Second))
 	mux.HandleFunc("GET /api/plans", a.handleSavedPlans)
 	mux.HandleFunc("POST /api/plans", a.handleKeepPlan)
 	mux.HandleFunc("POST /api/plans/{name}/load", a.handleLoadPlan)

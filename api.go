@@ -258,7 +258,54 @@ type Now struct {
 	Arrive *float64     `json:"arrive,omitempty"`
 	Delay  *float64     `json:"delay,omitempty"`
 	Route  [][2]float64 `json:"route,omitempty"`
+	// Charge is set while the car is charging.
+	Charge *Charging `json:"charge,omitempty"`
 	End
+}
+
+// Charging is a charge under way: the power going in, in kW, the battery
+// and its limit in percent, and the hours the car expects it to take.
+type Charging struct {
+	Power     float64  `json:"power"`
+	Battery   *float64 `json:"battery"`
+	Limit     *float64 `json:"limit"`
+	HoursLeft *float64 `json:"hoursLeft"`
+}
+
+// charging reports the charge under way, if the car's last word on the
+// matter is that it is charging.
+func (a *api) charging(ctx context.Context) *Charging {
+	rows, err := a.db.Query(ctx, `SELECT DISTINCT ON (field) field, value FROM readings WHERE field = ANY($1) AND jsonb_typeof(value) <> 'null' ORDER BY field, ts DESC`,
+		[]string{"DetailedChargeState", "ACChargingPower", "DCChargingPower", "BatteryLevel", "ChargeLimitSoc", "TimeToFullCharge"})
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var state string
+	num := map[string]*float64{}
+	for rows.Next() {
+		var field string
+		var raw []byte
+		if rows.Scan(&field, &raw) != nil {
+			continue
+		}
+		var v float64
+		if field == "DetailedChargeState" {
+			json.Unmarshal(raw, &state)
+		} else if json.Unmarshal(raw, &v) == nil {
+			num[field] = &v
+		}
+	}
+	if state != "DetailedChargeStateCharging" && state != "DetailedChargeStateStarting" {
+		return nil
+	}
+	c := &Charging{Battery: num["BatteryLevel"], Limit: num["ChargeLimitSoc"], HoursLeft: num["TimeToFullCharge"]}
+	for _, f := range []string{"ACChargingPower", "DCChargingPower"} {
+		if num[f] != nil {
+			c.Power += *num[f]
+		}
+	}
+	return c
 }
 
 // handleNow serves GET /api/now. The car counts as driving when its last
@@ -327,6 +374,7 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	here := endAt(places, p.Lat, p.Lon)
 	now.Name, now.Home = here.Name, here.Home
 	if !now.Driving {
+		now.Charge = a.charging(ctx)
 		now.Address = a.geo.at(ctx, p.Lat, p.Lon)
 		if now.Name == "" {
 			// The car knows its own work and favorite spots, though not what

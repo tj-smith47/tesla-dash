@@ -67,6 +67,7 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--dim); }
 .dot.driving { background: var(--self); box-shadow: 0 0 0 0 rgba(95, 242, 224, 0.6); animation: pulse 1.6s ease-out infinite; }
 .dot.parked { background: var(--blue); }
+.dot.charging { background: #7dff9a; box-shadow: 0 0 0 0 rgba(125, 255, 154, 0.6); animation: pulse 1.6s ease-out infinite; }
 
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
 .tabs button { flex: 1; height: 40px; min-width: 0; padding: 0 4px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--dim); font-weight: 500; }
@@ -125,17 +126,21 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .link input { flex: 1 1 160px; min-width: 0; height: 40px; padding: 0 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; color: var(--text); font: inherit; font-size: 13px; }
 .link .mono { flex: 1 1 100%; }
 .shared .search-wrap, .shared .now, .shared .tabs, .shared .ranges, .shared .datenav, .shared .custom, .shared #label-form, .shared .model { display: none !important; }
-/* Overlays sit along the right edge of the map, clear of the feed, and
+/* Overlays sit along the bottom edge of the map, clear of the feed, and
    the layers button shows or hides each. */
-.edge { position: fixed; top: 92px; right: 24px; z-index: 1; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+.edge { position: fixed; left: 428px; right: 24px; bottom: 24px; z-index: 1; display: flex; align-items: flex-end; gap: 8px; pointer-events: none; }
 .edge > * { pointer-events: auto; }
 header { position: relative; z-index: 2; }
-.layers { display: flex; flex-direction: row-reverse; align-items: center; gap: 8px; }
+.layers { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 8px; }
 .icon-box { width: 44px; height: 44px; padding: 0; justify-content: center; color: var(--dim); }
 .icon-box:hover, .icon-box[aria-expanded="true"] { color: var(--text); border-color: var(--blue); }
-.layer-menu { display: flex; gap: 6px; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
+.layer-menu { display: flex; flex-direction: column; gap: 6px; padding: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
 .layer-menu .chip { height: 32px; padding: 0 12px; font-size: 13px; }
-.vitals { display: flex; flex-direction: column; gap: 6px; width: 150px; }
+.vitals { display: flex; flex-wrap: wrap-reverse; gap: 6px; min-width: 0; }
+.vital { flex: none; min-width: 124px; }
+/* The player takes the bottom edge while a drive is open. */
+body.playing-open .edge { display: none; }
+.maplibregl-ctrl-bottom-right { bottom: 78px; }
 .vital { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 10px; background: rgba(11, 20, 34, 0.88); border: 1px solid var(--line); border-radius: 4px; }
 .vital b { color: var(--text); font-family: "Space Grotesk", sans-serif; font-size: 16px; font-weight: 600; white-space: nowrap; }
 .vital .mono { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -225,13 +230,13 @@ header { position: relative; z-index: 2; }
 @keyframes pulse { to { box-shadow: 0 0 0 10px rgba(95, 242, 224, 0); } }
 
 @media (max-width: 760px) {
-  /* On a phone the overlays run across the top, under the search box. */
-  .edge { top: 112px; left: 12px; right: 12px; flex-direction: row-reverse; align-items: flex-start; }
+  /* On a phone the bottom edge is the feed's sheet, so the overlays run
+     across the top, under the search box. */
+  .edge { top: 112px; bottom: auto; left: 12px; right: 12px; flex-direction: row-reverse; align-items: flex-start; }
   .layers { flex-direction: column; align-items: flex-end; }
-  .layer-menu { flex-direction: column; }
-  .vitals { flex: 1; flex-direction: row; width: auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .vital { flex: none; min-width: 96px; }
-  body.playing-open .edge { display: none; }
+  .vitals { flex: 1; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .vital { min-width: 96px; }
+  .maplibregl-ctrl-bottom-right { bottom: 0; }
   .hud { padding: 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); gap: 10px; }
   header { gap: 8px; }
   .model { display: none; }
@@ -262,6 +267,6 @@ header { position: relative; z-index: 2; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ring .spin, .dot.driving { animation: none; }
+  .ring .spin, .dot.driving, .dot.charging { animation: none; }
   .chev { transition: none; }
 }

@@ -119,7 +119,7 @@ func (a *api) handleSend(w http.ResponseWriter, r *http.Request) {
 
 // sender holds the Tesla login and everything done with it: setting the
 // car's navigation destination, reading its tire pressures, listing the
-// chargers near it, and changing how it charges. Tesla's refresh tokens are single use, so each
+// chargers near it, and controlling its charging and climate. Tesla's refresh tokens are single use, so each
 // new one is written to stateDir before it is relied on.
 type sender struct {
 	clientID string
@@ -167,7 +167,7 @@ func runSender() {
 		s.client.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /charge", s.handleCharge)
+	mux.HandleFunc("POST /command", s.handleCommand)
 	mux.HandleFunc("GET /nearby", s.handleNearby)
 	mux.HandleFunc("POST /send", s.handle)
 	mux.HandleFunc("GET /tires", s.handleTires)
@@ -339,17 +339,19 @@ func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(sites)
 }
 
-// ChargeRequest changes how the car charges: {"action": "limit", "percent":
-// 80}, or the action "start" or "stop".
-type ChargeRequest struct {
-	Action  string `json:"action"`
-	Percent int    `json:"percent"`
+// CommandRequest asks the car to do something. Charging: {"action": "limit",
+// "percent": 80}, "start", "stop". Climate: "climate_on", "climate_off",
+// {"action": "temp", "celsius": 21}.
+type CommandRequest struct {
+	Action  string  `json:"action"`
+	Percent int     `json:"percent"`
+	Celsius float64 `json:"celsius"`
 }
 
-// handleCharge serves POST /charge. These commands are only accepted
+// handleCommand serves POST /command. These commands are only accepted
 // signed, so they go through the signing proxy.
-func (s *sender) handleCharge(w http.ResponseWriter, r *http.Request) {
-	var req ChargeRequest
+func (s *sender) handleCommand(w http.ResponseWriter, r *http.Request) {
+	var req CommandRequest
 	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
 	command, body := "", map[string]any{}
 	switch {
@@ -359,18 +361,24 @@ func (s *sender) handleCharge(w http.ResponseWriter, r *http.Request) {
 		command = "charge_start"
 	case req.Action == "stop":
 		command = "charge_stop"
+	case req.Action == "climate_on":
+		command = "auto_conditioning_start"
+	case req.Action == "climate_off":
+		command = "auto_conditioning_stop"
+	case req.Action == "temp" && req.Celsius >= 15 && req.Celsius <= 28:
+		command, body = "set_temps", map[string]any{"driver_temp": req.Celsius, "passenger_temp": req.Celsius}
 	default:
-		http.Error(w, "Not a valid charging request", http.StatusBadRequest)
+		http.Error(w, "Not a valid request", http.StatusBadRequest)
 		return
 	}
 	if s.signed == "" {
-		http.Error(w, "Charging control is not set up", http.StatusServiceUnavailable)
+		http.Error(w, "Controlling the car is not set up", http.StatusServiceUnavailable)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 70*time.Second)
 	defer cancel()
 	if err := s.command(ctx, s.signed, command, body); err != nil {
-		log.Printf("charge: %v", err)
+		log.Printf("command %s: %v", command, err)
 		var said reply
 		if errors.As(err, &said) {
 			http.Error(w, string(said), http.StatusBadGateway)
@@ -379,7 +387,7 @@ func (s *sender) handleCharge(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Could not reach the car", http.StatusBadGateway)
 		return
 	}
-	log.Printf("charging command %s accepted", command)
+	log.Printf("command %s accepted", command)
 	w.WriteHeader(http.StatusNoContent)
 }
 
