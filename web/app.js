@@ -1299,7 +1299,7 @@ function showResults(mine, found, failed, drives = []) {
     for (const it of items) {
       const b = el(`<button class="result" role="option"><b></b><span></span></button>`);
       b.querySelector("b").textContent = it.name;
-      b.querySelector("span").textContent = it.detail || "";
+      b.querySelector("span").textContent = it.shown || it.detail || "";
       b.addEventListener("click", () => {
         $("q").value = it.name;
         drop.setLngLat([it.lon, it.lat]).addTo(map);
@@ -1317,7 +1317,13 @@ function showResults(mine, found, failed, drives = []) {
     b.addEventListener("click", () => { closeResults(); showDrive(d); });
     box.append(b);
   }
-  add("Addresses", found);
+  // How far each result is from the middle of the map, and a plain word
+  // when none is near: the map data is OpenStreetMap, which lacks some
+  // businesses, and a far-off namesake is otherwise all that shows.
+  const c = map.getCenter(), far = 80000;
+  const away = (h) => apart({ lat: c.lat, lon: c.lng }, h);
+  if (found.length && found.every((h) => away(h) > far)) box.append(el(`<p class="empty">Nothing by that name near here. The map data may not have it: long-press the spot to drop a pin, then name it. Farther matches:</p>`));
+  add("Addresses", found.map((h) => ({ ...h, shown: [h.detail, miles(away(h))].filter(Boolean).join(" · ") })));
   if (!mine.length && !found.length && !drives.length) box.append(el(`<p class="empty">${failed ? "Address search is not available right now." : "Nothing found."}</p>`));
   box.hidden = false;
   $("q").setAttribute("aria-expanded", "true");
