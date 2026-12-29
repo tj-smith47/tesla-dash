@@ -300,32 +300,60 @@ func setVehicleName(payload []byte) {
 	}
 }
 
+// askSender fetches one JSON string from the sender, which holds the login
+// to Tesla's API.
+func (a *api) askSender(ctx context.Context, path string) (string, bool) {
+	if a.sender == "" {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.sender+path, nil)
+	if err != nil {
+		return "", false
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		slog.Error("ask sender", "path", path, "err", err)
+		return "", false
+	}
+	defer res.Body.Close()
+	var text string
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 512)).Decode(&text) != nil {
+		return "", false
+	}
+	text = strings.TrimSpace(text)
+	return text, text != ""
+}
+
 // askName reads the car's name from Tesla's account record and keeps it as
 // a reading. The car's own stream sends the name only when it changes, so
 // without this a name set long ago would never arrive.
 func (a *api) askName(ctx context.Context) {
-	if a.sender == "" {
+	name, ok := a.askSender(ctx, "/name")
+	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.sender+"/name", nil)
-	if err != nil {
+	if old := vehicleName.Load(); old == nil || *old != name {
+		a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('VehicleName', to_jsonb($1::text))`, name)
+	}
+	vehicleName.Store(&name)
+}
+
+// vehicleModel is the car's model and trim, such as "Model 3 Performance":
+// CAR_MODEL when set, else what the car reports about itself.
+var vehicleModel atomic.Pointer[string]
+
+// modelAsked is when the car was last asked for its model, in Unix seconds.
+var modelAsked atomic.Int64
+
+// askModel reads the model from the car, which answers only while awake,
+// and keeps it as a reading so one answer is enough.
+func (a *api) askModel(ctx context.Context) {
+	model, ok := a.askSender(ctx, "/model")
+	if !ok {
 		return
 	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		slog.Error("car name", "err", err)
-		return
-	}
-	defer res.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 512))
-	var name string
-	if res.StatusCode != http.StatusOK || json.Unmarshal(raw, &name) != nil || strings.TrimSpace(name) == "" {
-		return
-	}
-	if old := vehicleName.Load(); old == nil || *old != strings.TrimSpace(name) {
-		a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('VehicleName', to_jsonb($1::text))`, strings.TrimSpace(name))
-	}
-	setVehicleName(raw)
+	a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('CarModel', to_jsonb($1::text))`, model)
+	vehicleModel.Store(&model)
 }

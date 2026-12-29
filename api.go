@@ -264,6 +264,8 @@ type Now struct {
 	Charge *Charging `json:"charge,omitempty"`
 	// Car is the name the owner gave the car, empty until the car reports it.
 	Car string `json:"car,omitempty"`
+	// Model is the car's model and trim, empty until known.
+	Model string `json:"model,omitempty"`
 	// Suggest is set when the car is parked at a spot it has saved as work
 	// or a favorite and the owner has not named here: "Work" or "a favorite".
 	Suggest string `json:"suggest,omitempty"`
@@ -327,6 +329,12 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	} else if last := nameAsked.Load(); time.Now().Unix()-last > 60 && nameAsked.CompareAndSwap(last, time.Now().Unix()) {
 		// The sender may not have been up when the site started.
 		go a.askName(context.WithoutCancel(ctx))
+	}
+	if model := vehicleModel.Load(); model != nil {
+		now.Model = *model
+	} else if last := modelAsked.Load(); time.Now().Unix()-last > 900 && modelAsked.CompareAndSwap(last, time.Now().Unix()) {
+		// A sleeping car does not answer; asking again later costs little.
+		go a.askModel(context.WithoutCancel(ctx))
 	}
 	var raw, gear, dest []byte
 	var at time.Time

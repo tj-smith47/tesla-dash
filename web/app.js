@@ -224,6 +224,7 @@ async function refreshNow() {
   const first = !state.now;
   state.now = now;
   if (now.car && now.car !== carName) { carName = now.car; rename(document.body); }
+  identify(now.car, now.model);
   if (!now.at) {
     $("now-title").textContent = "No position yet";
     $("now-sub").textContent = "Waiting for the car to report";
@@ -415,6 +416,7 @@ function drawPlan(message, bad) {
       if (!res.ok) throw new Error((await res.text()).trim() || res.status);
       state.plan = await res.json();
       drawPlan("Sent all " + left.length + " stops. If the car shows only one, the rest still follow as it parks.");
+      offerClimate($("plan-status"), "Sent.");
     } catch (err) {
       drawPlan(String(err.message || err).slice(0, 120), true);
     }
@@ -427,6 +429,7 @@ function drawPlan(message, bad) {
       if (!res.ok) throw new Error((await res.text()).trim() || res.status);
       state.plan = await res.json();
       drawPlan("Sent. Each next stop goes to the car when it parks at the one before.");
+      offerClimate($("plan-status"), "Sent.");
     } catch (err) {
       drawPlan(String(err.message || err).slice(0, 120), true);
     }
@@ -558,12 +561,33 @@ ready.then(() => {
     paint: { "text-color": "#b9c7e6", "text-halo-color": "#0a1020", "text-halo-width": 1.2 },
   });
   map.addLayer({ id: "business-dots", type: "circle", source: "businesses", paint: { "circle-radius": 3, "circle-color": "#8fb4ff", "circle-stroke-color": "#0a1020", "circle-stroke-width": 1 } }, "businesses");
+  const open = (h) => {
+    drop.setLngLat([h.lon, h.lat]).addTo(map);
+    openPlace({ name: "", address: [h.name, h.detail].filter(Boolean).join(", "), lat: h.lat, lon: h.lon, saved: false, category: h.category, phone: h.phone, website: h.website });
+  };
+  // Dots crowd together where their names cannot all be drawn, so a click
+  // takes every business under the finger: one opens, several are listed.
+  let listed = null;
+  map.on("click", (e) => {
+    listed?.remove();
+    const r = 16, seen = new Set();
+    const under = map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ["businesses", "business-dots"] })
+      .map((f) => f.properties)
+      .filter((h) => !seen.has(h.name + h.lat + h.lon) && seen.add(h.name + h.lat + h.lon))
+      .sort((p, q) => apart({ lat: e.lngLat.lat, lon: e.lngLat.lng }, p) - apart({ lat: e.lngLat.lat, lon: e.lngLat.lng }, q));
+    if (under.length === 1) return open(under[0]);
+    if (!under.length) return;
+    const list = el(`<div role="listbox" aria-label="Businesses here"></div>`);
+    for (const h of under) {
+      const b = el(`<button class="result" role="option"><b></b><span></span></button>`);
+      b.querySelector("b").textContent = h.name;
+      b.querySelector("span").textContent = h.category || h.detail || "";
+      b.addEventListener("click", () => { listed?.remove(); open(h); });
+      list.append(b);
+    }
+    listed = new maplibregl.Popup({ closeButton: false, maxWidth: "280px", className: "biz-pop" }).setLngLat(e.lngLat).setDOMContent(list).addTo(map);
+  });
   for (const id of ["businesses", "business-dots"]) {
-    map.on("click", id, (e) => {
-      const h = e.features[0].properties;
-      drop.setLngLat([h.lon, h.lat]).addTo(map);
-      openPlace({ name: "", address: [h.name, h.detail].filter(Boolean).join(", "), lat: h.lat, lon: h.lon, saved: false, category: h.category, phone: h.phone, website: h.website });
-    });
     map.on("mouseenter", id, () => { map.getCanvas().style.cursor = "pointer"; });
     map.on("mouseleave", id, () => { map.getCanvas().style.cursor = ""; });
   }
@@ -589,6 +613,19 @@ document.querySelectorAll("[data-layer]").forEach((b) => {
     else $("vitals").hidden = !state.vehicle || !$("vitals").children.length;
   });
 });
+
+// After a destination goes to the car, a trip is about to start: ask once
+// whether to start climate too. Nothing is asked when it already runs or
+// the car is being driven.
+function offerClimate(status, sent) {
+  if (state.climateOn || (state.now && state.now.driving)) return;
+  const ask = $("ask-climate");
+  ask.returnValue = "no";
+  ask.addEventListener("close", () => {
+    if (ask.returnValue === "yes") command(status, { action: "climate_on" }, sent + " Climate is on.");
+  }, { once: true });
+  ask.showModal();
+}
 
 // Sends one command to the car and reports the outcome in a status line.
 async function command(status, body, done) {
@@ -848,6 +885,7 @@ async function refreshVitals() {
   }
   if (num("HvacLeftTemperatureRequest") != null) state.cabinTarget = Math.round(num("HvacLeftTemperatureRequest") * 9 / 5 + 32);
   if (num("InsideTemp") != null || num("OutsideTemp") != null) {
+    state.climateOn = !!r.HvacPower && r.HvacPower !== "HvacPowerStateOff";
     const climate = { HvacPowerStateOn: "climate on", HvacPowerStatePrecondition: "preconditioning", HvacPowerStateOverheatProtect: "overheat protection", HvacPowerStateOff: "climate off" }[r.HvacPower];
     cell("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : "No data", [climate, num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) + " out" : ""].filter(Boolean).join(" · "));
     opens("car", "Climate control");
@@ -1202,6 +1240,7 @@ function closePlace() {
   $("feed-view").hidden = false;
 }
 $("back").addEventListener("click", closePlace);
+$("place-close").addEventListener("click", closePlace);
 
 $("name-here").addEventListener("click", async () => {
   const now = state.now;
@@ -1300,6 +1339,7 @@ $("send").addEventListener("click", async () => {
     const res = await fetch("api/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat: p.lat, lon: p.lon, address: /^\d/.test(p.address || "") ? p.address : "" }) });
     if (!res.ok) throw new Error((await res.text()).trim() || res.status);
     status.textContent = "Sent. It will show on the car's screen.";
+    offerClimate(status, status.textContent);
   } catch (err) {
     status.className = "mono bad";
     status.textContent = String(err.message || err).slice(0, 120);
@@ -1717,3 +1757,54 @@ new MutationObserver((changes) => {
     for (const n of c.addedNodes) rename(n);
   }
 }).observe(document.body, { childList: true, subtree: true, characterData: true });
+
+// --- who the car is ---------------------------------------------------------
+
+// The page is titled with the car's own name and model. Both are kept on the
+// device so the next visit shows them at once.
+function identify(name, model) {
+  if (name) localStorage.setItem("car.name", name);
+  if (model) localStorage.setItem("car.model", model);
+  name = name || localStorage.getItem("car.name");
+  model = model || localStorage.getItem("car.model");
+  if (name) $("site-name").textContent = document.title = name;
+  $("model").textContent = (model || "").toUpperCase();
+  $("model-box").hidden = !model;
+}
+identify();
+
+// --- panel width ------------------------------------------------------------
+
+// The side panel can be dragged wider, and the width is kept on the device.
+{
+  const grip = $("grip"), root = document.documentElement;
+  const set = (w, keep) => {
+    w = Math.round(Math.max(320, Math.min(w, 760, innerWidth - 420)));
+    root.style.setProperty("--side", w + "px");
+    if (keep) localStorage.setItem("side.width", w);
+  };
+  const reset = () => { root.style.removeProperty("--side"); localStorage.removeItem("side.width"); };
+  const kept = +localStorage.getItem("side.width");
+  if (kept) set(kept);
+  grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add("dragging");
+    const left = $("side").getBoundingClientRect().left;
+    const move = (ev) => set(ev.clientX - left);
+    const done = (ev) => {
+      set(ev.clientX - left, true);
+      grip.classList.remove("dragging");
+      grip.removeEventListener("pointermove", move);
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", done, { once: true });
+    grip.addEventListener("pointercancel", () => { grip.classList.remove("dragging"); grip.removeEventListener("pointermove", move); }, { once: true });
+  });
+  grip.addEventListener("dblclick", reset);
+  grip.addEventListener("keydown", (e) => {
+    const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
+    if (step) set($("side").getBoundingClientRect().width + step, true);
+    if (e.key === "Home") reset();
+  });
+}

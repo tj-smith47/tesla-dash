@@ -183,6 +183,7 @@ func runSender() {
 	mux.HandleFunc("POST /send", s.handle)
 	mux.HandleFunc("GET /tires", s.handleTires)
 	mux.HandleFunc("GET /name", s.handleName)
+	mux.HandleFunc("GET /model", s.handleModel)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	log.Print("sender listening on :8081")
 	log.Fatal((&http.Server{Addr: ":8081", Handler: mux, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
@@ -323,6 +324,42 @@ func (s *sender) handleName(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(out.Response.Name)
+}
+
+// modelLabel turns the car's own description of itself into the words on
+// its badge: "model3" with trim "p74d" is a Model 3 Performance.
+func modelLabel(carType, trim string) string {
+	label, ok := map[string]string{"models": "Model S", "models2": "Model S", "modelx": "Model X", "model3": "Model 3", "modely": "Model Y", "cybertruck": "Cybertruck"}[strings.ToLower(carType)]
+	if !ok {
+		label = carType
+	}
+	// Performance trims are badged with a leading p.
+	if strings.HasPrefix(strings.ToLower(trim), "p") && label != "" {
+		label += " Performance"
+	}
+	return label
+}
+
+// handleModel serves GET /model: the car's model and trim. The car has to
+// be awake to answer, and is not woken for this.
+func (s *sender) handleModel(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.vin+"/vehicle_data?endpoints=vehicle_config", nil)
+	var out struct {
+		Response struct {
+			Config struct {
+				CarType string `json:"car_type"`
+				Trim    string `json:"trim_badging"`
+			} `json:"vehicle_config"`
+		} `json:"response"`
+	}
+	if err != nil || status != http.StatusOK || json.Unmarshal(text, &out) != nil {
+		http.Error(w, "The car did not answer", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(modelLabel(out.Response.Config.CarType, out.Response.Config.Trim))
 }
 
 // Site is a Supercharger near the car, with how many stalls are free.

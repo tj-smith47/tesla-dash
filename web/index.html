@@ -12,13 +12,23 @@
 <body>
 <div id="map" role="application" aria-label="Map of the selected drives"></div>
 
+<dialog id="ask-climate" aria-labelledby="ask-climate-title">
+  <form method="dialog">
+    <h2 id="ask-climate-title">Turn on climate?</h2>
+    <p class="dim">The destination is on the car's screen. Start warming or cooling the cabin now?</p>
+    <div class="actions">
+      <button class="chip primary" value="yes" autofocus>Turn on climate</button>
+      <button class="chip" value="no">Not now</button>
+    </div>
+  </form>
+</dialog>
 <div class="hud">
   <header>
     <div class="box brand">
       <svg aria-hidden="true" width="36" height="16" viewBox="0 0 32 14"><path d="M2 10 C2 8 3 7.5 6 7 L10 4 C12 2.6 14 2.2 17 2.2 C20 2.2 22 3 24.5 5.5 L28 6.5 C29.5 7 30 8 30 10 L27.8 10 A2.8 2.8 0 0 0 22.2 10 L10.8 10 A2.8 2.8 0 0 0 5.2 10 Z" fill="#2a6ff0"/><path d="M11 4.7 C13 3.5 15 3.2 17 3.2 C19.5 3.2 21 3.8 23 5.6 L10.2 6.3 Z" fill="#07101d"/><circle cx="8" cy="10.6" r="2" fill="#07101d" stroke="#cfe3ff" stroke-width="0.9"/><circle cx="25" cy="10.6" r="2" fill="#07101d" stroke="#cfe3ff" stroke-width="0.9"/></svg>
-      <h1>Tesla Dash</h1>
+      <h1 id="site-name">Tesla Dash</h1>
     </div>
-    <div class="box model"><span class="mono dim">MODEL 3 PERFORMANCE</span></div>
+    <div class="box model" id="model-box" hidden><span class="mono dim" id="model"></span></div>
     <div class="search-wrap">
       <div class="box search">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 L14 14"/></svg>
@@ -42,6 +52,7 @@
 
   </div>
   <section class="panel side" id="side" aria-label="Car activity">
+    <div class="grip" id="grip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Drag to make the panel wider or narrower" title="Drag to resize, double-click to reset"></div>
     <button class="now" id="now" aria-label="Show the car on the map">
       <span class="dot" id="now-dot"></span>
       <span class="now-text">
@@ -91,7 +102,10 @@
     </div>
 
     <div id="place-view" hidden>
-      <button class="back" id="back"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3 L5 8 L10 13"/></svg> Activity</button>
+      <div class="place-bar">
+        <button class="back" id="back"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3 L5 8 L10 13"/></svg> Activity</button>
+        <button class="round" id="place-close" aria-label="Close and remove the pin"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 2 L12 12 M12 2 L2 12"/></svg></button>
+      </div>
       <div class="place-head">
         <h2 id="place-name"></h2>
         <p class="dim" id="place-address"></p>

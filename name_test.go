@@ -19,3 +19,18 @@ func TestNamedPutsTheCarsNameInMessages(t *testing.T) {
 		}
 	}
 }
+
+func TestModelLabel(t *testing.T) {
+	for in, want := range map[[2]string]string{
+		{"model3", "p74d"}:  "Model 3 Performance",
+		{"model3", "74d"}:   "Model 3",
+		{"modely", ""}:      "Model Y",
+		{"roadster2", "x"}:  "roadster2",
+		{"", "p100d"}:       "",
+		{"Cybertruck", "P"}: "Cybertruck Performance",
+	} {
+		if got := modelLabel(in[0], in[1]); got != want {
+			t.Errorf("modelLabel(%q, %q) = %q, want %q", in[0], in[1], got, want)
+		}
+	}
+}
