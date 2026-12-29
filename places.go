@@ -124,8 +124,9 @@ func joined(parts ...string) string {
 }
 
 // businessSpan is the widest view, in degrees of longitude, that businesses
-// are drawn for. Wider than a neighborhood there are too many to read.
-const businessSpan = 0.08
+// are listed for. The page asks only when zoomed in to a neighborhood; this
+// bounds what any caller can ask for.
+const businessSpan = 0.4
 
 // handleBusinesses serves GET /api/businesses?bbox=west,south,east,north:
 // the businesses Overture is surest of inside a neighborhood-sized view,

@@ -544,7 +544,7 @@ async function loadBusinesses() {
   const mine = ++businessRequest;
   let found = [];
   const b = map.getBounds();
-  if (state.businesses && b.getEast() - b.getWest() <= 0.08) {
+  if (state.businesses && map.getZoom() >= 14) {
     try { found = await getJSON("api/businesses?bbox=" + [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(4)).join(",")); } catch (err) { found = []; }
   }
   if (mine !== businessRequest) return;
