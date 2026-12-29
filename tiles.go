@@ -1,0 +1,228 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"log/slog"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/protomaps/go-pmtiles/pmtiles"
+)
+
+// detailZoom is the zoom level street-level archives are cut to.
+const detailZoom = 15
+
+// archive is one PMTiles file in the tiles directory.
+type archive struct {
+	name                           string // file name without .pmtiles
+	maxZoom                        uint8
+	minLon, minLat, maxLon, maxLat float64
+}
+
+func (a archive) contains(lat, lon float64) bool {
+	return lat >= a.minLat && lat <= a.maxLat && lon >= a.minLon && lon <= a.maxLon
+}
+
+// tiles serves map tiles from every PMTiles archive in a directory as one
+// tile set, and downloads street-level tiles for areas the car reaches that
+// no archive covers yet.
+type tiles struct {
+	dir    string
+	source string // base URL of the daily planet builds
+	server *pmtiles.Server
+
+	mu       sync.Mutex
+	archives []archive
+	tried    map[string]time.Time // download attempts by cell name
+}
+
+func newTiles(dir, source string) (*tiles, error) {
+	server, err := pmtiles.NewServer("file://"+dir, "", log.New(io.Discard, "", 0), 64, "")
+	if err != nil {
+		return nil, err
+	}
+	server.Start()
+	t := &tiles{dir: dir, source: source, server: server, tried: map[string]time.Time{}}
+	return t, t.scan()
+}
+
+// scan rereads the directory. Archives are ordered most detailed first so a
+// tile comes from the best archive that has it.
+func (t *tiles) scan() error {
+	paths, err := filepath.Glob(filepath.Join(t.dir, "*.pmtiles"))
+	if err != nil {
+		return err
+	}
+	var found []archive
+	for _, path := range paths {
+		a, err := readArchive(path)
+		if err != nil {
+			slog.Warn("skipping unreadable tile archive", "path", path, "err", err)
+			continue
+		}
+		found = append(found, a)
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].maxZoom != found[j].maxZoom {
+			return found[i].maxZoom > found[j].maxZoom
+		}
+		return found[i].name < found[j].name
+	})
+	t.mu.Lock()
+	t.archives = found
+	t.mu.Unlock()
+	return nil
+}
+
+func readArchive(path string) (archive, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return archive{}, err
+	}
+	defer f.Close()
+	buf := make([]byte, pmtiles.HeaderV3LenBytes)
+	if _, err := io.ReadFull(f, buf); err != nil {
+		return archive{}, err
+	}
+	h, err := pmtiles.DeserializeHeader(buf)
+	if err != nil {
+		return archive{}, err
+	}
+	return archive{
+		name:    strings.TrimSuffix(filepath.Base(path), ".pmtiles"),
+		maxZoom: h.MaxZoom,
+		minLon:  float64(h.MinLonE7) / 1e7, minLat: float64(h.MinLatE7) / 1e7,
+		maxLon: float64(h.MaxLonE7) / 1e7, maxLat: float64(h.MaxLatE7) / 1e7,
+	}, nil
+}
+
+// tileCenter returns the position at the middle of a tile.
+func tileCenter(z uint8, x, y uint32) (lat, lon float64) {
+	n := math.Exp2(float64(z))
+	lon = (float64(x)+0.5)/n*360 - 180
+	lat = math.Atan(math.Sinh(math.Pi*(1-2*(float64(y)+0.5)/n))) * 180 / math.Pi
+	return lat, lon
+}
+
+// handle serves GET /tiles/{z}/{x}/{y}.
+func (t *tiles) handle(w http.ResponseWriter, r *http.Request) {
+	z, errZ := strconv.ParseUint(r.PathValue("z"), 10, 8)
+	x, errX := strconv.ParseUint(r.PathValue("x"), 10, 32)
+	y, errY := strconv.ParseUint(r.PathValue("y"), 10, 32)
+	if errZ != nil || errX != nil || errY != nil || z > 22 {
+		http.Error(w, "tile path must be /tiles/{z}/{x}/{y}", http.StatusBadRequest)
+		return
+	}
+	t.mu.Lock()
+	archives := t.archives
+	t.mu.Unlock()
+	lat, lon := tileCenter(uint8(z), uint32(x), uint32(y))
+	for _, a := range archives {
+		// A tile wider than an archive can still be in it, so only tiles
+		// small enough to sit inside one (zoom 8 and up) are filtered by
+		// position.
+		if uint8(z) > a.maxZoom || (z >= 8 && !a.contains(lat, lon)) {
+			continue
+		}
+		status, headers, body := t.server.Get(r.Context(), fmt.Sprintf("/%s/%d/%d/%d.mvt", a.name, z, x, y))
+		if status != http.StatusOK {
+			continue
+		}
+		for k, v := range headers {
+			w.Header().Set(k, v)
+		}
+		// Archives are only ever added, so a tile that exists does not change
+		// for the life of a page.
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.Write(body)
+		return
+	}
+	// A 404 makes the map keep drawing the parent tile, scaled up, where an
+	// empty 204 would draw nothing. It is not cached, because a download may
+	// fill the tile in.
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "no tile", http.StatusNotFound)
+}
+
+// cover makes sure street-level tiles exist for a position, downloading the
+// one-degree cell around it in the background when they do not.
+func (t *tiles) cover(lat, lon float64) {
+	cellLat, cellLon := math.Floor(lat), math.Floor(lon)
+	name := fmt.Sprintf("cell_%d_%d", int(cellLat), int(cellLon))
+	t.mu.Lock()
+	for _, a := range t.archives {
+		if a.maxZoom >= detailZoom && a.contains(lat, lon) {
+			t.mu.Unlock()
+			return
+		}
+	}
+	// One attempt per cell per hour keeps a failing download from repeating
+	// on every position the car reports.
+	if last, ok := t.tried[name]; ok && time.Since(last) < time.Hour {
+		t.mu.Unlock()
+		return
+	}
+	t.tried[name] = time.Now()
+	t.mu.Unlock()
+
+	go func() {
+		bbox := fmt.Sprintf("%g,%g,%g,%g", cellLon, cellLat, cellLon+1, cellLat+1)
+		if err := t.download(context.Background(), name, bbox); err != nil {
+			slog.Error("tile download", "cell", name, "err", err)
+			return
+		}
+		slog.Info("tiles downloaded", "cell", name)
+		if err := t.scan(); err != nil {
+			slog.Error("tile scan", "err", err)
+		}
+	}()
+}
+
+func (t *tiles) download(ctx context.Context, name, bbox string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	build, err := t.latestBuild(ctx)
+	if err != nil {
+		return err
+	}
+	// Written under another name first: the server must never read a
+	// half-written archive.
+	tmp := filepath.Join(t.dir, name+".partial")
+	defer os.Remove(tmp)
+	logger := log.New(io.Discard, "", 0)
+	if err := pmtiles.Extract(ctx, logger, "", build, -1, detailZoom, "", bbox, tmp, 4, 0.05, false); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(t.dir, name+".pmtiles"))
+}
+
+// latestBuild finds the newest daily planet build. Builds are named by date
+// and old ones are deleted, so the name cannot be fixed in config.
+func (t *tiles) latestBuild(ctx context.Context) (string, error) {
+	for back := 0; back < 10; back++ {
+		url := fmt.Sprintf("%s/%s.pmtiles", t.source, time.Now().UTC().AddDate(0, 0, -back).Format("20060102"))
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+		if err != nil {
+			return "", err
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return "", err
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return url, nil
+		}
+	}
+	return "", fmt.Errorf("no planet build from the last 10 days at %s", t.source)
+}

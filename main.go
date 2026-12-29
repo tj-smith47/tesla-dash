@@ -4,8 +4,10 @@ package main
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,11 +22,14 @@ import (
 
 // recorded lists the telemetry fields worth keeping. Everything else the car
 // sends (lock state, charge port) belongs to other consumers.
+// SelfDrivingMilesSinceReset is a running counter: the stretches of a drive
+// where it climbs were driven by the car.
 var recorded = map[string]bool{
-	"Location":            true,
-	"DestinationName":     true,
-	"DestinationLocation": true,
-	"Gear":                true,
+	"SelfDrivingMilesSinceReset": true,
+	"Location":                   true,
+	"DestinationName":            true,
+	"DestinationLocation":        true,
+	"Gear":                       true,
 }
 
 const schema = `
@@ -35,7 +40,16 @@ CREATE TABLE IF NOT EXISTS readings (
 	value jsonb NOT NULL
 );
 CREATE INDEX IF NOT EXISTS readings_field_ts ON readings (field, ts);
+CREATE TABLE IF NOT EXISTS places (
+	id   bigserial PRIMARY KEY,
+	name text NOT NULL,
+	lat  double precision NOT NULL,
+	lon  double precision NOT NULL
+);
 `
+
+//go:embed web
+var web embed.FS
 
 func env(key string) string {
 	v := os.Getenv(key)
@@ -61,10 +75,29 @@ func main() {
 		os.Exit(1)
 	}
 
-	client := subscribe(ctx, db, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
+	source := os.Getenv("TILES_SOURCE")
+	if source == "" {
+		source = "https://build.protomaps.com"
+	}
+	maps, err := newTiles(env("TILES_DIR"), source)
+	if err != nil {
+		slog.Error("tile archives", "err", err)
+		os.Exit(1)
+	}
+
+	client := subscribe(ctx, db, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
 	defer client.Disconnect(250)
 
+	a := &api{db: db}
+	pages, _ := fs.Sub(web, "web")
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/drives", a.handleDrives)
+	mux.HandleFunc("GET /api/span", a.handleSpan)
+	mux.HandleFunc("GET /api/places", a.handlePlaces)
+	mux.HandleFunc("POST /api/places", a.handleNamePlace)
+	mux.HandleFunc("DELETE /api/places/{id}", a.handleDeletePlace)
+	mux.HandleFunc("GET /tiles/{z}/{x}/{y}", maps.handle)
+	mux.Handle("GET /", http.FileServerFS(pages))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		// Only the database decides readiness: the broker client reconnects by
 		// itself and queues nothing we could lose by staying in rotation.
@@ -88,7 +121,7 @@ func main() {
 	}
 }
 
-func subscribe(ctx context.Context, db *pgxpool.Pool, url, user, password, vin string) mqtt.Client {
+func subscribe(ctx context.Context, db *pgxpool.Pool, maps *tiles, url, user, password, vin string) mqtt.Client {
 	prefix := "telemetry/" + vin + "/v/"
 	handler := func(_ mqtt.Client, m mqtt.Message) {
 		field := strings.TrimPrefix(m.Topic(), prefix)
@@ -99,6 +132,13 @@ func subscribe(ctx context.Context, db *pgxpool.Pool, url, user, password, vin s
 		}
 		if _, err := db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, $2)`, field, m.Payload()); err != nil {
 			slog.Error("store reading", "field", field, "err", err)
+		}
+		// Where the car is and where it is headed both need street-level
+		// tiles, and the destination is known long before arrival.
+		if field == "Location" || field == "DestinationLocation" {
+			if p, ok := parsePosition(m.Payload()); ok {
+				maps.cover(p.Lat, p.Lon)
+			}
 		}
 	}
 	opts := mqtt.NewClientOptions().
