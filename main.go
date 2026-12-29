@@ -134,6 +134,7 @@ func main() {
 	if db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'VehicleName' AND jsonb_typeof(value) = 'string' ORDER BY ts DESC LIMIT 1`).Scan(&name) == nil {
 		setVehicleName(name)
 	}
+	go a.askName(ctx)
 	client := subscribe(ctx, a, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
 	defer client.Disconnect(250)
 	pages, _ := fs.Sub(web, "web")

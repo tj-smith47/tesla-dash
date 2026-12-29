@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -294,4 +295,34 @@ func setVehicleName(payload []byte) {
 		name = strings.TrimSpace(name)
 		vehicleName.Store(&name)
 	}
+}
+
+// askName reads the car's name from Tesla's account record and keeps it as
+// a reading. The car's own stream sends the name only when it changes, so
+// without this a name set long ago would never arrive.
+func (a *api) askName(ctx context.Context) {
+	if a.sender == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.sender+"/name", nil)
+	if err != nil {
+		return
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		slog.Error("car name", "err", err)
+		return
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 512))
+	var name string
+	if res.StatusCode != http.StatusOK || json.Unmarshal(raw, &name) != nil || strings.TrimSpace(name) == "" {
+		return
+	}
+	if old := vehicleName.Load(); old == nil || *old != strings.TrimSpace(name) {
+		a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('VehicleName', to_jsonb($1::text))`, strings.TrimSpace(name))
+	}
+	setVehicleName(raw)
 }

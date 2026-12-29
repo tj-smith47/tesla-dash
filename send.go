@@ -182,6 +182,7 @@ func runSender() {
 	mux.HandleFunc("GET /nearby", s.handleNearby)
 	mux.HandleFunc("POST /send", s.handle)
 	mux.HandleFunc("GET /tires", s.handleTires)
+	mux.HandleFunc("GET /name", s.handleName)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	log.Print("sender listening on :8081")
 	log.Fatal((&http.Server{Addr: ":8081", Handler: mux, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
@@ -303,6 +304,25 @@ func (s *sender) handleTires(w http.ResponseWriter, r *http.Request) {
 	t := out.Response.State
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]*float64{"TpmsPressureFl": t.FL, "TpmsPressureFr": t.FR, "TpmsPressureRl": t.RL, "TpmsPressureRr": t.RR, "TpmsRecommendedFront": t.Front, "TpmsRecommendedRear": t.Rear})
+}
+
+// handleName serves GET /name: what the owner called the car, from Tesla's
+// account record, which answers without waking the car.
+func (s *sender) handleName(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.vin, nil)
+	var out struct {
+		Response struct {
+			Name string `json:"display_name"`
+		} `json:"response"`
+	}
+	if err != nil || status != http.StatusOK || json.Unmarshal(text, &out) != nil {
+		http.Error(w, "Tesla did not answer", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(out.Response.Name)
 }
 
 // Site is a Supercharger near the car, with how many stalls are free.

@@ -1322,8 +1322,10 @@ function showResults(mine, found, failed, drives = []) {
   // when none is near: the map data is OpenStreetMap, which lacks some
   // businesses, and a far-off namesake is otherwise all that shows.
   const c = map.getCenter(), far = 80000;
-  const away = (h) => apart({ lat: c.lat, lon: c.lng }, h);
-  if (found.length && found.every((h) => away(h) > far)) box.append(el(`<p class="empty">Nothing by that name near here. The map data may not have it: long-press the spot to drop a pin, then name it. Farther matches:</p>`));
+  // Distances are from the car; "near here" is about the map in view.
+  const car = state.now && state.now.lat ? state.now : { lat: c.lat, lon: c.lng };
+  const away = (h) => apart(car, h);
+  if (found.length && found.every((h) => apart({ lat: c.lat, lon: c.lng }, h) > far)) box.append(el(`<p class="empty">Nothing by that name near here. The map data may not have it: long-press the spot to drop a pin, then name it. Farther matches:</p>`));
   add("Addresses", found.map((h) => ({ ...h, shown: [h.detail, miles(away(h))].filter(Boolean).join(" · ") })));
   if (!mine.length && !found.length && !drives.length) box.append(el(`<p class="empty">${failed ? "Address search is not available right now." : "Nothing found."}</p>`));
   box.hidden = false;
