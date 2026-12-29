@@ -99,19 +99,17 @@ func subscribe(ctx context.Context, db *pgxpool.Pool, url, user, password, vin s
 		}
 		if _, err := db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, $2)`, field, m.Payload()); err != nil {
 			slog.Error("store reading", "field", field, "err", err)
-			return
 		}
-		m.Ack()
 	}
 	opts := mqtt.NewClientOptions().
 		AddBroker(url).
 		SetUsername(user).
 		SetPassword(password).
-		// A fixed id with a kept session makes the broker hold QoS 1 messages
-		// while this pod restarts, so a drive during a deploy is not lost.
+		// Readings are stamped when they arrive, because the payload carries no
+		// time of its own. A kept session would replay a backlog after downtime
+		// and stamp all of it "now", so a gap is recorded as a gap instead.
 		SetClientID("tesla-dash").
-		SetCleanSession(false).
-		SetAutoAckDisabled(true).
+		SetCleanSession(true).
 		SetAutoReconnect(true).
 		SetConnectRetry(true).
 		SetConnectRetryInterval(10 * time.Second).
