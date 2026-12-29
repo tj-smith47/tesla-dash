@@ -1352,6 +1352,27 @@ $("q").addEventListener("keydown", (e) => {
   if (e.key === "Enter") $("results").querySelector(".result")?.click();
 });
 document.addEventListener("click", (e) => { if (!e.target.closest(".search-wrap")) closeResults(); });
+// An open result list follows the map: zooming out or moving widens or
+// shifts what counts as in view.
+map.on("moveend", () => { if (!$("results").hidden && $("q").value.trim().length >= 2) $("q").dispatchEvent(new Event("input")); });
+
+// A pinch or a ctrl-scroll means the map, wherever on the page it lands. The
+// browser would otherwise enlarge the whole page, panels and all. On the map
+// itself MapLibre already handles ctrl-scroll and touch pinches.
+document.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  if (!e.target.closest("#map")) map.zoomTo(map.getZoom() - e.deltaY / 100, { duration: 0 });
+}, { passive: false });
+// Safari reports a trackpad pinch as gesture events, with no touches.
+let pinchFrom = null, fingers = 0;
+for (const t of ["touchstart", "touchend", "touchcancel"]) document.addEventListener(t, (e) => { fingers = e.touches.length; }, { passive: true });
+document.addEventListener("gesturestart", (e) => { e.preventDefault(); pinchFrom = map.getZoom(); });
+document.addEventListener("gesturechange", (e) => {
+  e.preventDefault();
+  if (pinchFrom != null && (!fingers || !e.target.closest("#map"))) map.zoomTo(pinchFrom + Math.log2(e.scale), { duration: 0 });
+});
+document.addEventListener("gestureend", (e) => { e.preventDefault(); pinchFrom = null; });
 
 // --- playback -------------------------------------------------------------
 
