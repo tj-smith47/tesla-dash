@@ -381,7 +381,7 @@ function drawPlan(message, bad) {
   const actions = el(`<div class="plan-actions"><button class="chip primary"></button><button class="chip">Send whole trip</button><button class="chip">Free stalls near the car</button><button class="chip">Clear</button></div>`);
   const [send, whole, stalls, clear] = actions.children;
   stalls.addEventListener("click", async () => {
-    drawStatus("Asking Tesla");
+    drawStatus("Asking Tesla. A sleeping car is woken first, which can take half a minute.");
     try {
       const res = await fetch("api/nearby");
       if (!res.ok) throw new Error((await res.text()).trim() || res.status);
@@ -432,11 +432,27 @@ function drawPlan(message, bad) {
   const status = el(`<p class="mono dim" id="plan-status" role="status"></p>`);
   status.textContent = message || "";
   if (bad) status.className = "mono bad";
+  // A time to leave: half an hour before it the site turns the climate on
+  // and puts the first stop on the car's screen.
+  const leave = el(`<div class="plan-leave"><label class="mono dim" for="leave-at">Leave at</label><input type="datetime-local" id="leave-at"><button class="chip">Set</button><button class="chip">Clear</button><p class="mono dim"></p></div>`);
+  const [, when, setLeave, clearLeave, leaveNote] = leave.children;
+  const showLeave = (d) => {
+    const at = d.at ? new Date(d.at) : null;
+    // datetime-local wants local time without a zone.
+    when.value = at ? new Date(at - at.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
+    clearLeave.disabled = !at;
+    leaveNote.textContent = at ? "At " + fmtTime.format(new Date(at - 30 * 60000)) + " the climate turns on and the first stop goes to the car." : "Set a time and the car is made ready 30 minutes before: climate on, first stop on its screen.";
+  };
+  const putLeave = (at) => getJSON("api/plan/depart", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ at }) }).then(showLeave).catch(() => { leaveNote.textContent = "Could not set that time. It must be in the future."; });
+  setLeave.addEventListener("click", () => { if (when.value) putLeave(new Date(when.value).toISOString()); else when.focus(); });
+  clearLeave.addEventListener("click", () => putLeave(null));
+  getJSON("api/plan/depart").then(showLeave).catch(() => {});
   list.append(actions, status);
+  if (p.length) list.append(leave);
 
   p.forEach((s, i) => {
     const row = el(`<div class="plan-stop${s.arrivedAt ? " reached" : ""}"><span class="n">${i + 1}</span><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></div>`);
-    row.querySelector(".stop-name").textContent = s.name;
+    row.querySelector(".stop-name").textContent = s.charge ? "Charge in " + (s.address.split(",").slice(-2).join(",").trim() || s.name) : s.name;
     row.querySelector(".mono").textContent = s.arrivedAt ? "Reached " + fmtTime.format(new Date(s.arrivedAt)) : s.sentAt ? "On the car's screen since " + fmtTime.format(new Date(s.sentAt)) : s === current ? "Next" : "Waiting";
     const move = (to) => { const next = [...p]; next.splice(to, 0, ...next.splice(i, 1)); savePlan(next).catch(() => drawPlan("Could not save", true)); };
     const up = iconButton("up", "Move " + s.name + " earlier"), down = iconButton("down", "Move " + s.name + " later"), remove = iconButton("remove", "Remove " + s.name);
@@ -446,7 +462,8 @@ function drawPlan(message, bad) {
     down.addEventListener("click", () => move(i + 1));
     remove.addEventListener("click", () => savePlan(p.filter((o) => o !== s)).catch(() => drawPlan("Could not save", true)));
     row.querySelector(".stop-main").addEventListener("click", () => map.flyTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 13), duration: reducedMotion ? 0 : 900 }));
-    row.append(up, down, remove);
+    // A charging stop is placed by the site and follows the stops around it.
+    if (s.charge) row.classList.add("auto"); else row.append(up, down, remove);
     row.dataset.stop = s.id;
     list.append(row);
   });
@@ -464,15 +481,12 @@ function drawPlan(message, bad) {
       // An estimate from the car's own energy use on recent drives.
       const low = leg.arrive < 10;
       line.append(el(`<span class="${low ? "low" : ""}"> · ${leg.arrive < 0 ? "out of range" : "arrive about " + Math.round(leg.arrive) + "%"}</span>`));
-      if (!low) continue;
-      const hint = el(`<div class="plan-charge"><span></span><button class="chip">Add</button></div>`);
-      hint.firstChild.textContent = leg.charger ? "Charge on the way: " + leg.charger.detail.split(",").slice(0, 2).join(",") : "No Supercharger found in reach on this leg";
-      hint.lastChild.hidden = !leg.charger;
-      hint.lastChild.addEventListener("click", () => {
-        const at = p.indexOf(s), c = leg.charger;
-        savePlan([...p.slice(0, at), { name: "Tesla Supercharger", address: c.detail, lat: c.lat, lon: c.lon }, ...p.slice(at)]).catch(() => drawPlan("Could not add the charger", true));
-      });
-      line.closest("[data-stop]").after(hint);
+      if (leg.chargeTo) {
+        line.append(" · charge to " + Math.round(leg.chargeTo) + "%, about " + duration(leg.chargeMinutes * 60));
+        secs += leg.chargeMinutes * 60;
+      }
+      const warn = low ? "No Supercharger found in reach on the way here" : leg.stranded ? "You can get here, but would arrive with too little charge to reach a Supercharger" : "";
+      if (warn) line.closest("[data-stop]").after(Object.assign(el(`<div class="plan-charge"></div>`), { textContent: warn }));
     }
     if (known) $("totals").textContent += " · " + miles(meters) + ", " + duration(secs) + (known < left.length ? " (some legs unknown)" : "");
   }).catch(() => {});
@@ -593,8 +607,10 @@ function climateControl() {
     row("Defrost", onOff, { DefrostModeStateOff: 0, DefrostModeStateNormal: 1, DefrostModeStateMax: 1 }[r.DefrostMode], (n) => ({ action: "defrost", on: !!n })),
     row("Driver seat heat", levels, level("SeatHeaterLeft"), (n) => ({ action: "seat_heat", seat: 0, level: n })),
     row("Driver seat vent", levels, level("ClimateSeatCoolingFrontLeft"), (n) => ({ action: "seat_cool", seat: 0, level: n })),
+    row("Driver seat auto", onOff, undefined, (n) => ({ action: "seat_auto", seat: 0, on: !!n })),
     row("Passenger seat heat", levels, level("SeatHeaterRight"), (n) => ({ action: "seat_heat", seat: 1, level: n })),
     row("Passenger seat vent", levels, level("ClimateSeatCoolingFrontRight"), (n) => ({ action: "seat_cool", seat: 1, level: n })),
+    row("Passenger seat auto", onOff, undefined, (n) => ({ action: "seat_auto", seat: 1, on: !!n })),
     row("Rear left heat", levels, level("SeatHeaterRearLeft"), (n) => ({ action: "seat_heat", seat: 2, level: n })),
     row("Rear middle heat", levels, level("SeatHeaterRearCenter"), (n) => ({ action: "seat_heat", seat: 4, level: n })),
     row("Rear right heat", levels, level("SeatHeaterRearRight"), (n) => ({ action: "seat_heat", seat: 5, level: n })),
@@ -602,7 +618,8 @@ function climateControl() {
     row("Keep climate on", ["Off", "Keep", "Dog", "Camp"], { ClimateKeeperModeStateOff: 0, ClimateKeeperModeStateOn: 1, ClimateKeeperModeStateDog: 2, ClimateKeeperModeStateParty: 3 }[r.ClimateKeeperMode], (n) => ({ action: "keep", level: n })),
     row("Cabin overheat protection", onOff, { CabinOverheatProtectionModeStateOff: 0, CabinOverheatProtectionModeStateOn: 1, CabinOverheatProtectionModeStateFanOnly: 1 }[r.CabinOverheatProtectionMode], (n) => ({ action: "overheat", on: !!n })),
   );
-  status.before(more);
+  const guard = row("Sentry mode", onOff, r.SentryMode ? +(r.SentryMode !== "SentryModeStateOff") : undefined, (n) => ({ action: "sentry", on: !!n }));
+  status.before(guard, more);
   return box;
 }
 
@@ -786,7 +803,8 @@ async function refreshVitals() {
     cell("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : "No data", [climate, num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) + " out" : ""].filter(Boolean).join(" · "));
     opens("car", "Climate control");
   }
-  if (typeof r.Locked === "boolean") cell("Doors", r.Locked ? "Locked" : "Unlocked", "", !r.Locked);
+  const sentry = r.SentryMode ? (r.SentryMode === "SentryModeStateOff" ? "sentry off" : "sentry on") : "";
+  if (typeof r.Locked === "boolean") { cell("Doors", r.Locked ? "Locked" : "Unlocked", sentry, !r.Locked); opens("car", "Sentry mode"); }
   $("vitals").replaceChildren(...cells);
   $("vitals").hidden = !cells.length || !state.vehicle;
 }

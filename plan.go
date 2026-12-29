@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -25,6 +26,10 @@ type PlanStop struct {
 	// the car parked there.
 	SentAt    *time.Time `json:"sentAt"`
 	ArrivedAt *time.Time `json:"arrivedAt"`
+	// Charge marks a charging stop the site added because the drive is
+	// longer than the car's range. These are worked out again whenever the
+	// plan changes, so the owner neither adds nor removes them.
+	Charge bool `json:"charge"`
 }
 
 // A car parked this close to a planned stop has arrived at it. Wider than a
@@ -32,7 +37,7 @@ type PlanStop struct {
 const arrivedMeters = 300
 
 func (a *api) plan(ctx context.Context) ([]PlanStop, error) {
-	rows, err := a.db.Query(ctx, `SELECT id, name, address, lat, lon, sent_at, arrived_at FROM plan_stops ORDER BY position`)
+	rows, err := a.db.Query(ctx, `SELECT id, name, address, lat, lon, sent_at, arrived_at, charge FROM plan_stops ORDER BY position`)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +45,7 @@ func (a *api) plan(ctx context.Context) ([]PlanStop, error) {
 	out := []PlanStop{}
 	for rows.Next() {
 		var s PlanStop
-		if err := rows.Scan(&s.ID, &s.Name, &s.Address, &s.Lat, &s.Lon, &s.SentAt, &s.ArrivedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.Address, &s.Lat, &s.Lon, &s.SentAt, &s.ArrivedAt, &s.Charge); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -96,6 +101,7 @@ func (a *api) handleSavePlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
+	a.addCharging(ctx)
 	a.handlePlan(w, r)
 }
 
@@ -126,6 +132,15 @@ func (a *api) handleSendNext(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
+	// Nothing sent yet means the trip is starting: its charging stops are
+	// worked out from the battery as it is now.
+	if !slices.ContainsFunc(stops, func(s PlanStop) bool { return s.SentAt != nil }) {
+		a.addCharging(r.Context())
+		if stops, err = a.plan(r.Context()); err != nil {
+			http.Error(w, "database error", http.StatusInternalServerError)
+			return
+		}
+	}
 	s := next(stops)
 	if s == nil {
 		http.Error(w, "The trip has no stops left", http.StatusConflict)
@@ -146,6 +161,7 @@ func (a *api) handleSendNext(w http.ResponseWriter, r *http.Request) {
 // as it parks at each.
 func (a *api) handleSendAll(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	a.addCharging(ctx)
 	stops, err := a.plan(ctx)
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
@@ -291,6 +307,9 @@ func (a *api) handleKeepPlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "There are no stops to save", http.StatusConflict)
 		return
 	}
+	// Charging stops depend on the battery the day the trip is driven, so
+	// they are worked out again when the trip is loaded.
+	stops = slices.DeleteFunc(stops, func(s PlanStop) bool { return s.Charge })
 	for i := range stops {
 		stops[i].ID, stops[i].SentAt, stops[i].ArrivedAt = 0, nil, nil
 	}
@@ -330,6 +349,7 @@ func (a *api) handleLoadPlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
+	a.addCharging(ctx)
 	a.handlePlan(w, r)
 }
 

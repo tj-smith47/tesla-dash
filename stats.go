@@ -111,7 +111,7 @@ func charges(states []stateChange, r map[string][]sample) []Charge {
 		if dc != nil && *dc > open.Added {
 			open.Added, open.Fast = *dc, true
 		}
-		for _, field := range []string{"ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel"} {
+		for _, field := range []string{"ACChargingPower", "DCChargingPower"} {
 			if p := peak(r[field], open.Start, last); p != nil && *p > open.Power {
 				open.Power = *p
 			}
@@ -209,7 +209,7 @@ type Car struct {
 	DrainPerDay *float64 `json:"drainPerDay"`
 }
 
-var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel"}
+var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel", "SentryMode"}
 
 // handleCar serves GET /api/car.
 func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {

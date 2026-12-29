@@ -43,13 +43,19 @@ var errNoSender = errors.New("Sending to the car is not set up")
 // the system holding the car's login. A failure the sender explained comes
 // back as a reply.
 func (a *api) sendToCar(ctx context.Context, req SendRequest) error {
+	return a.toSender(ctx, "/send", req)
+}
+
+// toSender posts a request to the sender, the one pod allowed to reach the
+// car, and reports what it said when it refuses.
+func (a *api) toSender(ctx context.Context, path string, req any) error {
 	if a.sender == "" {
 		return errNoSender
 	}
 	body, _ := json.Marshal(req)
 	ctx, cancel := context.WithTimeout(ctx, 75*time.Second)
 	defer cancel()
-	out, err := http.NewRequestWithContext(ctx, http.MethodPost, a.sender+"/send", bytes.NewReader(body))
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, a.sender+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -310,12 +316,30 @@ type Site struct {
 }
 
 // handleNearby serves GET /nearby: the Superchargers Tesla lists around the
-// car's current position. Tesla answers this only for an awake car, and a
-// sleeping one is left asleep.
+// car's current position. Tesla gives stall counts only for an awake car,
+// so a sleeping one is woken first.
 func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
-	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.vin+"/nearby_charging_sites", nil)
+	var status int
+	var text []byte
+	var err error
+	for {
+		status, text, err = s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.vin+"/nearby_charging_sites", nil)
+		if err != nil || status != http.StatusRequestTimeout {
+			break
+		}
+		if _, _, err = s.call(ctx, "/api/1/vehicles/"+s.vin+"/wake_up", nil); err != nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(wakePause):
+			continue
+		}
+		break
+	}
 	var out struct {
 		Response struct {
 			Superchargers []struct {
@@ -332,7 +356,7 @@ func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
 		} `json:"response"`
 	}
 	if err != nil || status != http.StatusOK || json.Unmarshal(text, &out) != nil {
-		http.Error(w, "The car is asleep or did not answer", http.StatusServiceUnavailable)
+		http.Error(w, "The car did not wake up in time. Try again in a minute.", http.StatusServiceUnavailable)
 		return
 	}
 	sites := []Site{}
@@ -348,7 +372,8 @@ func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
 // {"action": "temp", "celsius": 21}, {"action": "defrost", "on": true},
 // {"action": "seat_heat", "seat": 0, "level": 3}, {"action": "seat_cool",
 // "seat": 1, "level": 2}, {"action": "wheel_heat", "on": true}, {"action":
-// "keep", "level": 2}, {"action": "overheat", "on": true}.
+// "keep", "level": 2}, {"action": "overheat", "on": true}. Sentry mode:
+// {"action": "sentry", "on": true}.
 type CommandRequest struct {
 	Action  string  `json:"action"`
 	Percent int     `json:"percent"`
@@ -389,10 +414,14 @@ func (s *sender) handleCommand(w http.ResponseWriter, r *http.Request) {
 		// Tesla numbers the two ventilated seats from 1 and the levels
 		// from 1 for off.
 		command, body = "remote_seat_cooler_request", map[string]any{"seat_position": req.Seat + 1, "seat_cooler_level": req.Level + 1}
+	case req.Action == "seat_auto" && (req.Seat == 0 || req.Seat == 1):
+		command, body = "remote_auto_seat_climate_request", map[string]any{"auto_seat_position": req.Seat + 1, "auto_climate_on": req.On}
 	case req.Action == "wheel_heat":
 		command, body = "remote_steering_wheel_heater_request", map[string]any{"on": req.On}
 	case req.Action == "keep" && level:
 		command, body = "set_climate_keeper_mode", map[string]any{"climate_keeper_mode": req.Level, "manual_override": true}
+	case req.Action == "sentry":
+		command, body = "set_sentry_mode", map[string]any{"on": req.On}
 	case req.Action == "overheat":
 		command, body = "set_cabin_overheat_protection", map[string]any{"on": req.On, "fan_only": false}
 	default:

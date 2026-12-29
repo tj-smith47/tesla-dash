@@ -274,3 +274,8 @@ body.playing-open .vitals { display: none; }
   .ring .spin, .dot.driving, .dot.charging { animation: none; }
   .chev { transition: none; }
 }
+
+.plan-leave { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0 10px; }
+.plan-leave input { flex: 1; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; color-scheme: dark; }
+.plan-leave p, .plan-leave label { flex-basis: 100%; margin: 0; }
+.plan-stop.auto .n { border-style: dashed; }

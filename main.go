@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS plan_stops (
 	sent_at    timestamptz,
 	arrived_at timestamptz
 );
+ALTER TABLE plan_stops ADD COLUMN IF NOT EXISTS charge boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS labels (
 	start timestamptz PRIMARY KEY,
 	label text NOT NULL
@@ -128,6 +129,7 @@ func main() {
 	if base := os.Getenv("GEOCODER_URL"); base != "" {
 		a.geo = newGeocoder(base, db)
 	}
+	go a.watchDeparture(ctx)
 	client := subscribe(ctx, a, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
 	defer client.Disconnect(250)
 	pages, _ := fs.Sub(web, "web")
@@ -149,10 +151,12 @@ func main() {
 	mux.HandleFunc("PUT /api/plan", a.handleSavePlan)
 	mux.HandleFunc("POST /api/plan/send", a.handleSendNext)
 	mux.HandleFunc("POST /api/plan/send-all", a.handleSendAll)
+	mux.HandleFunc("GET /api/plan/depart", a.handleDepart)
+	mux.HandleFunc("PUT /api/plan/depart", a.handleDepart)
 	mux.HandleFunc("GET /api/chargers", a.handleChargers)
 	// Superchargers near the car with their free stalls, and charging and
 	// climate control, both through the sender.
-	mux.HandleFunc("GET /api/nearby", a.pass(http.MethodGet, "/nearby", 16*time.Second))
+	mux.HandleFunc("GET /api/nearby", a.pass(http.MethodGet, "/nearby", 65*time.Second))
 	mux.HandleFunc("POST /api/command", a.pass(http.MethodPost, "/command", 75*time.Second))
 	mux.HandleFunc("GET /api/plans", a.handleSavedPlans)
 	mux.HandleFunc("POST /api/plans", a.handleKeepPlan)
