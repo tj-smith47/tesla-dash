@@ -265,6 +265,13 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 				maps.cover(p.Lat, p.Lon)
 			}
 		}
+		// The car naming a destination, or dropping the one it had, is when
+		// one sent earlier may have been replaced.
+		if p, ok := parsePosition(m.Payload()); field == "DestinationLocation" && ok {
+			go a.hold(ctx, &p, watch.prev, alertURL)
+		} else if field == "DestinationName" && string(m.Payload()) == "null" {
+			go a.hold(ctx, nil, watch.prev, alertURL)
+		}
 		if key, msg := watch.carAlert(field, m.Payload()); msg != "" && alertURL != "" && a.setting(ctx, key) {
 			go notify(ctx, alertURL, msg)
 		}

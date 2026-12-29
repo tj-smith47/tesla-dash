@@ -45,7 +45,11 @@ var errNoSender = errors.New("Sending to the car is not set up")
 // the system holding the car's login. A failure the sender explained comes
 // back as a reply.
 func (a *api) sendToCar(ctx context.Context, req SendRequest) error {
-	return a.toSender(ctx, "/send", req)
+	err := a.toSender(ctx, "/send", req)
+	if err == nil {
+		a.remember(ctx, req)
+	}
+	return err
 }
 
 // toSender posts a request to the sender, the one pod allowed to reach the
