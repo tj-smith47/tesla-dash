@@ -1329,10 +1329,10 @@ $("q").addEventListener("input", (e) => {
   typing = setTimeout(async () => {
     const mine = places.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())).map((p) => ({ ...p, detail: "Saved place", saved: true }));
     let found = [], failed = false;
-    const c = map.getCenter();
+    const c = map.getCenter(), b = map.getBounds();
     // Drives whose label, start or end matches, newest first.
     const [, drives] = await Promise.all([
-      getJSON("api/search?" + new URLSearchParams({ q, lat: c.lat, lon: c.lng })).then((r) => { found = r; }).catch(() => { failed = true; }),
+      getJSON("api/search?" + new URLSearchParams({ q, lat: c.lat, lon: c.lng, view: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(4)).join(",") })).then((r) => { found = r; }).catch(() => { failed = true; }),
       getJSON("api/drives?" + new URLSearchParams({ q, brief: 1 })).then((r) => r.reverse().slice(0, 6)).catch(() => []),
     ]);
     if ($("q").value.trim() === q) showResults(mine, found, failed, drives);

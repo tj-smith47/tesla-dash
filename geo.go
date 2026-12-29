@@ -140,24 +140,47 @@ func (g *geocoder) get(ctx context.Context, path string, query url.Values) ([]ph
 
 // search finds places by name or address. near biases results toward a
 // position, so "Main St" finds the one in view first.
-func (g *geocoder) search(ctx context.Context, q string, near *[2]float64) ([]Hit, error) {
-	query := url.Values{"q": {q}, "limit": {"6"}, "lang": {"en"}}
+func (g *geocoder) search(ctx context.Context, q string, near *[2]float64, view string) ([]Hit, error) {
+	query := url.Values{"q": {q}, "limit": {"8"}, "lang": {"en"}}
 	if near != nil {
 		query.Set("lat", fmt.Sprint(near[0]))
 		query.Set("lon", fmt.Sprint(near[1]))
 	}
-	features, err := g.get(ctx, "/api", query)
-	if err != nil {
+	var inView, wide []photonFeature
+	// What is on screen comes ahead of the wider search, whose own
+	// weighting by distance loses to a famous namesake far away. Only a
+	// town or city named exactly as typed goes above the map in view: it is
+	// meant even with a street of that name on screen.
+	if view != "" {
+		q := url.Values{"bbox": {view}}
+		for k, v := range query {
+			q[k] = v
+		}
+		q.Set("limit", "5")
+		inView, _ = g.get(ctx, "/api", q)
+	}
+	wide, err := g.get(ctx, "/api", query)
+	if err != nil && inView == nil {
 		return nil, err
 	}
 	hits := []Hit{}
-	for _, f := range features {
-		name, detail := f.label()
-		if name == "" {
-			continue
+	add := func(features []photonFeature, only func(f photonFeature) bool) {
+		for _, f := range features {
+			name, detail := f.label()
+			at := Hit{Name: name, Detail: detail, Lat: f.Geometry.Coordinates[1], Lon: f.Geometry.Coordinates[0]}
+			if name != "" && only(f) && len(hits) < 8 && !slices.ContainsFunc(hits, func(h Hit) bool { return h.Name == at.Name && meters(h.Lat, h.Lon, at.Lat, at.Lon) < 50 }) {
+				hits = append(hits, at)
+			}
 		}
-		hits = append(hits, Hit{Name: name, Detail: detail, Lat: f.Geometry.Coordinates[1], Lon: f.Geometry.Coordinates[0]})
 	}
+	any := func(photonFeature) bool { return true }
+	if len(inView) > 0 {
+		add(wide[:min(len(wide), 2)], func(f photonFeature) bool {
+			return f.Properties.Key == "place" && strings.EqualFold(f.Properties.Name, q)
+		})
+	}
+	add(inView, any)
+	add(wide, any)
 	return hits, nil
 }
 
