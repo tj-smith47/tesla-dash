@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -268,6 +269,10 @@ type Now struct {
 	// in; each is empty until known.
 	Model string `json:"model,omitempty"`
 	Color string `json:"color,omitempty"`
+	// Theme and Accent are the site's default theme preset and accent
+	// color, from THEME and THEME_ACCENT; a device may pick its own theme.
+	Theme  string `json:"theme,omitempty"`
+	Accent string `json:"accent,omitempty"`
 	// Suggest is set when the car is parked at a spot it has saved as work
 	// or a favorite and the owner has not named here: "Work" or "a favorite".
 	Suggest string `json:"suggest,omitempty"`
@@ -332,6 +337,7 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 		// The sender may not have been up when the site started.
 		go a.askName(context.WithoutCancel(ctx))
 	}
+	now.Theme, now.Accent = os.Getenv("THEME"), os.Getenv("THEME_ACCENT")
 	if color := vehicleColor.Load(); color != nil {
 		now.Color = *color
 	}

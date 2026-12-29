@@ -13,29 +13,65 @@ const phone = matchMedia("(max-width: 760px)");
 
 // --- map ------------------------------------------------------------------
 
-const NAVY = "#070d18";
+// --- themes ---------------------------------------------------------------
+
+// A theme is ten colors. The page, the map and the lines drawn on it all
+// take theirs from these, so adding a preset is adding one entry here.
+//   bg     behind everything, and the map's land
+//   panel  boxes over the map          row   raised rows inside a box
+//   line   borders                     text, dim   words and quieter words
+//   accent buttons, routes, focus      live  the car's own and live things
+//   ink    words on an accent button   warn  cautions
+const THEMES = {
+  midnight: { name: "Midnight", bg: "#070d18", panel: "#0b1422", row: "#12233a", line: "#1d3350", text: "#e6f0fb", dim: "#8fa6c2", accent: "#4da3ff", live: "#5ff2e0", ink: "#041020", warn: "#ffb454" },
+  graphite: { name: "Graphite", bg: "#0e0f11", panel: "#16181b", row: "#202327", line: "#30343a", text: "#eceef1", dim: "#9aa1ab", accent: "#d7dce3", live: "#7fe0c3", ink: "#0e0f11", warn: "#ffb454" },
+  ember: { name: "Ember", bg: "#120b09", panel: "#1b110e", row: "#2a1a15", line: "#43291f", text: "#f7ebe4", dim: "#bd9d8d", accent: "#ff7a45", live: "#ffd166", ink: "#1a0a04", warn: "#ffd166" },
+  forest: { name: "Forest", bg: "#08120d", panel: "#0d1a13", row: "#15291e", line: "#22412f", text: "#e6f5ec", dim: "#8fb39f", accent: "#4fd18b", live: "#b6f09c", ink: "#04140b", warn: "#ffb454" },
+  daylight: { name: "Daylight", light: true, bg: "#eef2f6", panel: "#ffffff", row: "#f1f5f9", line: "#cfd8e3", text: "#0f1b2a", dim: "#536579", accent: "#1f6feb", live: "#0a9e8a", ink: "#ffffff", warn: "#a15c00" },
+};
+// The device's own choice, else the site's default (THEME), else Midnight.
+// THEME_ACCENT recolors the accent of whichever preset is in use.
+const themeName = [localStorage.getItem("theme"), localStorage.getItem("theme.default")].find((n) => THEMES[n]) || "midnight";
+const T = { ...THEMES[themeName] };
+if (/^#[0-9a-f]{6}$/i.test(localStorage.getItem("theme.accent") || "")) T.accent = localStorage.getItem("theme.accent");
+// A color part of the way from one to another.
+function mix(from, to, part) {
+  const ch = (hex, i) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  return "#" + [0, 1, 2].map((i) => Math.round(ch(from, i) + (ch(to, i) - ch(from, i)) * part).toString(16).padStart(2, "0")).join("");
+}
+{
+  const root = document.documentElement.style;
+  for (const [name, value] of Object.entries({ bg: T.bg, panel: T.panel, row: T.row, line: T.line, "line-soft": mix(T.line, T.bg, 0.2), text: T.text, dim: T.dim, blue: T.accent, self: T.live, ink: T.ink, warn: T.warn, bad: T.light ? "#b3261e" : "#ff8f8f", ok: T.light ? "#1a7f43" : "#7dff9a" })) root.setProperty("--" + name, value);
+  root.colorScheme = T.light ? "light" : "dark";
+}
+
+// The map's colors, worked out from the theme: land is the background, and
+// water, parks, roads and names are steps from it toward the other colors.
 function flavor() {
-  const f = { ...basemaps.namedFlavor("dark") };
-  const road = { other: "#13223a", minor: "#13223a", link: "#1c3050", major: "#1c3050", highway: "#2a4670" };
+  const f = { ...basemaps.namedFlavor(T.light ? "light" : "dark") };
+  const land = T.bg, green = mix(land, "#1f9a55", T.light ? 0.16 : 0.1), built = mix(land, T.text, 0.035);
+  const road = { other: mix(land, T.line, 0.6), minor: mix(land, T.line, 0.6), link: T.line, major: T.line, highway: mix(T.line, T.dim, 0.3) };
+  if (T.light) Object.assign(road, { other: T.panel, minor: T.panel, link: T.panel, major: T.panel, highway: mix(T.panel, T.warn, 0.25) });
   for (const key of Object.keys(f)) {
     if (typeof f[key] !== "string") continue;
-    if (key.includes("halo") || key.includes("casing")) f[key] = NAVY;
-    else if (key.includes("label")) f[key] = "#6584ad";
+    if (key.includes("halo")) f[key] = land;
+    else if (key.includes("casing")) f[key] = T.light ? T.line : land;
+    else if (key.includes("label")) f[key] = mix(T.dim, land, 0.3);
     else {
       const kind = Object.keys(road).find((k) => key.replace(/^(tunnel|bridges)_/, "").startsWith(k));
       if (kind) f[key] = road[kind];
     }
   }
   Object.assign(f, {
-    background: NAVY, earth: NAVY, water: "#06182b", buildings: "#0b1626", pier: "#0b1626",
-    park_a: "#0a1c22", park_b: "#0a1c22", wood_a: "#0a1c22", wood_b: "#0a1c22", scrub_a: "#0a1a22", scrub_b: "#0a1a22",
-    zoo: "#0a1c22", glacier: "#0c1a2a", sand: "#0b1622", beach: "#0b1622",
-    hospital: "#0b1524", industrial: "#0a1321", school: "#0b1524", pedestrian: "#0a1321",
-    aerodrome: "#0b1524", runway: "#17263a", military: "#0a1321",
-    railway: "#16263b", boundaries: "#22395a",
-    city_label: "#8fa6c2", state_label: "#4a6488", country_label: "#6584ad", ocean_label: "#2f5c8f",
+    background: land, earth: land, water: mix(land, T.accent, T.light ? 0.3 : 0.1), buildings: built, pier: built,
+    park_a: green, park_b: green, wood_a: green, wood_b: green, scrub_a: green, scrub_b: green,
+    zoo: green, glacier: mix(land, T.text, 0.06), sand: built, beach: built,
+    hospital: built, industrial: mix(land, T.text, 0.02), school: built, pedestrian: mix(land, T.text, 0.02),
+    aerodrome: built, runway: mix(land, T.line, 0.7), military: mix(land, T.text, 0.02),
+    railway: mix(land, T.line, 0.7), boundaries: mix(T.line, T.dim, 0.15),
+    city_label: T.dim, state_label: mix(T.dim, land, 0.5), country_label: mix(T.dim, land, 0.3), ocean_label: mix(land, T.accent, 0.5),
   });
-  if (f.landcover) for (const k of Object.keys(f.landcover)) f.landcover[k] = k === "glacier" ? "#0c1a2a" : k === "forest" ? "#08151c" : NAVY;
+  if (f.landcover) for (const k of Object.keys(f.landcover)) f.landcover[k] = k === "glacier" ? mix(land, T.text, 0.06) : k === "forest" ? mix(land, "#1f9a55", T.light ? 0.12 : 0.06) : land;
   return f;
 }
 
@@ -72,14 +108,14 @@ const ready = new Promise((resolve) => map.on("load", () => {
   map.addSource("done", { type: "geojson", data: empty });
   const line = { "line-cap": "round", "line-join": "round" };
   const kind = (k) => ["==", ["get", "kind"], k];
-  map.addLayer({ id: "route-glow", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: line, paint: { "line-color": ["case", kind("self"), "#5ff2e0", "#4da3ff"], "line-opacity": 0.18, "line-width": 16 } });
+  map.addLayer({ id: "route-glow", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: line, paint: { "line-color": ["case", kind("self"), T.live, T.accent], "line-opacity": 0.18, "line-width": 16 } });
   // A dashed line says "roughly this way": the car did not report these points.
-  map.addLayer({ id: "route-estimated", type: "line", source: "route", filter: kind("estimated"), layout: { "line-join": "round" }, paint: { "line-color": "#4da3ff", "line-opacity": 0.75, "line-width": 3, "line-dasharray": [1.5, 2] } });
-  map.addLayer({ id: "route", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: line, paint: { "line-color": ["case", kind("self"), "#5ff2e0", "#4da3ff"], "line-width": 4 } });
+  map.addLayer({ id: "route-estimated", type: "line", source: "route", filter: kind("estimated"), layout: { "line-join": "round" }, paint: { "line-color": T.accent, "line-opacity": 0.75, "line-width": 3, "line-dasharray": [1.5, 2] } });
+  map.addLayer({ id: "route", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: line, paint: { "line-color": ["case", kind("self"), T.live, T.accent], "line-width": 4 } });
   // The road the car plans to take from where it is now.
   map.addSource("ahead", { type: "geojson", data: empty });
-  map.addLayer({ id: "ahead", type: "line", source: "ahead", layout: { "line-join": "round" }, paint: { "line-color": "#e6f0fb", "line-opacity": 0.55, "line-width": 2.5, "line-dasharray": [0.5, 2] } });
-  map.addLayer({ id: "done", type: "line", source: "done", layout: line, paint: { "line-color": "#e6f0fb", "line-width": 4 } });
+  map.addLayer({ id: "ahead", type: "line", source: "ahead", layout: { "line-join": "round" }, paint: { "line-color": T.text, "line-opacity": 0.55, "line-width": 2.5, "line-dasharray": [0.5, 2] } });
+  map.addLayer({ id: "done", type: "line", source: "done", layout: line, paint: { "line-color": T.text, "line-width": 4 } });
   resolve();
 }));
 
@@ -91,19 +127,19 @@ function el(html) {
 
 const car = new maplibregl.Marker({
   rotationAlignment: "map",
-  element: el(`<svg class="car" viewBox="-11 -19 22 38" aria-hidden="true"><g transform="scale(1.15)"><rect x="-7" y="-14" width="14" height="28" rx="5" style="fill: var(--car, #2a6ff0)" stroke="#cfe3ff" stroke-width="1"/><rect x="-5" y="-7" width="10" height="11" rx="2" fill="#07101d"/><rect x="-5" y="10.5" width="10" height="1.5" fill="#e0342b"/></g></svg>`),
+  element: el(`<svg class="car" viewBox="-12 -20 24 40" aria-hidden="true"></svg>`),
 });
 const ring = new maplibregl.Marker({
-  element: el(`<svg class="ring" viewBox="0 0 80 80" fill="none" stroke="#4da3ff" aria-hidden="true"><circle cx="40" cy="40" r="20" stroke-width="1.5"/><circle class="spin" cx="40" cy="40" r="30" stroke-width="1" stroke-opacity="0.55" stroke-dasharray="2 6"/><path d="M40 2 V10 M40 70 V78 M2 40 H10 M70 40 H78" stroke-width="1.5"/></svg>`),
+  element: el(`<svg class="ring" viewBox="0 0 80 80" fill="none" stroke="${T.accent}" aria-hidden="true"><circle cx="40" cy="40" r="20" stroke-width="1.5"/><circle class="spin" cx="40" cy="40" r="30" stroke-width="1" stroke-opacity="0.55" stroke-dasharray="2 6"/><path d="M40 2 V10 M40 70 V78 M2 40 H10 M70 40 H78" stroke-width="1.5"/></svg>`),
 });
 const drop = new maplibregl.Marker({
   anchor: "bottom",
-  element: el(`<svg class="drop" viewBox="0 0 22 30" aria-hidden="true"><path d="M11 29 C11 29 21 17 21 11 A10 10 0 0 0 1 11 C1 17 11 29 11 29 Z" fill="#e6f0fb" stroke="#041020"/><circle cx="11" cy="11" r="4" style="fill: var(--car, #2a6ff0)"/></svg>`),
+  element: el(`<svg class="drop" viewBox="0 0 22 30" aria-hidden="true"><path d="M11 29 C11 29 21 17 21 11 A10 10 0 0 0 1 11 C1 17 11 29 11 29 Z" fill="${T.text}" stroke="${T.bg}"/><circle cx="11" cy="11" r="4" style="fill: var(--car, #2a6ff0)"/></svg>`),
 });
 // Where the car is headed, shown while it drives with navigation on.
 const flag = new maplibregl.Marker({
   anchor: "bottom-left",
-  element: el(`<svg class="flag" viewBox="0 0 22 28" aria-hidden="true"><path d="M2 27 V2" stroke="#e6f0fb" stroke-width="2.5" stroke-linecap="round"/><path d="M3 3 H19 L15 8.5 L19 14 H3 Z" fill="#5ff2e0" stroke="#041020"/></svg>`),
+  element: el(`<svg class="flag" viewBox="0 0 22 28" aria-hidden="true"><path d="M2 27 V2" stroke="${T.text}" stroke-width="2.5" stroke-linecap="round"/><path d="M3 3 H19 L15 8.5 L19 14 H3 Z" fill="${T.live}" stroke="${T.bg}"/></svg>`),
 });
 let pins = [];
 
@@ -225,6 +261,7 @@ async function refreshNow() {
   state.now = now;
   if (now.car && now.car !== carName) { carName = now.car; rename(document.body); }
   identify(now.car, now.model, now.color);
+  siteTheme(now.theme, now.accent);
   if (!now.at) {
     $("now-title").textContent = "No position yet";
     $("now-sub").textContent = "Waiting for the car to report";
@@ -558,9 +595,9 @@ ready.then(() => {
   map.addLayer({
     id: "businesses", type: "symbol", source: "businesses",
     layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 11, "text-anchor": "top", "text-offset": [0, 0.5], "text-max-width": 8, "text-optional": false, "icon-optional": true },
-    paint: { "text-color": "#b9c7e6", "text-halo-color": "#0a1020", "text-halo-width": 1.2 },
+    paint: { "text-color": mix(T.dim, T.text, 0.4), "text-halo-color": T.bg, "text-halo-width": 1.2 },
   });
-  map.addLayer({ id: "business-dots", type: "circle", source: "businesses", paint: { "circle-radius": 3, "circle-color": "#8fb4ff", "circle-stroke-color": "#0a1020", "circle-stroke-width": 1 } }, "businesses");
+  map.addLayer({ id: "business-dots", type: "circle", source: "businesses", paint: { "circle-radius": 3, "circle-color": mix(T.accent, T.text, 0.3), "circle-stroke-color": T.bg, "circle-stroke-width": 1 } }, "businesses");
   const open = (h) => {
     drop.setLngLat([h.lon, h.lat]).addTo(map);
     openPlace({ name: "", address: [h.name, h.detail].filter(Boolean).join(", "), lat: h.lat, lon: h.lon, saved: false, category: h.category, phone: h.phone, website: h.website });
@@ -594,6 +631,27 @@ ready.then(() => {
   map.on("moveend", () => { if (state.businesses) loadBusinesses(); });
   loadBusinesses();
 });
+
+// The theme, picked per device from the presets. The map is drawn from the
+// theme at load, so a change starts the page again.
+for (const [key, t] of Object.entries(THEMES)) {
+  const b = el(`<button class="swatch" role="radio"></button>`);
+  b.title = t.name;
+  b.setAttribute("aria-label", t.name + " theme");
+  b.setAttribute("aria-checked", key === themeName);
+  b.style.background = `linear-gradient(135deg, ${t.bg} 50%, ${t.accent} 50%)`;
+  b.addEventListener("click", () => { localStorage.setItem("theme", key); location.reload(); });
+  $("themes").append(b);
+}
+// The site's own default theme and accent, set where it is installed, apply
+// to a device that has not picked a theme itself.
+function siteTheme(name, accent) {
+  const was = [localStorage.getItem("theme.default") || "", localStorage.getItem("theme.accent") || ""];
+  if (was[0] === (name || "") && was[1] === (accent || "")) return;
+  localStorage.setItem("theme.default", name || "");
+  localStorage.setItem("theme.accent", accent || "");
+  if (was[1] !== (accent || "") || (!localStorage.getItem("theme") && THEMES[name || "midnight"] && (name || "midnight") !== themeName)) location.reload();
+}
 
 // The layers button: each overlay can be shown or hidden.
 $("layers").addEventListener("click", () => {
@@ -1588,7 +1646,7 @@ async function showGraphs(d) {
   if (state.playSet[0] !== d || state.playSet.length !== 1) return;
   const t0 = new Date(d.start) / 1000, span = Math.max(1, seconds(d));
   const box = el(`<div class="graphs"></div>`);
-  for (const [field, label, unit, color] of [["VehicleSpeed", "Speed", " mph", "#4da3ff"], ["BatteryLevel", "Battery", "%", "#5ff2e0"]]) {
+  for (const [field, label, unit, color] of [["VehicleSpeed", "Speed", " mph", T.accent], ["BatteryLevel", "Battery", "%", T.live]]) {
     const pts = series[field] || [];
     if (pts.length < 2) continue;
     const top = Math.max(...pts.map((p) => p[1]), 1);
@@ -1832,6 +1890,30 @@ new MutationObserver((changes) => {
 
 // --- who the car is ---------------------------------------------------------
 
+// Each model is drawn in its own shape: from the side beside the name, and
+// from above on the map. An unknown model gets the sedan.
+//   side, glass  the body and its windows, in a 32 by 14 box with wheels at x 8 and 25
+//   wide, long   the shape from above, against the sedan's
+//   square       true for a body with hard corners
+const wheels = "L27.8 10 A2.8 2.8 0 0 0 22.2 10 L10.8 10 A2.8 2.8 0 0 0 5.2 10 Z";
+const CARS = {
+  model3: { side: "M2 10 C2 8 3 7.5 6 7 L10 4 C12 2.6 14 2.2 17 2.2 C20 2.2 22 3 24.5 5.5 L28 6.5 C29.5 7 30 8 30 10 " + wheels, glass: "M11 4.7 C13 3.5 15 3.2 17 3.2 C19.5 3.2 21 3.8 23 5.6 L10.2 6.3 Z", wide: 1, long: 1 },
+  models: { side: "M1.5 10 C1.5 8.2 2.5 7.6 5.5 7.2 L10.5 4.6 C12.5 3.4 14.5 3 17.5 3 C21 3 24 4.2 27 6.4 L29 6.9 C30.2 7.3 30.5 8.2 30.5 10 " + wheels, glass: "M11.3 5.2 C13 4.2 15 4 17.5 4 C20.5 4 22.8 4.9 25 6.4 L10.3 6.8 Z", wide: 1.04, long: 1.08 },
+  modely: { side: "M2 10 C2 8 3 7.4 6 6.8 L10 3.2 C12 1.8 14 1.4 17.5 1.4 C21 1.4 23.5 2.4 25.5 5.2 L28 6.3 C29.5 6.8 30 8 30 10 " + wheels, glass: "M11 3.9 C13 2.7 15 2.4 17.5 2.4 C20.3 2.4 22.3 3.2 24 5.4 L10.2 6.1 Z", wide: 1.06, long: 1 },
+  modelx: { side: "M1.5 10 C1.5 8 2.5 7.2 5.5 6.6 L9.5 3 C11.5 1.5 14 1.1 18 1.1 C22 1.1 25 2 26.8 5 L28.6 6.2 C30 6.7 30.5 8 30.5 10 " + wheels, glass: "M10.6 3.7 C12.6 2.4 15 2.1 18 2.1 C21.4 2.1 23.8 2.9 25.4 5.2 L9.8 6 Z", wide: 1.1, long: 1.08 },
+  cybertruck: { side: "M1.5 10 L1.5 7.6 L12.5 1.6 L30 6.4 L30.5 10 " + wheels, glass: "M8 5.2 L12.6 2.7 L22 5.3 L21.6 6.2 L7.6 6.4 Z", wide: 1.12, long: 1.12, square: true },
+};
+// Which drawing a model label such as "Model Y Long Range" gets.
+function carShape(model) {
+  const m = (model || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return CARS[["cybertruck", "models", "modelx", "modely", "model3"].find((k) => m.startsWith(k))] || CARS.model3;
+}
+function drawCar(model) {
+  const c = carShape(model), glass = mix(T.bg, "#000000", T.light ? 0.75 : 0.2), trim = mix(T.text, T.bg, T.light ? 0.6 : 0.1);
+  $("car-icon").innerHTML = `<path d="${c.side}" style="fill: var(--car, #2a6ff0)"/><path d="${c.glass}" fill="${glass}"/><circle cx="8" cy="10.6" r="2" fill="${glass}" stroke="${trim}" stroke-width="0.9"/><circle cx="25" cy="10.6" r="2" fill="${glass}" stroke="${trim}" stroke-width="0.9"/>`;
+  car.getElement().innerHTML = `<g transform="scale(${1.15 * c.wide} ${1.15 * c.long})"><rect x="-7" y="-14" width="14" height="28" rx="${c.square ? 1.5 : 5}" style="fill: var(--car, #2a6ff0)" stroke="${trim}" stroke-width="1"/><rect x="-5" y="-7" width="10" height="11" rx="${c.square ? 0.8 : 2}" fill="${glass}"/><rect x="-5" y="10.5" width="10" height="1.5" fill="#e0342b"/></g>`;
+}
+
 // The page is titled with the car's own name and model. Both are kept on the
 // device so the next visit shows them at once.
 function identify(name, model, color) {
@@ -1842,6 +1924,7 @@ function identify(name, model, color) {
   if (name) $("site-name").textContent = document.title = name;
   $("model").textContent = (model || "").toUpperCase();
   $("model-box").hidden = !model;
+  drawCar(model);
   if (/^#[0-9a-f]{6}$/i.test(color || "")) localStorage.setItem("car.color", color);
   color = localStorage.getItem("car.color");
   if (color) document.documentElement.style.setProperty("--car", color);
