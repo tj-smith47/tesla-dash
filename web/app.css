@@ -284,3 +284,6 @@ body.playing-open .vitals { display: none; }
 .plan-stop.auto .n { border-style: dashed; }
 /* The layers button holds the corner; the map credit sits beside it. */
 @media (min-width: 761px) { .maplibregl-ctrl-bottom-right { right: 56px; } }
+
+.place-contact { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 13px; }
+.place-contact a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }

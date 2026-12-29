@@ -22,3 +22,9 @@ tasks:
       - docker build -t {{.IMAGE}} .
       - docker push {{.IMAGE}}
       - echo {{.IMAGE}}
+  places-image:
+    desc: Build and push the image that loads Overture Maps places
+    cmds:
+      - docker build -t {{.REGISTRY}}/tesla-dash-places:{{.TAG}} places
+      - docker push {{.REGISTRY}}/tesla-dash-places:{{.TAG}}
+      - echo {{.REGISTRY}}/tesla-dash-places:{{.TAG}}

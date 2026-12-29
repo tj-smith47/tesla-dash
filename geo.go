@@ -29,6 +29,10 @@ type Hit struct {
 	Detail string  `json:"detail"`
 	Lat    float64 `json:"lat"`
 	Lon    float64 `json:"lon"`
+	// Known for businesses only.
+	Phone    string `json:"phone,omitempty"`
+	Website  string `json:"website,omitempty"`
+	Category string `json:"category,omitempty"`
 }
 
 func newGeocoder(base string, db *pgxpool.Pool) *geocoder {
@@ -138,21 +142,18 @@ func (g *geocoder) get(ctx context.Context, path string, query url.Values) ([]ph
 	return out.Features, json.NewDecoder(resp.Body).Decode(&out)
 }
 
-// search finds places by name or address. near biases results toward a
-// position, so "Main St" finds the one in view first.
-func (g *geocoder) search(ctx context.Context, q string, near *[2]float64, view string) ([]Hit, error) {
+// search finds places by name or address, from the geocoder and from the
+// businesses table together. near biases results toward a position, and
+// view, as west,south,east,north, is the part of the map on screen.
+func (g *geocoder) search(ctx context.Context, q string, near *[2]float64, view []float64) ([]Hit, error) {
 	query := url.Values{"q": {q}, "limit": {"8"}, "lang": {"en"}}
 	if near != nil {
 		query.Set("lat", fmt.Sprint(near[0]))
 		query.Set("lon", fmt.Sprint(near[1]))
 	}
 	var inView, wide []photonFeature
-	// What is on screen comes ahead of the wider search, whose own
-	// weighting by distance loses to a famous namesake far away. Only a
-	// town or city named exactly as typed goes above the map in view: it is
-	// meant even with a street of that name on screen.
-	if view != "" {
-		q := url.Values{"bbox": {view}}
+	if len(view) == 4 {
+		q := url.Values{"bbox": {fmt.Sprintf("%g,%g,%g,%g", view[0], view[1], view[2], view[3])}}
 		for k, v := range query {
 			q[k] = v
 		}
@@ -160,27 +161,49 @@ func (g *geocoder) search(ctx context.Context, q string, near *[2]float64, view 
 		inView, _ = g.get(ctx, "/api", q)
 	}
 	wide, err := g.get(ctx, "/api", query)
-	if err != nil && inView == nil {
+	shown, beyond := g.places(ctx, q, near, view)
+	if err != nil && inView == nil && shown == nil && beyond == nil {
 		return nil, err
 	}
 	hits := []Hit{}
-	add := func(features []photonFeature, only func(f photonFeature) bool) {
-		for _, f := range features {
-			name, detail := f.label()
-			at := Hit{Name: name, Detail: detail, Lat: f.Geometry.Coordinates[1], Lon: f.Geometry.Coordinates[0]}
-			if name != "" && only(f) && len(hits) < 8 && !slices.ContainsFunc(hits, func(h Hit) bool { return h.Name == at.Name && meters(h.Lat, h.Lon, at.Lat, at.Lon) < 50 }) {
+	// The two sources list many of the same businesses, with pins a little
+	// apart.
+	add := func(found []Hit, most int) {
+		for _, at := range found {
+			if most > 0 && at.Name != "" && len(hits) < 10 && !slices.ContainsFunc(hits, func(h Hit) bool {
+				return norm(h.Name) == norm(at.Name) && meters(h.Lat, h.Lon, at.Lat, at.Lon) < 200
+			}) {
 				hits = append(hits, at)
+				most--
 			}
 		}
 	}
-	any := func(photonFeature) bool { return true }
-	if len(inView) > 0 {
-		add(wide[:min(len(wide), 2)], func(f photonFeature) bool {
-			return f.Properties.Key == "place" && strings.EqualFold(f.Properties.Name, q)
-		})
+	from := func(features []photonFeature, only func(f photonFeature) bool) (out []Hit) {
+		for _, f := range features {
+			if name, detail := f.label(); only(f) {
+				out = append(out, Hit{Name: name, Detail: detail, Lat: f.Geometry.Coordinates[1], Lon: f.Geometry.Coordinates[0]})
+			}
+		}
+		return out
 	}
-	add(inView, any)
-	add(wide, any)
+	any := func(photonFeature) bool { return true }
+	// What is on screen comes ahead of the wider search, whose own
+	// weighting by distance loses to a famous namesake far away. Only a
+	// town or city named exactly as typed goes above the map in view: it is
+	// meant even with a street of that name on screen.
+	if len(inView)+len(shown) > 0 {
+		add(from(wide[:min(len(wide), 2)], func(f photonFeature) bool {
+			return f.Properties.Key == "place" && strings.EqualFold(f.Properties.Name, q)
+		}), 2)
+	}
+	// Businesses on screen are capped so a street or town of the same name
+	// still gets a line.
+	add(shown, 5)
+	add(from(inView, any), 5)
+	add(beyond, 4)
+	add(from(wide, any), 8)
+	add(shown, 10)
+	add(beyond, 10)
 	return hits, nil
 }
 
@@ -218,9 +241,16 @@ func (g *geocoder) reverse(ctx context.Context, lat, lon float64) (string, error
 		return "", err
 	}
 	label := ""
-	if f, ok := nearest(features, lat, lon); ok {
+	f, ok := nearest(features, lat, lon)
+	if ok {
 		name, detail := f.label()
 		label = strings.Trim(name+", "+detail, ", ")
+	}
+	// With no business from the geocoder, the businesses table may know one.
+	if !ok || !f.business() || meters(lat, lon, f.Geometry.Coordinates[1], f.Geometry.Coordinates[0]) > businessMeters {
+		if named, ok := g.businessAt(ctx, lat, lon); ok {
+			label = named
+		}
 	}
 	a, b := cell(lat, lon)
 	_, err = g.db.Exec(ctx, `INSERT INTO addresses (lat_e4, lon_e4, label) VALUES ($1, $2, $3) ON CONFLICT (lat_e4, lon_e4) DO UPDATE SET label = EXCLUDED.label`, a, b, label)

@@ -537,14 +537,14 @@ func (a *api) handleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	// view is the map in sight as west,south,east,north. Zoomed far out it
 	// says nothing about where the owner means.
-	view := ""
+	var view []float64
 	if box := strings.Split(r.URL.Query().Get("view"), ","); len(box) == 4 {
 		west, err1 := strconv.ParseFloat(box[0], 64)
 		south, err2 := strconv.ParseFloat(box[1], 64)
 		east, err3 := strconv.ParseFloat(box[2], 64)
 		north, err4 := strconv.ParseFloat(box[3], 64)
 		if err1 == nil && err2 == nil && err3 == nil && err4 == nil && east > west && north > south && east-west <= 8 {
-			view = strings.Join(box, ",")
+			view = []float64{west, south, east, north}
 		}
 	}
 	hits, err := a.geo.search(r.Context(), q, near, view)

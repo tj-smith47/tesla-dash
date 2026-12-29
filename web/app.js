@@ -1113,6 +1113,23 @@ function renderPlace() {
   const p = state.place;
   $("place-name").textContent = title(p);
   $("place-address").textContent = p.address && title(p) !== p.address ? p.address : p.detail || "";
+  // What kind of business, and how to reach it, when the search knew.
+  const contact = $("place-contact");
+  contact.replaceChildren();
+  if (p.category) contact.append(p.category);
+  if (p.phone) {
+    const a = el(`<a></a>`);
+    a.href = "tel:" + p.phone.replace(/[^+\d]/g, "");
+    a.textContent = p.phone;
+    contact.append(a);
+  }
+  // The address comes from public data, so only a web link is followed.
+  if (/^https?:\/\//i.test(p.website || "")) {
+    const a = el(`<a target="_blank" rel="noopener noreferrer">Website</a>`);
+    a.href = p.website;
+    contact.append(a);
+  }
+  contact.hidden = !contact.childNodes.length;
   $("name-place").textContent = p.saved ? "Rename" : "Name this place";
   // Alerts hang on a saved place, so an unnamed spot has to be named first.
   $("alert").hidden = !p.saved;
@@ -1304,7 +1321,7 @@ function showResults(mine, found, failed, drives = []) {
       b.addEventListener("click", () => {
         $("q").value = it.name;
         drop.setLngLat([it.lon, it.lat]).addTo(map);
-        openPlace({ name: it.saved ? it.name : "", address: it.saved ? "" : [it.name, it.detail].filter(Boolean).join(", "), lat: it.lat, lon: it.lon, saved: !!it.saved });
+        openPlace({ name: it.saved ? it.name : "", address: it.saved ? "" : [it.name, it.detail].filter(Boolean).join(", "), lat: it.lat, lon: it.lon, saved: !!it.saved, category: it.category, phone: it.phone, website: it.website });
       });
       box.append(b);
     }
