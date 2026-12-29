@@ -11,9 +11,10 @@ import time
 import psycopg
 from overturemaps import core
 
-# west,south,east,north; boxes must not overlap, or places repeat. The
-# defaults cover Washington, Oregon and Idaho, then British Columbia.
-BOXES = os.environ.get("PLACES_BOXES", "-124.9,41.9,-111.0,49.0;-139.1,49.0,-114.0,60.1")
+# The areas to load, as west,south,east,north boxes separated by semicolons.
+# Boxes must not overlap, or places repeat. Washington, Oregon and Idaho
+# would be "-124.9,41.9,-111.0,49.0".
+BOXES = os.environ.get("PLACES_BOXES") or sys.exit("set PLACES_BOXES to the areas to load, as west,south,east,north boxes separated by semicolons")
 MIN_CONFIDENCE = float(os.environ.get("PLACES_MIN_CONFIDENCE", "0.5"))
 COLUMNS = ("id", "name", "search", "category", "address", "city", "region", "phone", "website", "confidence", "lat", "lon")
 

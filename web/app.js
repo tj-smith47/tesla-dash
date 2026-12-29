@@ -91,14 +91,14 @@ function el(html) {
 
 const car = new maplibregl.Marker({
   rotationAlignment: "map",
-  element: el(`<svg class="car" viewBox="-11 -19 22 38" aria-hidden="true"><g transform="scale(1.15)"><rect x="-7" y="-14" width="14" height="28" rx="5" fill="#2a6ff0" stroke="#cfe3ff" stroke-width="1"/><rect x="-5" y="-7" width="10" height="11" rx="2" fill="#07101d"/><rect x="-5" y="10.5" width="10" height="1.5" fill="#e0342b"/></g></svg>`),
+  element: el(`<svg class="car" viewBox="-11 -19 22 38" aria-hidden="true"><g transform="scale(1.15)"><rect x="-7" y="-14" width="14" height="28" rx="5" style="fill: var(--car, #2a6ff0)" stroke="#cfe3ff" stroke-width="1"/><rect x="-5" y="-7" width="10" height="11" rx="2" fill="#07101d"/><rect x="-5" y="10.5" width="10" height="1.5" fill="#e0342b"/></g></svg>`),
 });
 const ring = new maplibregl.Marker({
   element: el(`<svg class="ring" viewBox="0 0 80 80" fill="none" stroke="#4da3ff" aria-hidden="true"><circle cx="40" cy="40" r="20" stroke-width="1.5"/><circle class="spin" cx="40" cy="40" r="30" stroke-width="1" stroke-opacity="0.55" stroke-dasharray="2 6"/><path d="M40 2 V10 M40 70 V78 M2 40 H10 M70 40 H78" stroke-width="1.5"/></svg>`),
 });
 const drop = new maplibregl.Marker({
   anchor: "bottom",
-  element: el(`<svg class="drop" viewBox="0 0 22 30" aria-hidden="true"><path d="M11 29 C11 29 21 17 21 11 A10 10 0 0 0 1 11 C1 17 11 29 11 29 Z" fill="#e6f0fb" stroke="#041020"/><circle cx="11" cy="11" r="4" fill="#2a6ff0"/></svg>`),
+  element: el(`<svg class="drop" viewBox="0 0 22 30" aria-hidden="true"><path d="M11 29 C11 29 21 17 21 11 A10 10 0 0 0 1 11 C1 17 11 29 11 29 Z" fill="#e6f0fb" stroke="#041020"/><circle cx="11" cy="11" r="4" style="fill: var(--car, #2a6ff0)"/></svg>`),
 });
 // Where the car is headed, shown while it drives with navigation on.
 const flag = new maplibregl.Marker({
@@ -224,7 +224,7 @@ async function refreshNow() {
   const first = !state.now;
   state.now = now;
   if (now.car && now.car !== carName) { carName = now.car; rename(document.body); }
-  identify(now.car, now.model);
+  identify(now.car, now.model, now.color);
   if (!now.at) {
     $("now-title").textContent = "No position yet";
     $("now-sub").textContent = "Waiting for the car to report";
@@ -1834,7 +1834,7 @@ new MutationObserver((changes) => {
 
 // The page is titled with the car's own name and model. Both are kept on the
 // device so the next visit shows them at once.
-function identify(name, model) {
+function identify(name, model, color) {
   if (name) localStorage.setItem("car.name", name);
   if (model) localStorage.setItem("car.model", model);
   name = name || localStorage.getItem("car.name");
@@ -1842,6 +1842,9 @@ function identify(name, model) {
   if (name) $("site-name").textContent = document.title = name;
   $("model").textContent = (model || "").toUpperCase();
   $("model-box").hidden = !model;
+  if (/^#[0-9a-f]{6}$/i.test(color || "")) localStorage.setItem("car.color", color);
+  color = localStorage.getItem("car.color");
+  if (color) document.documentElement.style.setProperty("--car", color);
 }
 identify();
 

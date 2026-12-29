@@ -264,8 +264,10 @@ type Now struct {
 	Charge *Charging `json:"charge,omitempty"`
 	// Car is the name the owner gave the car, empty until the car reports it.
 	Car string `json:"car,omitempty"`
-	// Model is the car's model and trim, empty until known.
+	// Model is the car's model and trim, and Color the #rrggbb it is drawn
+	// in; each is empty until known.
 	Model string `json:"model,omitempty"`
+	Color string `json:"color,omitempty"`
 	// Suggest is set when the car is parked at a spot it has saved as work
 	// or a favorite and the owner has not named here: "Work" or "a favorite".
 	Suggest string `json:"suggest,omitempty"`
@@ -329,6 +331,9 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	} else if last := nameAsked.Load(); time.Now().Unix()-last > 60 && nameAsked.CompareAndSwap(last, time.Now().Unix()) {
 		// The sender may not have been up when the site started.
 		go a.askName(context.WithoutCancel(ctx))
+	}
+	if color := vehicleColor.Load(); color != nil {
+		now.Color = *color
 	}
 	if model := vehicleModel.Load(); model != nil {
 		now.Model = *model

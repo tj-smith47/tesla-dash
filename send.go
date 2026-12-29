@@ -340,8 +340,24 @@ func modelLabel(carType, trim string) string {
 	return label
 }
 
-// handleModel serves GET /model: the car's model and trim. The car has to
-// be awake to answer, and is not woken for this.
+// paint turns the car's name for its color, such as "DeepBlue", into a
+// color for the car drawn on the page. An unknown name gives none.
+func paint(name string) string {
+	name = strings.ToLower(name)
+	for _, c := range [][2]string{
+		{"cherry", "#6b1322"}, {"red", "#c2202e"}, {"blue", "#2a6ff0"}, {"white", "#e9edf2"},
+		{"black", "#23262b"}, {"quicksilver", "#b4b9bf"}, {"silver", "#7d848c"}, {"grey", "#5b6168"}, {"gray", "#5b6168"},
+	} {
+		if strings.Contains(name, c[0]) {
+			return c[1]
+		}
+	}
+	return ""
+}
+
+// handleModel serves GET /model as "model|color": the car's model and trim,
+// then the color to draw it in. The car has to be awake to answer, and is
+// not woken for this.
 func (s *sender) handleModel(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
@@ -351,6 +367,7 @@ func (s *sender) handleModel(w http.ResponseWriter, r *http.Request) {
 			Config struct {
 				CarType string `json:"car_type"`
 				Trim    string `json:"trim_badging"`
+				Color   string `json:"exterior_color"`
 			} `json:"vehicle_config"`
 		} `json:"response"`
 	}
@@ -359,7 +376,7 @@ func (s *sender) handleModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(modelLabel(out.Response.Config.CarType, out.Response.Config.Trim))
+	json.NewEncoder(w).Encode(modelLabel(out.Response.Config.CarType, out.Response.Config.Trim) + "|" + paint(out.Response.Config.Color))
 }
 
 // Site is a Supercharger near the car, with how many stalls are free.

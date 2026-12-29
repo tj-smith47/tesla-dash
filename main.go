@@ -1,5 +1,5 @@
 // Command tesla-dash records a car's telemetry from MQTT into Postgres and serves
-// the Tesla Dash site that shows where the car went.
+// the site that shows where the car went.
 package main
 
 import (
@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -135,12 +136,15 @@ func main() {
 		setVehicleName(name)
 	}
 	go a.askName(ctx)
-	if model := os.Getenv("CAR_MODEL"); model != "" {
-		vehicleModel.Store(&model)
-	} else if db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'CarModel' AND jsonb_typeof(value) = 'string' ORDER BY ts DESC LIMIT 1`).Scan(&name) == nil {
-		var model string
-		if json.Unmarshal(name, &model) == nil && model != "" {
-			vehicleModel.Store(&model)
+	if db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'CarModel' AND jsonb_typeof(value) = 'string' ORDER BY ts DESC LIMIT 1`).Scan(&name) == nil {
+		var answer string
+		if json.Unmarshal(name, &answer) == nil {
+			setModel(answer)
+		}
+	}
+	for key, into := range map[string]*atomic.Pointer[string]{"CAR_MODEL": &vehicleModel, "CAR_COLOR": &vehicleColor} {
+		if v := os.Getenv(key); v != "" {
+			into.Store(&v)
 		}
 	}
 	client := subscribe(ctx, a, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))

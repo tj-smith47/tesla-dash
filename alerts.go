@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -340,9 +341,10 @@ func (a *api) askName(ctx context.Context) {
 	vehicleName.Store(&name)
 }
 
-// vehicleModel is the car's model and trim, such as "Model 3 Performance":
-// CAR_MODEL when set, else what the car reports about itself.
-var vehicleModel atomic.Pointer[string]
+// vehicleModel is the car's model and trim, such as "Model 3 Performance",
+// and vehicleColor the color it is drawn in, as #rrggbb. Each is CAR_MODEL
+// or CAR_COLOR when set, else what the car reports about itself.
+var vehicleModel, vehicleColor atomic.Pointer[string]
 
 // modelAsked is when the car was last asked for its model, in Unix seconds.
 var modelAsked atomic.Int64
@@ -350,10 +352,22 @@ var modelAsked atomic.Int64
 // askModel reads the model from the car, which answers only while awake,
 // and keeps it as a reading so one answer is enough.
 func (a *api) askModel(ctx context.Context) {
-	model, ok := a.askSender(ctx, "/model")
+	answer, ok := a.askSender(ctx, "/model")
 	if !ok {
 		return
 	}
-	a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('CarModel', to_jsonb($1::text))`, model)
-	vehicleModel.Store(&model)
+	a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('CarModel', to_jsonb($1::text))`, answer)
+	setModel(answer)
+}
+
+// setModel takes the sender's "model|color" answer. A value set in the
+// environment is kept.
+func setModel(answer string) {
+	model, color, _ := strings.Cut(answer, "|")
+	if model != "" && os.Getenv("CAR_MODEL") == "" {
+		vehicleModel.Store(&model)
+	}
+	if color != "" && os.Getenv("CAR_COLOR") == "" {
+		vehicleColor.Store(&color)
+	}
 }

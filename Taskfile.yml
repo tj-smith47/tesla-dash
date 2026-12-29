@@ -1,7 +1,10 @@
 version: "3"
 
+# REGISTRY, where images are pushed, comes from the environment or from a
+# .env file beside this one.
+dotenv: [".env"]
+
 vars:
-  REGISTRY: '{{default "registry.example.com" .REGISTRY}}'
   TAG:
     sh: git rev-parse --short HEAD 2>/dev/null || echo dev
   IMAGE: "{{.REGISTRY}}/tesla-dash:{{.TAG}}"
@@ -18,12 +21,16 @@ tasks:
       - go test ./...
   image:
     desc: Build and push the container image, tagged with the current commit
+    requires:
+      vars: [REGISTRY]
     cmds:
       - docker build -t {{.IMAGE}} .
       - docker push {{.IMAGE}}
       - echo {{.IMAGE}}
   places-image:
     desc: Build and push the image that loads Overture Maps places
+    requires:
+      vars: [REGISTRY]
     cmds:
       - docker build -t {{.REGISTRY}}/tesla-dash-places:{{.TAG}} places
       - docker push {{.REGISTRY}}/tesla-dash-places:{{.TAG}}

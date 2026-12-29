@@ -34,3 +34,11 @@ func TestModelLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestPaint(t *testing.T) {
+	for in, want := range map[string]string{"DeepBlue": "#2a6ff0", "MidnightCherryRed": "#6b1322", "RedMulticoat": "#c2202e", "Quicksilver": "#b4b9bf", "MidnightSilver": "#7d848c", "StealthGrey": "#5b6168", "Unheard": ""} {
+		if got := paint(in); got != want {
+			t.Errorf("paint(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
