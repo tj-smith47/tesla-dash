@@ -63,6 +63,7 @@ const fmtNear = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
 export function time(at) { return fmtTime.format(new Date(at)); }
 export function date(at) { return fmtShort.format(new Date(at)); }
 export function dayLetter(at) { return fmtLetter.format(at); }
+export function dayName(at, style = "short") { return new Intl.DateTimeFormat(locale, { weekday: style }).format(at); }
 export function weekday(at) { return fmtDayShort.format(new Date(at)); }
 // A day as it reads inside a sentence, and dayLabel as it starts a line.
 export function dayWords(at) {

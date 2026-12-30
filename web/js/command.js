@@ -4,10 +4,10 @@ import { say, switchRow } from "./ui.js";
 import { refreshVitals } from "./vitals.js";
 
 // Sends one command to the car and reports the outcome in a status line.
-export async function command(status, body, done) {
+export async function command(status, body, done, url = "api/command") {
   say(status, t("common.sending"));
   try {
-    await ask("api/command", json("POST", body));
+    await ask(url, json("POST", body));
     say(status, done);
     setTimeout(refreshVitals, 5000);
     return true;
@@ -17,9 +17,13 @@ export async function command(status, body, done) {
   }
 }
 
-// A switch that moves once the car has taken its command.
+// A switch that moves once the car has taken its command. send gives the
+// command for the wanted position, or nothing to leave the switch alone.
 export function commandSwitch(status, label, on, send) {
-  return switchRow(label, on, async (want) => { if (await command(status, send(want), want ? t("switch.on", { name: label }) : t("switch.off", { name: label }))) return want; });
+  return switchRow(label, on, async (want) => {
+    const body = send(want);
+    if (body && await command(status, body, want ? t("switch.on", { name: label }) : t("switch.off", { name: label }))) return want;
+  });
 }
 
 // After a destination goes to the car, a trip is about to start: ask once

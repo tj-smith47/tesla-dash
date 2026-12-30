@@ -158,6 +158,14 @@ body.playing-open .vitals { display: none; }
 .plan-charge { display: flex; align-items: center; gap: 8px; padding: 2px 8px 6px 48px; font-size: 13px; color: var(--warn); }
 .low { color: var(--warn); }
 .more summary { cursor: pointer; padding: 6px 0; }
+.more .more { border-top: 1px solid var(--line-soft); }
+.schedule-edit { padding: 8px 0; border-top: 1px solid var(--line-soft); }
+.stop .export { margin: 0; }
+.curve { padding: 0 4px 8px; }
+.curve .stat, .in-service { background: var(--row); }
+.in-service { margin-bottom: 8px; }
+.release .more { margin: 0 8px; }
+.notes { margin: 0; padding: 0 0 8px; font-size: 13px; line-height: 1.5; white-space: pre-line; }
 .pick { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 4px 0; font-size: 14px; }
 .pick.stack { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 0 4px; }
 .pick + .pick, .seats + .pick { border-top: 1px solid var(--line-soft); }
@@ -181,7 +189,7 @@ body.playing-open .vitals { display: none; }
 .seg button:hover { color: var(--text); }
 .seg button[aria-pressed="true"] { background: var(--row); color: var(--text); }
 .limit-row input { width: 100%; min-width: 0; height: 28px; accent-color: var(--blue); }
-.limit-row b { width: 44px; text-align: right; font-family: "Space Grotesk", sans-serif; font-size: 17px; }
+.limit-row b { min-width: 44px; text-align: right; white-space: nowrap; font-family: "Space Grotesk", sans-serif; font-size: 17px; }
 .between { padding: 6px 12px; text-align: center; }
 .leg .marker i { width: 2px; height: 20px; border: 0; border-radius: 1px; background: var(--line); }
 .leg[aria-current="true"] .marker i { background: var(--blue); }
@@ -205,6 +213,7 @@ body.playing-open .vitals { display: none; }
 .tires { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; font-size: 15px; font-weight: 500; }
 .tires span { display: flex; justify-content: space-between; gap: 8px; }
 .tires .dim { font-weight: 400; }
+.stat .tires .dim { font-size: 13px; }
 .drive-stats { order: 6; flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 2px 6px 4px; }
 .drive-stats span { display: flex; flex-direction: column; gap: 2px; font-size: 15px; font-weight: 500; }
 .drive-stats .mono { font-size: 10px; font-weight: 400; }
@@ -333,7 +342,7 @@ dialog p { margin: 8px 0 16px; }
 .settings .empty { padding: 6px 0; margin: 0; font-size: 13px; }
 .settings .actions { align-items: center; padding-top: 12px; }
 .settings .actions .mono { margin-right: auto; }
-.settings select, .settings .pick input, #price-row input { height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; max-width: 50%; }
+.settings select, .pick input, #price-row input { height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; max-width: 50%; }
 #price-row input { width: 130px; }
 .settings .themes { justify-content: flex-start; gap: 10px; padding: 6px 2px 10px; border: 0; }
 .settings .swatch { width: 30px; height: 30px; }

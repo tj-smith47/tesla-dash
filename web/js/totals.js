@@ -2,7 +2,7 @@ import { $, CAR, NEAR_METERS, RECENT_DAYS, addDays, bounds, call, choose, getJSO
 import { apart, efficiency, meters, seconds, selfShare, title, tripsOf } from "./drives.js";
 import { t } from "./lang.js";
 import { openPlace } from "./place.js";
-import { chip, chipRow, el, heading, spotRow, stat, stats } from "./ui.js";
+import { chip, chipRow, download, el, heading, spotRow, stat, stats } from "./ui.js";
 import { date, dayLetter, dots, duration, kwh, miles, money, moneyPerDistance, percent, rangeLabel } from "./units.js";
 
 export function renderTotals() {
@@ -36,8 +36,6 @@ export function renderTotals() {
   const file = "api/export?" + new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), ...(CAR ? { car: CAR } : {}) });
   list.append(download(t("totals.exportDrives"), file, "drives.csv"), download(t("totals.exportRoutes"), file + "&format=gpx", "drives.gpx"), sharing(d, from, to));
 }
-
-function download(label, href, name) { return Object.assign(el(`<a class="chip export"></a>`, label), { href, download: name }); }
 
 // Each day of the range, shaded by how far the car went.
 function calendar(drives, from, to) {

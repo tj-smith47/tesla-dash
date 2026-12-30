@@ -1,13 +1,15 @@
-import { $, state, sum } from "./core.js";
+import { $, CAR, getJSON, reason, state, sum } from "./core.js";
 import { command } from "./command.js";
 import { title } from "./drives.js";
 import { t } from "./lang.js";
 import { openPlace } from "./place.js";
-import { chip, chipRow, el, empty, fieldLabel, sliderRow, spotRow, statusLine } from "./ui.js";
-import { dayLabel, dots, duration, kwh, money, percent, time } from "./units.js";
+import { schedules } from "./schedules.js";
+import { T } from "./theme.js";
+import { chart, chip, chipRow, download, el, empty, moreFrom, row, sliderRow, sparkline, spotRow, statusLine } from "./ui.js";
+import { date, dayLabel, dots, duration, kwh, money, percent, time } from "./units.js";
 import { number } from "./vitals.js";
 
-// The charge limit, the current and the times, sent to the car. What is shown
+// The charge limit, the current and the schedules, sent to the car. What is shown
 // is the car's last report.
 function chargeControl() {
   const r = state.car || {}, status = statusLine();
@@ -22,32 +24,50 @@ function chargeControl() {
   const allowed = number(r, "ChargeCurrentRequestMax"), most = allowed >= 5 ? Math.round(allowed) : 48;
   const current = sliderRow(t("charging.current"), { min: 5, max: most, value: Math.round(number(r, "ChargeCurrentRequest") ?? most), format: (v) => v + " A" },
     (v) => command(status, { action: "amps", amps: v }, t("charging.currentSet", { current: v + " A" })));
-  return el(`<div class="charge-control needs-charging"></div>`, limit, buttons, chargeTime(r, status), current, status);
+  return el(`<div class="charge-control needs-charging"></div>`, limit, buttons, current, status, schedules("charge", t("schedule.charging")));
 }
 
-// Charging that waits for a set time of night, as the car's own schedule.
-function chargeTime(r, status) {
-  const at = el(`<input type="time" id="charge-at" value="00:00">`);
-  const note = el(`<span class="mono dim"></span>`, r.ScheduledChargingMode ? (r.ScheduledChargingMode !== "ScheduledChargingModeOff" ? t("switch.isOn") : t("switch.isOff")) : "");
-  const schedule = async (on, minutes, done) => { if (await command(status, { action: "schedule", on, minutes }, done)) note.textContent = on ? t("switch.isOn") : t("switch.isOff"); };
-  const set = chip(t("common.set"), () => {
-    const [h, m] = at.value.split(":").map(Number);
-    if (at.value) schedule(true, h * 60 + m, t("charging.waits", { time: at.value }));
+// What Tesla billed, each with its PDF.
+async function receipts() {
+  const rows = (await getJSON("api/receipts")).map((x) => {
+    const line = row(x.site, dots(date(x.start), kwh(x.kwh), money(x.cost)));
+    if (x.id) line.append(download(t("receipts.pdf"), "api/invoice/" + encodeURIComponent(x.id) + (CAR ? "?car=" + CAR : ""), ""));
+    return line;
   });
-  return el(`<div class="plan-leave"></div>`, fieldLabel(t("charging.startAt"), "charge-at"), at, set, chip(t("common.off"), () => schedule(false, 0, t("charging.atOnce"))), note);
+  return rows.length ? rows : [empty(t("receipts.none"))];
+}
+
+// Opens or closes a session's charging curve under its row: the power
+// against the battery level.
+async function toggleCurve(x, line) {
+  const open = line.getAttribute("aria-expanded") !== "true";
+  line.setAttribute("aria-expanded", open);
+  if (!open) return line.nextElementSibling.remove();
+  const box = el(`<div class="curve"></div>`, empty(t("common.loading")));
+  line.after(box);
+  let shown;
+  try {
+    const points = await getJSON("api/curve?" + new URLSearchParams({ from: x.start, ...(x.end ? { to: x.end } : {}) }));
+    const levels = points.map(([level]) => level), lo = Math.min(...levels), hi = Math.max(...levels), most = Math.max(...points.map(([, kW]) => kW));
+    const range = percent(lo) + " – " + percent(hi), label = t("curve.title", { power: Math.round(most) + " kW" });
+    shown = points.length < 3 || lo === hi ? empty(t("curve.few")) : chart(label, sparkline(points.map(([level, kW]) => [(level - lo) / (hi - lo), kW / most]), T.accent, label + ", " + range), range);
+  } catch (err) { shown = empty(reason(err)); }
+  box.replaceChildren(shown, ...(x.place.lat ? [chipRow([chip(t("curve.place"), () => openPlace(x.place))])] : []));
 }
 
 export function renderCharges() {
   const c = state.charges, list = $("list");
   $("count").textContent = c.length ? t("count.charges", { n: c.length }) : t("charging.none");
   $("totals").textContent = c.length ? dots(t("charging.added", { energy: kwh(sum(c, (x) => x.added)) }), c.some((x) => x.cost != null) && money(sum(c, (x) => x.cost || 0))) : t("range.nothing");
-  list.append(chargeControl());
+  list.append(chargeControl(), el(`<div class="charge-control needs-sender"></div>`, moreFrom(t("receipts.title"), receipts)));
   let lastDay = "";
   for (const x of [...c].reverse()) {
     if (dayLabel(x.start) !== lastDay) list.append(el(`<div class="day mono dim"></div>`, lastDay = dayLabel(x.start)));
-    list.append(spotRow(x.place.lat ? () => openPlace(x.place) : null, x.place.lat ? title(x.place) : t("charging.unknownPlace"),
+    const line = spotRow(() => toggleCurve(x, line), x.place.lat ? title(x.place) : t("charging.unknownPlace"),
       time(x.start) + (x.end ? " – " + time(x.end) + " · " + duration((new Date(x.end) - new Date(x.start)) / 1000) : " · " + t("charging.now")),
-      dots("+" + kwh(x.added), x.batteryStart != null && x.batteryEnd != null && percent(x.batteryStart) + " → " + percent(x.batteryEnd), x.power && (x.fast ? t("charging.fast") + " · " : "") + Math.round(x.power) + " kW", x.cost != null && (x.billed ? "" : "~") + money(x.cost))));
+      dots("+" + kwh(x.added), x.batteryStart != null && x.batteryEnd != null && percent(x.batteryStart) + " → " + percent(x.batteryEnd), x.power && (x.fast ? t("charging.fast") + " · " : "") + Math.round(x.power) + " kW", x.cost != null && (x.billed ? "" : "~") + money(x.cost)));
+    line.setAttribute("aria-expanded", false);
+    list.append(line);
   }
   if (!c.length) list.append(empty(t("charging.empty")));
 }

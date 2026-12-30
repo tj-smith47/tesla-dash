@@ -1,3 +1,4 @@
+import { reason } from "./core.js";
 import { t } from "./lang.js";
 
 // The component kit. Each function builds one kind of control and returns its
@@ -38,6 +39,10 @@ export function sparkline(points, color, label) {
   svg.setAttribute("aria-label", label);
   return svg;
 }
+// A line with what it shows above it and its range below.
+export function chart(title, line, note) {
+  return el(`<div class="stat wide"></div>`, el(`<span class="mono dim"></span>`, title), line, el(`<span class="dim"></span>`, note));
+}
 
 // --- list rows --------------------------------------------------------------
 
@@ -73,6 +78,8 @@ export function chip(label, onClick, kind) {
 }
 export function chipRow(buttons) { return el(`<div class="plan-actions"></div>`, ...buttons); }
 
+export function download(label, href, name) { return Object.assign(el(`<a class="chip export"></a>`, label), { href, download: name }); }
+
 const ICONS = {
   up: '<path d="M3 10 L8 5 L13 10"/>',
   down: '<path d="M3 6 L8 11 L13 6"/>',
@@ -90,6 +97,23 @@ export function iconButton(kind, label, onClick) {
 // Controls that stay folded away until asked for.
 export function more(summary, ...nodes) {
   return el(`<details class="more"></details>`, el(`<summary class="mono dim"></summary>`, summary), ...nodes);
+}
+
+// The same, for what has to be fetched: load gives the nodes, and runs when
+// it is opened. After a failure, opening it again asks again.
+export function moreFrom(summary, load) {
+  const box = el(`<div></div>`), node = more(summary, box);
+  let loaded = false;
+  node.addEventListener("toggle", async () => {
+    if (!node.open || loaded) return;
+    loaded = true;
+    box.replaceChildren(empty(t("common.loading")));
+    try { box.replaceChildren(...await load()); } catch (err) {
+      loaded = false;
+      box.replaceChildren(empty(reason(err)));
+    }
+  });
+  return node;
 }
 
 // A name on the left and a value or control on the right. A control with an
