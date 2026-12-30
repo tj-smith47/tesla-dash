@@ -89,6 +89,8 @@ type Charge struct {
 	Fast         bool     `json:"fast"`
 	BatteryStart *float64 `json:"batteryStart,omitempty"`
 	BatteryEnd   *float64 `json:"batteryEnd,omitempty"`
+	// Cost is what the session cost at the price that applies to it.
+	Cost *float64 `json:"cost,omitempty"`
 }
 
 // stateChange is a change of the car's charging state.
@@ -194,6 +196,8 @@ func (a *api) handleCharges(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not load charging sessions", http.StatusInternalServerError)
 		return
 	}
+	places, _ := a.places(r.Context())
+	price(out, places, a.prefsNow(r.Context()))
 	writeJSON(w, out)
 }
 
@@ -209,7 +213,7 @@ type Car struct {
 	DrainPerDay *float64 `json:"drainPerDay"`
 }
 
-var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel", "SentryMode", "ChargeCurrentRequest", "ChargeCurrentRequestMax", "SoftwareUpdateVersion", "SoftwareUpdateDownloadPercentComplete", "SoftwareUpdateInstallationPercentComplete", "SoftwareUpdateScheduledStartTime", "SoftwareUpdateExpectedDurationMinutes", "VehicleName"}
+var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel", "SentryMode", "ChargeCurrentRequest", "ChargeCurrentRequestMax", "SoftwareUpdateVersion", "SoftwareUpdateDownloadPercentComplete", "SoftwareUpdateInstallationPercentComplete", "SoftwareUpdateScheduledStartTime", "SoftwareUpdateExpectedDurationMinutes", "VehicleName", "ScheduledChargingMode", "ScheduledChargingStartTime", "Locked"}
 
 // handleCar serves GET /api/car.
 func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {

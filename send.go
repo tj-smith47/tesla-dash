@@ -504,7 +504,11 @@ func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
 // {"action": "seat_heat", "seat": 0, "level": 3}, {"action": "seat_cool",
 // "seat": 1, "level": 2}, {"action": "wheel_heat", "on": true}, {"action":
 // "keep", "level": 2}, {"action": "overheat", "on": true}. Sentry mode:
-// {"action": "sentry", "on": true}.
+// {"action": "sentry", "on": true}. The body: "lock", "unlock", "honk",
+// "flash", {"action": "trunk", "which": "rear"}, {"action": "windows", "on":
+// true} to vent and false to close, {"action": "port", "on": true} for the
+// charge port door. Charging at a set time: {"action": "schedule", "on":
+// true, "minutes": 90} for 1:30 AM.
 type CommandRequest struct {
 	Action  string  `json:"action"`
 	Percent int     `json:"percent"`
@@ -520,6 +524,10 @@ type CommandRequest struct {
 	// a scheduled install off.
 	Amps    int `json:"amps"`
 	Minutes int `json:"minutes"`
+	// Which is the trunk for "trunk": "front" or "rear". For "schedule",
+	// On says whether charging waits for a set time and Minutes is that
+	// time, counted from midnight.
+	Which string `json:"which"`
 }
 
 // handleCommand serves POST /command. These commands are only accepted
@@ -563,6 +571,22 @@ func (s *sender) handleCommand(w http.ResponseWriter, r *http.Request) {
 		command, body = "schedule_software_update", map[string]any{"offset_sec": max(req.Minutes, 2) * 60}
 	case req.Action == "update_cancel":
 		command = "cancel_software_update"
+	case req.Action == "lock":
+		command = "door_lock"
+	case req.Action == "unlock":
+		command = "door_unlock"
+	case req.Action == "trunk" && (req.Which == "front" || req.Which == "rear"):
+		command, body = "actuate_trunk", map[string]any{"which_trunk": req.Which}
+	case req.Action == "windows":
+		command, body = "window_control", map[string]any{"command": map[bool]string{true: "vent", false: "close"}[req.On]}
+	case req.Action == "honk":
+		command = "honk_horn"
+	case req.Action == "flash":
+		command = "flash_lights"
+	case req.Action == "port":
+		command = map[bool]string{true: "charge_port_door_open", false: "charge_port_door_close"}[req.On]
+	case req.Action == "schedule" && req.Minutes >= 0 && req.Minutes < 24*60:
+		command, body = "set_scheduled_charging", map[string]any{"enable": req.On, "time": req.Minutes}
 	case req.Action == "sentry":
 		command, body = "set_sentry_mode", map[string]any{"on": req.On}
 	case req.Action == "overheat":

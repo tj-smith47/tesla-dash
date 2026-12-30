@@ -29,6 +29,12 @@ const THEMES = {
   forest: { name: "Forest", bg: "#08120d", panel: "#0d1a13", row: "#15291e", line: "#22412f", text: "#e6f5ec", dim: "#8fb39f", accent: "#4fd18b", live: "#b6f09c", ink: "#04140b", warn: "#ffb454" },
   daylight: { name: "Daylight", light: true, bg: "#eef2f6", panel: "#ffffff", row: "#f1f5f9", line: "#cfd8e3", text: "#0f1b2a", dim: "#536579", accent: "#1f6feb", live: "#0a9e8a", ink: "#ffffff", warn: "#a15c00" },
 };
+// The owner's own colors, kept on the device so the first paint has them.
+const luminance = (hex) => [0, 1, 2].reduce((s, i) => s + parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) * [0.2126, 0.7152, 0.0722][i], 0) / 255;
+try {
+  const c = JSON.parse(localStorage.getItem("theme.custom") || "null");
+  if (c && /^#[0-9a-f]{6}$/.test(c.bg || "")) THEMES.custom = { ...THEMES.midnight, ...c, name: "Custom", light: luminance(c.bg) > 0.5 };
+} catch (err) { /* A damaged entry leaves the presets. */ }
 // The device's own choice, else the site's default (THEME), else Midnight.
 // THEME_ACCENT recolors the accent of whichever preset is in use.
 const themeName = [localStorage.getItem("theme"), localStorage.getItem("theme.default")].find((n) => THEMES[n]) || "midnight";
@@ -39,11 +45,14 @@ function mix(from, to, part) {
   const ch = (hex, i) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
   return "#" + [0, 1, 2].map((i) => Math.round(ch(from, i) + (ch(to, i) - ch(from, i)) * part).toString(16).padStart(2, "0")).join("");
 }
-{
+// paint puts a theme's colors on the page. The map keeps the colors it was
+// drawn with until the page loads again.
+function paint(T) {
   const root = document.documentElement.style;
   for (const [name, value] of Object.entries({ bg: T.bg, panel: T.panel, row: T.row, line: T.line, "line-soft": mix(T.line, T.bg, 0.2), text: T.text, dim: T.dim, blue: T.accent, self: T.live, ink: T.ink, warn: T.warn, bad: T.light ? "#b3261e" : "#ff8f8f", ok: T.light ? "#1a7f43" : "#7dff9a" })) root.setProperty("--" + name, value);
   root.colorScheme = T.light ? "light" : "dark";
 }
+paint(T);
 
 // The map's colors, worked out from the theme: land is the background, and
 // water, parks, roads and names are steps from it toward the other colors.
@@ -216,7 +225,29 @@ function dayLabel(d) {
   return fmtDayShort.format(d);
 }
 
-function miles(m) { const v = m / 1609.344; return (v < 10 ? v.toFixed(1) : Math.round(v)) + " mi"; }
+// Units and currency, from the site's settings. They are kept on the device
+// between visits so the first paint is right, and a change loads the page
+// again.
+const U = { distance: "mi", temperature: "F", pressure: "psi", currency: "$" };
+try { for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem("prefs") || "{}"))) if (v) U[k] = v; } catch (err) { /* Defaults. */ }
+const km = () => U.distance === "km";
+// miles takes meters. far and fast take the car's own miles and miles an hour.
+function miles(m) { const v = m / (km() ? 1000 : 1609.344); return (v < 10 ? v.toFixed(1) : Math.round(v)) + (km() ? " km" : " mi"); }
+function far(mi) { return whole.format(km() ? mi * 1.609344 : mi) + (km() ? " km" : " mi"); }
+function fast(mph) { return Math.round(km() ? mph * 1.609344 : mph) + (km() ? " km/h" : " mph"); }
+// The car reports tire pressure in bar.
+function pressure(bar) { return U.pressure === "bar" ? bar.toFixed(1) + " bar" : U.pressure === "kPa" ? Math.round(bar * 100) + " kPa" : Math.round(bar * 14.5038) + " psi"; }
+function perDistance(kWh, meters) { return Math.round(kWh * 1000 / (meters / (km() ? 1000 : 1609.344))) + (km() ? " Wh/km" : " Wh/mi"); }
+function money(v) { return U.currency + v.toFixed(2); }
+function sitePrefs(p) {
+  state.prefs = p;
+  const units = JSON.stringify({ distance: p.distance, temperature: p.temperature, pressure: p.pressure, currency: p.currency });
+  const custom = p.themeCustom || "";
+  const changed = units !== (localStorage.getItem("prefs") || "{}") || custom !== (localStorage.getItem("theme.custom") || "");
+  localStorage.setItem("prefs", units);
+  localStorage.setItem("theme.custom", custom);
+  if (changed && !$("settings").open) location.reload();
+}
 function duration(s) {
   const m = Math.max(1, Math.round(s / 60));
   if (m < 60) return m + " min";
@@ -264,7 +295,12 @@ async function refreshNow() {
   // Controls the login does not allow are left off the page.
   const can = now.can || {};
   for (const [name, ok] of Object.entries({ sender: can.sender, nav: can.nav, commands: can.commands, charging: can.charging })) document.body.classList.toggle("no-" + name, !ok);
-  siteTheme(now.theme, now.accent);
+  const prefs = now.prefs || {};
+  sitePrefs(prefs);
+  siteTheme(prefs.theme || now.theme, now.accent);
+  state.can = now.can || {};
+  // A new installation is walked through its settings once.
+  if (!SHARED && !prefs.setup && !state.asked) { state.asked = true; openSettings(true); }
   if (!now.at) {
     $("now-title").textContent = "No position yet";
     $("now-sub").textContent = "Waiting for the car to report";
@@ -367,7 +403,7 @@ function render() {
   $("play-all").hidden = true;
   $("list").replaceChildren();
   $("self-line").hidden = true;
-  ({ activity: renderFeed, charging: renderCharges, totals: renderTotals, car: renderCar, plan: renderPlan })[state.tab]();
+  ({ activity: renderFeed, charging: renderCharges, totals: renderTotals, car: renderCar, plan: renderPlan, insights: renderInsights })[state.tab]();
 }
 document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => {
   state.tab = b.dataset.tab;
@@ -384,12 +420,12 @@ function stat(label, value, note, wide) {
 }
 const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 function kwh(v) { return (v < 10 ? v.toFixed(1) : whole.format(v)) + " kWh"; }
-function fahrenheit(c) { return Math.round(c * 9 / 5 + 32) + "°F"; }
+function fahrenheit(c) { return U.temperature === "C" ? Math.round(c * 2) / 2 + "°C" : Math.round(c * 9 / 5 + 32) + "°F"; }
 // Energy per mile over the drives whose energy use is known.
 function efficiency(drives) {
   const known = drives.filter((d) => d.energyUsed && d.meters > 800);
   const m = known.reduce((s, d) => s + d.meters, 0);
-  return m ? Math.round(known.reduce((s, d) => s + d.energyUsed, 0) * 1000 / (m / 1609.344)) + " Wh/mi" : "";
+  return m ? perDistance(known.reduce((s, d) => s + d.energyUsed, 0), m) : "";
 }
 
 // --- the trip plan --------------------------------------------------------
@@ -710,16 +746,20 @@ async function command(status, body, done) {
 
 // Climate on and off and the cabin temperature, sent to the car.
 function climateControl() {
-  const box = el(`<div class="charge-control"><label class="mono dim" for="cabin-temp">Cabin temperature</label><div class="limit-row"><span class="slider"><input id="cabin-temp" type="range" min="60" max="82" step="1"><span class="ends mono dim"><span>60°F</span><span>82°F</span></span></span><b></b><button class="chip primary">Set</button></div><p class="mono dim" role="status"></p></div>`);
+  const box = el(`<div class="charge-control"><label class="mono dim" for="cabin-temp">Cabin temperature</label><div class="limit-row"><span class="slider"><input id="cabin-temp" type="range"><span class="ends mono dim"><span></span><span></span></span></span><b></b><button class="chip primary">Set</button></div><p class="mono dim" role="status"></p></div>`);
   box.classList.add("needs-commands");
   const slider = box.querySelector("input"), shown = box.querySelector("b"), status = box.querySelector("p");
   const set = box.querySelector("button");
-  const show = () => { shown.textContent = slider.value + "°F"; };
-  slider.value = state.cabinTarget ?? 70;
+  const metric = U.temperature === "C", unit = metric ? "°C" : "°F";
+  Object.assign(slider, metric ? { min: 15, max: 28, step: 0.5 } : { min: 60, max: 82, step: 1 });
+  box.querySelectorAll(".ends span").forEach((s, i) => { s.textContent = [slider.min, slider.max][i] + unit; });
+  const show = () => { shown.textContent = slider.value + unit; };
+  // The target is kept in Celsius, as the car takes it, in half degrees.
+  const celsius = () => (metric ? +slider.value : Math.round((slider.value - 32) * 5 / 9 * 2) / 2);
+  slider.value = state.cabinTarget == null ? (metric ? 21 : 70) : metric ? state.cabinTarget : Math.round(state.cabinTarget * 9 / 5 + 32);
   show();
   slider.addEventListener("input", show);
-  // The car takes Celsius, in half degrees.
-  set.addEventListener("click", async () => { if (await command(status, { action: "temp", celsius: Math.round((slider.value - 32) * 5 / 9 * 2) / 2 }, "Temperature set to " + slider.value + "°F")) state.cabinTarget = +slider.value; });
+  set.addEventListener("click", async () => { if (await command(status, { action: "temp", celsius: celsius() }, "Temperature set to " + slider.value + unit)) state.cabinTarget = celsius(); });
 
   // The rest of the climate controls. What the car last reported is shown,
   // where it reports it.
@@ -835,6 +875,36 @@ function climateControl() {
   return box;
 }
 
+// Locks, trunks, windows, lights and horn. The ones that open the car ask
+// first.
+function bodyControl() {
+  const r = state.car || {};
+  const box = el(`<div class="charge-control needs-commands"><div class="pick"><span>Locked</span><button class="switch" role="switch" aria-label="Locked"></button></div><details class="more"><summary class="mono dim">Trunks, windows and more</summary><div class="plan-actions"></div></details><p class="mono dim" role="status"></p></div>`);
+  const lock = box.querySelector(".switch"), status = box.querySelector("p"), row = box.querySelector(".plan-actions");
+  lock.setAttribute("aria-checked", r.Locked !== false);
+  lock.addEventListener("click", async () => {
+    const want = lock.getAttribute("aria-checked") !== "true";
+    if (!want && !confirm("Unlock the car?")) return;
+    if (await command(status, { action: want ? "lock" : "unlock" }, want ? "Locked" : "Unlocked")) lock.setAttribute("aria-checked", want);
+  });
+  for (const [label, body, done, ask] of [
+    ["Open trunk", { action: "trunk", which: "rear" }, "Trunk opened", "Open the trunk?"],
+    ["Open frunk", { action: "trunk", which: "front" }, "Frunk opened", "Open the frunk?"],
+    ["Vent windows", { action: "windows", on: true }, "Windows vented", "Vent the windows?"],
+    ["Close windows", { action: "windows", on: false }, "Windows closed"],
+    ["Open charge port", { action: "port", on: true }, "Charge port opened"],
+    ["Close charge port", { action: "port", on: false }, "Charge port closed"],
+    ["Flash lights", { action: "flash" }, "Lights flashed"],
+    ["Honk", { action: "honk" }, "Honked"],
+  ]) {
+    const b = el(`<button class="chip"></button>`);
+    b.textContent = label;
+    b.addEventListener("click", () => { if (!ask || confirm(ask)) command(status, body, done); });
+    row.append(b);
+  }
+  return box;
+}
+
 // The charge limit and start and stop, sent to the car. The limit shown is
 // the car's last report.
 function chargeControl() {
@@ -858,6 +928,15 @@ function chargeControl() {
   showAmps();
   current.addEventListener("input", showAmps);
   amps.querySelector("button").addEventListener("click", () => command(status, { action: "amps", amps: +current.value }, "Charging current set to " + current.value + " A"));
+  // Charging that waits for a set time of night, as the car's own schedule.
+  const waits = r.ScheduledChargingMode && r.ScheduledChargingMode !== "ScheduledChargingModeOff";
+  const plan = el(`<div class="plan-leave"><label class="mono dim" for="charge-at">Start charging at</label><input type="time" id="charge-at" value="00:00"><button class="chip">Set</button><button class="chip">Off</button><span class="mono dim"></span></div>`);
+  const [, at, setAt, offAt, note] = plan.children;
+  note.textContent = r.ScheduledChargingMode ? (waits ? "on" : "off") : "";
+  const minutes = () => { const [h, m] = at.value.split(":").map(Number); return h * 60 + m; };
+  setAt.addEventListener("click", () => { if (at.value) command(status, { action: "schedule", on: true, minutes: minutes() }, "Charging waits until " + at.value).then((ok) => { if (ok) note.textContent = "on"; }); });
+  offAt.addEventListener("click", () => command(status, { action: "schedule", on: false, minutes: 0 }, "Charging starts when plugged in").then((ok) => { if (ok) note.textContent = "off"; }));
+  status.before(plan);
   status.before(el(`<label class="mono dim">Charging current</label>`), amps);
   return box;
 }
@@ -865,7 +944,8 @@ function chargeControl() {
 function renderCharges() {
   const c = state.charges, list = $("list");
   $("count").textContent = c.length ? c.length + (c.length === 1 ? " charge" : " charges") : "No charging";
-  $("totals").textContent = c.length ? kwh(c.reduce((s, x) => s + x.added, 0)) + " added" : "Nothing recorded in this range";
+  const cost = c.reduce((s, x) => s + (x.cost || 0), 0);
+  $("totals").textContent = c.length ? kwh(c.reduce((s, x) => s + x.added, 0)) + " added" + (c.some((x) => x.cost != null) ? " · " + money(cost) : "") : "Nothing recorded in this range";
   list.append(chargeControl());
   let lastDay = "";
   for (const x of [...c].reverse()) {
@@ -875,7 +955,7 @@ function renderCharges() {
     const lines = row.querySelectorAll(".stop-main span");
     lines[0].textContent = x.place.lat ? title(x.place) : "Unknown place";
     lines[1].textContent = fmtTime.format(start) + (end ? " – " + fmtTime.format(end) + " · " + duration((end - start) / 1000) : " · charging now");
-    lines[2].textContent = ["+" + kwh(x.added), x.batteryStart != null && x.batteryEnd != null ? Math.round(x.batteryStart) + "% → " + Math.round(x.batteryEnd) + "%" : "", x.power ? (x.fast ? "fast · " : "") + Math.round(x.power) + " kW" : ""].filter(Boolean).join(" · ");
+    lines[2].textContent = ["+" + kwh(x.added), x.batteryStart != null && x.batteryEnd != null ? Math.round(x.batteryStart) + "% → " + Math.round(x.batteryEnd) + "%" : "", x.power ? (x.fast ? "fast · " : "") + Math.round(x.power) + " kW" : "", x.cost != null ? money(x.cost) : ""].filter(Boolean).join(" · ");
     if (x.place.lat) row.addEventListener("click", () => openPlace(x.place));
     list.append(row);
   }
@@ -894,7 +974,7 @@ function renderTotals() {
     stat("Driving time", d.length ? duration(d.reduce((s, x) => s + seconds(x), 0)) : "0 min"),
     stat("Self-driven", self.share + "%", self.meters ? miles(self.meters) + " of recorded driving" : ""),
     stat("Energy used", used ? kwh(used) : "No data", efficiency(d)),
-    stat("Charged", c.length ? kwh(c.reduce((s, x) => s + x.added, 0)) : "0 kWh", c.length + (c.length === 1 ? " session" : " sessions")),
+    stat("Charged", c.length ? kwh(c.reduce((s, x) => s + x.added, 0)) : "0 kWh", c.length + (c.length === 1 ? " session" : " sessions") + (c.some((x) => x.cost != null) ? " · " + money(c.reduce((s, x) => s + (x.cost || 0), 0)) : "")),
   );
   list.append(grid);
 
@@ -1005,7 +1085,7 @@ async function refreshVitals() {
     c.addEventListener("keydown", (e) => { if (e.key === "Enter") c.click(); });
   };
   const battery = num("BatteryLevel");
-  if (battery != null) cell("Battery", Math.round(battery) + "%", num("RatedRange") != null ? Math.round(num("RatedRange")) + " mi" : "", battery < 20);
+  if (battery != null) cell("Battery", Math.round(battery) + "%", num("RatedRange") != null ? far(num("RatedRange")) : "", battery < 20);
   const charge = { DetailedChargeStateCharging: "Charging", DetailedChargeStateStarting: "Starting", DetailedChargeStateComplete: "Charged", DetailedChargeStateStopped: "Plugged in", DetailedChargeStateNoPower: "No power", DetailedChargeStateDisconnected: "Unplugged" }[r.DetailedChargeState];
   if (charge) {
     const power = (num("ACChargingPower") || 0) + (num("DCChargingPower") || 0), left = num("TimeToFullCharge");
@@ -1017,10 +1097,10 @@ async function refreshVitals() {
   const tires = ["Fl", "Fr", "Rl", "Rr"].map((k) => num("TpmsPressure" + k)).filter((v) => v != null);
   if (tires.length) {
     const want = num("TpmsRecommendedFront"), low = Math.min(...tires);
-    const psi = (v) => Math.round(v * 14.5038);
-    cell("Tires", psi(low) === psi(Math.max(...tires)) ? psi(low) + " psi" : psi(low) + "–" + psi(Math.max(...tires)) + " psi", "", want && low < want * 0.85);
+    const high = pressure(Math.max(...tires));
+    cell("Tires", pressure(low) === high ? high : pressure(low).split(" ")[0] + "–" + high, "", want && low < want * 0.85);
   }
-  if (num("HvacLeftTemperatureRequest") != null) state.cabinTarget = Math.round(num("HvacLeftTemperatureRequest") * 9 / 5 + 32);
+  if (num("HvacLeftTemperatureRequest") != null) state.cabinTarget = num("HvacLeftTemperatureRequest");
   if (num("InsideTemp") != null || num("OutsideTemp") != null) {
     state.climateOn = !!r.HvacPower && r.HvacPower !== "HvacPowerStateOff";
     const climate = { HvacPowerStateOn: "climate on", HvacPowerStatePrecondition: "preconditioning", HvacPowerStateOverheatProtect: "overheat protection", HvacPowerStateOff: "climate off" }[r.HvacPower];
@@ -1049,12 +1129,11 @@ async function renderCar() {
   const show = (label, value, note, wide) => grid.append(stat(label, value ?? "No data", note, wide));
   show("Battery", num("BatteryLevel") != null ? Math.round(num("BatteryLevel")) + "%" : null, num("ChargeLimitSoc") != null ? "charges to " + Math.round(num("ChargeLimitSoc")) + "%" : "");
   show("Parked drain", car.drainPerDay != null ? car.drainPerDay.toFixed(1) + "% a day" : "Not yet known", car.drainPerDay != null ? "last 7 days" : "needs 6 parked hours");
-  show("Range", num("RatedRange") != null ? Math.round(num("RatedRange")) + " mi" : null);
-  show("Odometer", num("Odometer") != null ? whole.format(num("Odometer")) + " mi" : null);
+  show("Range", num("RatedRange") != null ? far(num("RatedRange")) : null);
+  show("Odometer", num("Odometer") != null ? far(num("Odometer")) : null);
   show("Cabin", num("InsideTemp") != null ? fahrenheit(num("InsideTemp")) : null);
   show("Outside", num("OutsideTemp") != null ? fahrenheit(num("OutsideTemp")) : null);
-  // The car reports tire pressure in bar.
-  const psi = (k) => (num(k) != null ? Math.round(num(k) * 14.5038) + " psi" : "No data");
+  const psi = (k) => (num(k) != null ? pressure(num(k)) : "No data");
   const tires = el(`<div class="stat wide"><span class="mono dim">Tires</span><div class="tires"></div><span class="dim"></span></div>`);
   if (num("TpmsRecommendedFront") != null) tires.lastChild.textContent = "Recommended " + psi("TpmsRecommendedFront") + " front, " + psi("TpmsRecommendedRear") + " rear";
   for (const [label, k] of [["Front left", "Fl"], ["Front right", "Fr"], ["Rear left", "Rl"], ["Rear right", "Rr"]]) {
@@ -1087,18 +1166,7 @@ async function renderCar() {
     });
     cancel.addEventListener("click", () => command(said, { action: "update_cancel" }, "Install cancelled"));
   }
-  list.replaceChildren(...[climateControl(), update, grid, el(`<div class="section mono dim">Notify me when</div>`)].filter(Boolean));
-  const switches = el(`<div class="switches"></div>`);
-  list.append(switches);
-  const names = { alertLowTire: "A tire is low" };
-  const draw = (settings) => switches.replaceChildren(...Object.entries(names).map(([key, label]) => {
-    const b = el(`<button class="chip"></button>`);
-    b.textContent = label;
-    b.setAttribute("aria-pressed", !!settings[key]);
-    b.addEventListener("click", () => getJSON("api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [key]: !settings[key] }) }).then(draw).catch(() => {}));
-    return b;
-  }));
-  getJSON("api/settings").then(draw).catch(() => {});
+  list.replaceChildren(...[climateControl(), bodyControl(), update, grid].filter(Boolean));
 }
 
 // Home is the saved place marked as home. Trips are counted from it.
@@ -1349,7 +1417,8 @@ function renderPlace() {
   $("alert").setAttribute("aria-pressed", !!p.alert);
   $("alert").textContent = p.alert ? "Alerts on" : "Alerts off";
   $("alert").title = "Notify me when the car arrives here or leaves";
-  $("home").hidden = $("forget").hidden = !p.saved;
+  $("home").hidden = $("forget").hidden = $("price-row").hidden = !p.saved;
+  $("place-price").value = (places.find((x) => x.id === p.id) || {}).price ?? "";
   $("home").setAttribute("aria-pressed", !!p.home);
   $("home").textContent = p.home ? "Home" : "Set as home";
   $("home").title = "Trips are counted from home to home";
@@ -1653,8 +1722,9 @@ async function showGraphs(d) {
   if (state.playSet[0] !== d || state.playSet.length !== 1) return;
   const t0 = new Date(d.start) / 1000, span = Math.max(1, seconds(d));
   const box = el(`<div class="graphs"></div>`);
-  for (const [field, label, unit, color] of [["VehicleSpeed", "Speed", " mph", T.accent], ["BatteryLevel", "Battery", "%", T.live]]) {
-    const pts = series[field] || [];
+  for (const [field, label, unit, color] of [["VehicleSpeed", "Speed", km() ? " km/h" : " mph", T.accent], ["BatteryLevel", "Battery", "%", T.live]]) {
+    const scale = field === "VehicleSpeed" && km() ? 1.609344 : 1;
+    const pts = (series[field] || []).map(([t, v]) => [t, v * scale]);
     if (pts.length < 2) continue;
     const top = Math.max(...pts.map((p) => p[1]), 1);
     const line = pts.map(([t, v]) => ((t - t0) / span * 300).toFixed(1) + "," + (34 - (v / top) * 32).toFixed(1)).join(" ");
@@ -1678,8 +1748,8 @@ function showDriveStats(d) {
   const items = [
     ["Distance", miles(d.meters)],
     ["Time", duration(seconds(d))],
-    ["Average", hours ? Math.round(mi / hours) + " mph" : ""],
-    ["Top speed", d.maxSpeed != null ? Math.round(d.maxSpeed) + " mph" : ""],
+    ["Average", hours ? fast(mi / hours) : ""],
+    ["Top speed", d.maxSpeed != null ? fast(d.maxSpeed) : ""],
     ["Energy", d.energyUsed ? kwh(d.energyUsed) : ""],
     ["Efficiency", efficiency([d])],
     ["Battery", d.batteryStart != null && d.batteryEnd != null ? Math.round(d.batteryStart) + "% → " + Math.round(d.batteryEnd) + "%" : ""],
@@ -1973,3 +2043,291 @@ identify();
     if (e.key === "Home") reset();
   });
 }
+
+// What a kWh costs at a saved place; empty goes back to the everyday price.
+$("place-price").addEventListener("change", async () => {
+  const p = state.place, v = $("place-price").value;
+  if (!p || !p.id) return;
+  try {
+    await getJSON("api/places/" + p.id + "/price", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ price: v === "" ? null : +v }) });
+    $("send-status").className = "mono dim";
+    $("send-status").textContent = v === "" ? "Charging here uses the everyday price" : "Charging here costs " + money(+v) + " a kWh";
+    places = await getJSON("api/places");
+  } catch (err) {
+    $("send-status").className = "mono bad";
+    $("send-status").textContent = "Could not save the price";
+  }
+});
+
+// A heading and a row for the lists on the Insights tab.
+function heading(text) { const h = el(`<div class="section mono dim"></div>`); h.textContent = text; return h; }
+function plainRow(main, ...notes) {
+  const row = el(`<div class="stop"><span class="stop-main"><span class="stop-name"></span></span></div>`);
+  row.querySelector(".stop-name").textContent = main;
+  for (const n of notes.filter(Boolean)) { const s = el(`<span class="mono dim"></span>`); s.textContent = n; row.firstChild.append(s); }
+  return row;
+}
+
+// What the history says about the car: the battery's size over time, energy
+// use by weather and speed, how it spent the week, what sentry saw.
+async function renderInsights() {
+  const list = $("list");
+  $("count").textContent = "Insights";
+  $("totals").textContent = "Loading";
+  let d;
+  try { d = await getJSON("api/insights"); } catch (err) { $("totals").textContent = "Could not load"; return; }
+  if (state.tab !== "insights") return;
+  $("totals").textContent = "From everything recorded";
+  const out = [];
+
+  out.push(heading("Battery health"));
+  const days = d.health.filter((h) => h.range != null || h.capacity != null);
+  if (days.length) {
+    const first = days[0], last = days[days.length - 1], grid = el(`<div class="stats"></div>`);
+    const change = (k) => (first[k] && last[k] && days.length > 1 ? (last[k] >= first[k] ? "+" : "") + ((last[k] / first[k] - 1) * 100).toFixed(1) + "% since " + fmtShort.format(new Date(first.day + "T12:00")) : "");
+    if (last.range != null) grid.append(stat("Full charge", far(last.range), change("range")));
+    if (last.capacity != null) grid.append(stat("Pack holds", kwh(last.capacity), change("capacity")));
+    const pts = days.filter((h) => h.range != null);
+    if (pts.length > 2) {
+      const lo = Math.min(...pts.map((p) => p.range)), hi = Math.max(...pts.map((p) => p.range)), span = Math.max(hi - lo, 1);
+      const line = pts.map((p, i) => (i / (pts.length - 1) * 300).toFixed(1) + "," + (34 - (p.range - lo) / span * 32).toFixed(1)).join(" ");
+      const g = el(`<div class="stat wide"><span class="mono dim">Full charge, day by day</span><svg class="spark" viewBox="0 0 300 36" preserveAspectRatio="none" role="img"><polyline fill="none" stroke="${T.accent}" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${line}"/></svg><span class="dim"></span></div>`);
+      g.querySelector("svg").setAttribute("aria-label", "Range at a full charge from " + far(pts[0].range) + " to " + far(last.range));
+      g.lastChild.textContent = far(lo) + " to " + far(hi);
+      grid.append(g);
+    }
+    out.push(grid);
+    if (days.length < 14) out.push(el(`<p class="empty">An estimate from the range and energy the car reports. It steadies after a few weeks of readings.</p>`));
+  } else out.push(el(`<p class="empty">Shows once the car has reported its range above a half charge.</p>`));
+
+  const bars = (title, rows, label) => {
+    if (!rows.length) return;
+    out.push(heading(title));
+    const top = Math.max(...rows.map((r) => r.kWh / r.miles));
+    const box = el(`<div class="bars"></div>`);
+    for (const r of rows) {
+      const row = el(`<div class="bar"><span></span><span class="track"><i></i></span><b></b><span class="mono dim"></span></div>`);
+      row.children[0].textContent = label(r.from);
+      row.querySelector("i").style.width = (r.kWh / r.miles / top * 100).toFixed(1) + "%";
+      row.children[2].textContent = perDistance(r.kWh, r.miles * 1609.344);
+      row.children[3].textContent = miles(r.miles * 1609.344);
+      box.append(row);
+    }
+    out.push(box);
+  };
+  bars("Energy use by temperature outside", d.byTemp, (c) => fahrenheit(c).replace(/°.$/, "") + "–" + fahrenheit(c + 5));
+  bars("Energy use by average speed", d.bySpeed, (mph) => fast(mph).split(" ")[0] + "–" + fast(mph + 10));
+  if (!d.byTemp.length && !d.bySpeed.length) out.push(heading("Energy use"), el(`<p class="empty">Shows after a few drives of two miles or more.</p>`));
+
+  out.push(heading("The last seven days"));
+  const total = d.states.reduce((s, x) => s + (new Date(x.to) - new Date(x.from)), 0);
+  if (total) {
+    const strip = el(`<div class="strip" role="img"></div>`), hours = {};
+    for (const s of d.states) {
+      const ms = new Date(s.to) - new Date(s.from), seg = el(`<i></i>`);
+      hours[s.state] = (hours[s.state] || 0) + ms / 3600000;
+      seg.className = s.state;
+      seg.style.flexGrow = ms;
+      seg.title = s.state + " " + dayLabel(new Date(s.from)) + " " + fmtTime.format(new Date(s.from)) + " – " + fmtTime.format(new Date(s.to));
+      strip.append(seg);
+    }
+    const names = { driving: "Driving", charging: "Charging", awake: "Awake", asleep: "Asleep" }, legend = el(`<div class="legend mono"></div>`);
+    for (const [k, name] of Object.entries(names)) {
+      if (!hours[k]) continue;
+      const item = el(`<span><i></i><span></span></span>`);
+      item.firstChild.className = k;
+      item.lastChild.textContent = name + " " + (hours[k] < 10 ? hours[k].toFixed(1) : Math.round(hours[k])) + " h";
+      legend.append(item);
+    }
+    strip.setAttribute("aria-label", legend.textContent);
+    out.push(strip, legend, el(`<p class="empty">Asleep is a guess: the car is taken to be asleep when it reports nothing for 20 minutes.</p>`));
+  } else out.push(el(`<p class="empty">Nothing recorded yet.</p>`));
+
+  out.push(heading("Sentry events"));
+  for (const e of d.sentry) {
+    const at = new Date(e.at), row = plainRow(e.kind === "alarm" ? "Alarm went off" : "Noticed something nearby", dayLabel(at) + " " + fmtTime.format(at) + (e.place ? " · " + e.place : ""));
+    if (e.lat) { row.classList.add("link"); row.tabIndex = 0; row.addEventListener("click", () => openPlace({ name: e.place || "", address: "", lat: e.lat, lon: e.lon, saved: false })); }
+    out.push(row);
+  }
+  if (!d.sentry.length) out.push(el(`<p class="empty">Nothing seen. Whatever Sentry notices is listed here from now on.</p>`));
+
+  out.push(heading("Software versions"));
+  for (const v of d.versions) out.push(plainRow(v.version, "since " + dayLabel(new Date(v.since))));
+  if (!d.versions.length) out.push(el(`<p class="empty">The car has not reported its version yet.</p>`));
+  list.replaceChildren(...out);
+}
+
+// Settings, and the same pages one at a time for a new installation.
+async function openSettings(wizard) {
+  const dlg = $("settings"), body = $("settings-body"), put = (url, v) => getJSON(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(v) });
+  const [setup, switches] = await Promise.all([getJSON("api/setup").catch(() => ({})), getJSON("api/settings").catch(() => ({}))]);
+  const prefs = { ...(state.prefs || {}) }, can = state.can || {};
+  // A change that redraws the page is applied when the dialog closes.
+  let dirty = false;
+  const pages = [];
+  const page = (title, ...nodes) => { const box = el(`<section></section>`); box.append(heading(title), ...nodes.filter(Boolean)); pages.push(box); return box; };
+  const line = (label, value, good) => {
+    const row = el(`<div class="pick"><span></span><span class="mono"></span></div>`);
+    row.firstChild.textContent = label;
+    row.lastChild.textContent = value;
+    row.lastChild.className = "mono " + (good ? "ok" : "dim");
+    return row;
+  };
+
+  const heard = setup.lastReading ? new Date(setup.lastReading) : null;
+  page("Connections",
+    line("Readings from the car", heard ? "last " + dayLabel(heard) + " " + fmtTime.format(heard) : "nothing yet", !!heard),
+    line("Controls", can.sender ? [can.nav && "navigation", can.commands && "commands", can.charging && "charging"].filter(Boolean).join(", ") || "none allowed" : "read-only", !!can.sender),
+    line("Addresses and search", setup.geocoder ? "connected" : "not set up", setup.geocoder),
+    line("Businesses", setup.businesses ? "loaded" : "not loaded", setup.businesses),
+    line("Routes", setup.router ? "connected" : "not set up", setup.router),
+    line("Notifications", setup.alerts ? "connected" : "not set up", setup.alerts),
+    el(`<p class="empty">Each of these is switched on where the site is installed. The README lists the setting for each one.</p>`));
+
+  if (wizard && !setup.home) {
+    const find = el(`<div><p class="empty">Trips are counted from home to home. Search for your address, or skip this and hold a spot on the map later.</p><form class="name-form"><label class="sr" for="home-find">Home address</label><input id="home-find" placeholder="Home address" autocomplete="street-address"><button>Search</button></form><div class="list"></div><p class="mono dim" role="status"></p></div>`);
+    const [, form, hits, said] = find.children;
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      said.textContent = "Searching";
+      let found = [];
+      try { found = await getJSON("api/search?" + new URLSearchParams({ q: form.querySelector("input").value })); } catch (err) { /* Shown as no results. */ }
+      said.textContent = found.length ? "" : setup.geocoder ? "No address found" : "Address search is not set up";
+      hits.replaceChildren(...found.slice(0, 5).map((h) => {
+        const b = el(`<button class="stop"><span class="stop-main"><span class="stop-name"></span><span class="mono dim"></span></span></button>`);
+        b.querySelector(".stop-name").textContent = h.name;
+        b.querySelector(".mono").textContent = h.detail || "";
+        b.addEventListener("click", async () => {
+          try {
+            await getJSON("api/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Home", lat: h.lat, lon: h.lon, alert: false, home: true }) });
+            hits.replaceChildren();
+            said.textContent = "Home is " + h.name;
+            dirty = true;
+          } catch (err) { said.textContent = "Could not save"; }
+        });
+        return b;
+      }));
+    });
+    page("Home", find);
+  }
+
+  const choose = (label, key, options) => {
+    const row = el(`<div class="pick"><label></label><select></select></div>`), id = "set-" + key;
+    row.firstChild.textContent = label;
+    row.firstChild.htmlFor = row.lastChild.id = id;
+    for (const [value, name] of options) row.lastChild.append(new Option(name, value, false, (prefs[key] || options[0][0]) === value));
+    row.lastChild.addEventListener("change", () => put("api/prefs", { [key]: row.lastChild.value }).then(() => { dirty = true; }).catch(() => {}));
+    return row;
+  };
+  const amount = (label, key, hint, attrs) => {
+    const row = el(`<div class="pick"><label></label><input></div>`), id = "set-" + key;
+    row.firstChild.textContent = label;
+    row.firstChild.htmlFor = row.lastChild.id = id;
+    Object.assign(row.lastChild, attrs, { placeholder: hint, value: prefs[key] || "" });
+    row.lastChild.addEventListener("change", () => put("api/prefs", { [key]: row.lastChild.value.trim() }).then(() => { dirty = true; row.lastChild.setCustomValidity(""); }).catch(() => { row.lastChild.setCustomValidity("Not a valid value"); row.lastChild.reportValidity(); }));
+    return row;
+  };
+  page("Units and prices",
+    choose("Distance", "distance", [["mi", "Miles"], ["km", "Kilometers"]]),
+    choose("Temperature", "temperature", [["F", "Fahrenheit"], ["C", "Celsius"]]),
+    choose("Tire pressure", "pressure", [["psi", "psi"], ["bar", "bar"], ["kPa", "kPa"]]),
+    amount("Currency symbol", "currency", "$", { maxLength: 4, size: 5 }),
+    amount("Price of a kWh", "price", "0.12", { type: "number", min: 0, step: 0.01 }),
+    amount("Price at fast chargers", "priceFast", "same", { type: "number", min: 0, step: 0.01 }),
+    el(`<p class="empty">Charging sessions are costed at these prices. A saved place can have its own price, set on the place's page.</p>`));
+
+  const KEYS = [["bg", "Background"], ["panel", "Panels"], ["row", "Rows"], ["line", "Borders"], ["text", "Text"], ["dim", "Quiet text"], ["accent", "Accent"], ["live", "Live"], ["ink", "Text on accent"], ["warn", "Cautions"]];
+  let picked = localStorage.getItem("theme") || themeName;
+  const swatches = el(`<div class="themes" role="radiogroup" aria-label="Theme"></div>`), colors = el(`<div class="colors"></div>`), themeSaid = el(`<p class="mono dim" role="status"></p>`);
+  const custom = () => Object.fromEntries(KEYS.map(([k]) => [k, colors.querySelector(`[data-key="${k}"]`).value]));
+  const drawSwatches = () => swatches.replaceChildren(...Object.entries(THEMES).map(([key, t]) => {
+    const b = el(`<button class="swatch" role="radio"></button>`);
+    b.title = t.name;
+    b.setAttribute("aria-label", t.name + " theme");
+    b.setAttribute("aria-checked", key === picked);
+    b.style.background = `linear-gradient(135deg, ${t.bg} 50%, ${t.accent} 50%)`;
+    b.addEventListener("click", () => {
+      picked = key;
+      localStorage.setItem("theme", key);
+      paint(t);
+      for (const [k] of KEYS) colors.querySelector(`[data-key="${k}"]`).value = t[k];
+      dirty = true;
+      drawSwatches();
+    });
+    return b;
+  }));
+  for (const [k, label] of KEYS) {
+    const cell = el(`<label><input type="color"><span></span></label>`);
+    cell.firstChild.dataset.key = k;
+    cell.firstChild.value = T[k];
+    cell.lastChild.textContent = label;
+    cell.firstChild.addEventListener("input", () => { const c = custom(); paint({ ...c, light: luminance(c.bg) > 0.5 }); });
+    colors.append(cell);
+  }
+  drawSwatches();
+  const keep = el(`<button class="chip primary">Save as my theme</button>`), everywhere = el(`<button class="chip">Use on every device</button>`);
+  keep.addEventListener("click", async () => {
+    const c = custom(), text = JSON.stringify(c);
+    try { await put("api/prefs", { themeCustom: text }); } catch (err) { themeSaid.textContent = "Could not save"; return; }
+    THEMES.custom = { ...c, name: "Custom", light: luminance(c.bg) > 0.5 };
+    localStorage.setItem("theme.custom", text);
+    localStorage.setItem("theme", picked = "custom");
+    dirty = true;
+    drawSwatches();
+    themeSaid.textContent = "Saved. The map takes the new colors when this closes.";
+  });
+  everywhere.addEventListener("click", () => put("api/prefs", { theme: picked }).then(() => { themeSaid.textContent = THEMES[picked].name + " is the theme for devices that have not picked their own"; }).catch(() => { themeSaid.textContent = "Could not save"; }));
+  const tune = el(`<details class="more"><summary class="mono dim">Customize the colors</summary></details>`), keepRow = el(`<div class="plan-actions"></div>`), everyRow = el(`<div class="plan-actions"></div>`);
+  keepRow.append(keep);
+  everyRow.append(everywhere);
+  tune.append(colors, keepRow);
+  page("Theme", swatches, tune, everyRow, themeSaid);
+
+  const names = { alertSentry: "The alarm goes off", alertUnlocked: "Left unlocked away from home", alertUnplugged: "At home in the evening, not plugged in", alertUpdate: "A software update is ready", alertLowTire: "A tire is low" };
+  page("Notify me when", ...Object.entries(names).map(([key, label]) => {
+    const row = el(`<div class="pick"><span></span><button class="switch" role="switch"></button></div>`);
+    row.firstChild.textContent = label;
+    row.lastChild.setAttribute("aria-label", label);
+    row.lastChild.setAttribute("aria-checked", !!switches[key]);
+    row.lastChild.addEventListener("click", () => put("api/settings", { [key]: row.lastChild.getAttribute("aria-checked") !== "true" }).then((s) => row.lastChild.setAttribute("aria-checked", !!s[key])).catch(() => {}));
+    return row;
+  }), el(`<p class="empty"></p>`)).lastChild.textContent = setup.alerts ? "Arrivals and departures are switched on per place, from the place's page." : "Notifications are not connected yet: nothing is sent until the site is given a webhook to call.";
+
+  const data = el(`<div><div class="plan-actions"><a class="chip export" href="api/backup" download>Download everything</a><label class="chip export">Bring in a file<input type="file" class="sr" accept=".gz,.ndjson,.csv"></label></div><p class="mono dim" role="status"></p><p class="empty">The download holds every reading, place and setting, and goes back in here. A CSV export from TeslaFi, or of TeslaMate's positions table, can be brought in as well.</p></div>`);
+  data.querySelector("input").addEventListener("change", async (ev) => {
+    const file = ev.target.files[0], said = data.querySelector("p");
+    if (!file) return;
+    said.textContent = "Bringing in " + file.name;
+    try {
+      const res = await fetch("api/backup", { method: "POST", body: file });
+      const text = await res.text();
+      said.textContent = res.ok ? text : "Could not bring it in: " + text;
+      dirty = dirty || res.ok;
+    } catch (err) { said.textContent = "Could not bring it in"; }
+    ev.target.value = "";
+  });
+  if (!SHARED) page("Your data", data);
+
+  let at = 0;
+  const show = () => {
+    pages.forEach((p, i) => { p.hidden = wizard && i !== at; });
+    $("settings-steps").hidden = !wizard;
+    $("settings-step").textContent = (at + 1) + " of " + pages.length;
+    $("settings-back").disabled = at === 0;
+    $("settings-next").textContent = at === pages.length - 1 ? "Done" : "Next";
+    body.scrollTop = 0;
+  };
+  $("settings-title").textContent = wizard ? "Welcome" : "Settings";
+  $("settings-back").onclick = () => { at = Math.max(0, at - 1); show(); };
+  $("settings-next").onclick = () => { if (at === pages.length - 1) dlg.close(); else { at++; show(); } };
+  $("settings-close").onclick = () => dlg.close();
+  dlg.onclose = async () => {
+    // Closing the walk-through any way counts as having seen it.
+    if (wizard) await put("api/prefs", { setup: "done" }).catch(() => {});
+    if (dirty) location.reload();
+  };
+  body.replaceChildren(...pages);
+  show();
+  dlg.showModal();
+}
+$("open-settings").addEventListener("click", () => openSettings(false));

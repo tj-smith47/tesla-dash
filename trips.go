@@ -53,6 +53,8 @@ type Place struct {
 	Alert bool `json:"alert"`
 	// Home marks the place trips are counted from. At most one place is home.
 	Home bool `json:"home"`
+	// Price is what a kWh costs here, when charging here has its own price.
+	Price *float64 `json:"price"`
 }
 
 // End is where a drive started or finished. Name is empty when the spot

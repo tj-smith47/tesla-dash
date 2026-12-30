@@ -50,7 +50,7 @@ func parsePosition(raw []byte) (p position, ok bool) {
 }
 
 func (a *api) places(ctx context.Context) ([]Place, error) {
-	rows, err := a.db.Query(ctx, `SELECT id, name, lat, lon, alert, home FROM places ORDER BY name`)
+	rows, err := a.db.Query(ctx, `SELECT id, name, lat, lon, alert, home, price FROM places ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func (a *api) places(ctx context.Context) ([]Place, error) {
 	places := []Place{}
 	for rows.Next() {
 		var p Place
-		if err := rows.Scan(&p.ID, &p.Name, &p.Lat, &p.Lon, &p.Alert, &p.Home); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Lat, &p.Lon, &p.Alert, &p.Home, &p.Price); err != nil {
 			return nil, err
 		}
 		places = append(places, p)
@@ -269,6 +269,8 @@ type Now struct {
 	// in; each is empty until known.
 	Model string `json:"model,omitempty"`
 	Color string `json:"color,omitempty"`
+	// Prefs are the site's settings: units, prices, theme.
+	Prefs map[string]string `json:"prefs"`
 	// Can is which controls the Tesla login allows.
 	Can Can `json:"can"`
 	// Theme and Accent are the site's default theme preset and accent
@@ -341,6 +343,7 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	}
 	now.Theme, now.Accent = os.Getenv("THEME"), os.Getenv("THEME_ACCENT")
 	now.Can = a.can(ctx)
+	now.Prefs = a.prefsNow(ctx)
 	if color := vehicleColor.Load(); color != nil {
 		now.Color = *color
 	}
@@ -486,6 +489,48 @@ func (a *api) handleDeletePlace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handlePlacePrice serves PUT /api/places/{id}/price: what a kWh costs at a
+// place, as {"price": 0.12}, or {"price": null} to go back to the everyday
+// price.
+func (a *api) handlePlacePrice(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var in struct {
+		Price *float64 `json:"price"`
+	}
+	if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&in) != nil || (in.Price != nil && (*in.Price < 0 || *in.Price > 100)) {
+		http.Error(w, "body must be JSON: {\"price\": 0.12}, with a price from 0 to 100", http.StatusBadRequest)
+		return
+	}
+	if _, err := a.db.Exec(r.Context(), `UPDATE places SET price = $1 WHERE id = $2`, in.Price, id); err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Setup is what the installation has connected, for the setup page.
+type Setup struct {
+	// LastReading is when the car last reported anything; nil if never.
+	LastReading *time.Time `json:"lastReading"`
+	// Home is whether a place is marked as home.
+	Home       bool `json:"home"`
+	Sender     bool `json:"sender"`
+	Geocoder   bool `json:"geocoder"`
+	Router     bool `json:"router"`
+	Businesses bool `json:"businesses"`
+	Alerts     bool `json:"alerts"`
+}
+
+// handleSetup serves GET /api/setup.
+func (a *api) handleSetup(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	out := Setup{Sender: a.sender != "", Geocoder: a.geo != nil, Router: a.router != "", Alerts: a.alertURL != ""}
+	a.db.QueryRow(ctx, `SELECT max(ts) FROM readings`).Scan(&out.LastReading)
+	a.db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM places WHERE home)`).Scan(&out.Home)
+	a.db.QueryRow(ctx, `SELECT to_regclass('businesses') IS NOT NULL`).Scan(&out.Businesses)
+	writeJSON(w, out)
 }
 
 // Visit is one stay at a place. Arrive is nil when the stay began before

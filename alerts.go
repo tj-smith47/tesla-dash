@@ -209,7 +209,6 @@ func writeGPX(w http.ResponseWriter, drives []Drive) {
 }
 
 // settings are the owner's switches, each stored as "true" or "false".
-var settingKeys = []string{"alertLowTire"}
 
 func (a *api) setting(ctx context.Context, key string) bool {
 	var on bool

@@ -1,0 +1,277 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// backupTables are the tables a backup carries besides the readings, each
+// with the serial column to move past the restored rows, if it has one.
+var backupTables = map[string]string{"places": "id", "settings": "", "labels": "", "saved_plans": ""}
+
+// handleBackup serves GET /api/backup: everything the site has recorded, as
+// gzipped JSON lines of {"table": ..., "row": {...}}.
+func (a *api) handleBackup(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="tesla-dash-`+time.Now().Format("2006-01-02")+`.ndjson.gz"`)
+	zip := gzip.NewWriter(w)
+	defer zip.Close()
+	dump := func(table, query string) error {
+		rows, err := a.db.Query(r.Context(), query)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row []byte
+			if err := rows.Scan(&row); err != nil {
+				return err
+			}
+			fmt.Fprintf(zip, `{"table":%q,"row":%s}`+"\n", table, row)
+		}
+		return rows.Err()
+	}
+	for table := range backupTables {
+		if err := dump(table, `SELECT to_jsonb(t) FROM `+table+` t`); err != nil {
+			return
+		}
+	}
+	dump("readings", `SELECT jsonb_build_object('ts', ts, 'field', field, 'value', value) FROM readings ORDER BY ts`)
+}
+
+// reading is one row on its way into the readings table.
+type reading struct {
+	TS    time.Time       `json:"ts"`
+	Field string          `json:"field"`
+	Value json.RawMessage `json:"value"`
+}
+
+// handleRestore serves POST /api/backup: a backup made by this site, or a
+// CSV export from TeslaFi or of TeslaMate's positions table. Readings
+// already present are left alone, so the same file can be sent twice.
+func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	in := bufio.NewReaderSize(http.MaxBytesReader(w, r.Body, 4<<30), 1<<16)
+	var body io.Reader = in
+	if magic, _ := in.Peek(2); bytes.Equal(magic, []byte{0x1f, 0x8b}) {
+		zip, err := gzip.NewReader(in)
+		if err != nil {
+			http.Error(w, "the file is not a readable gzip", http.StatusBadRequest)
+			return
+		}
+		body = zip
+	}
+	text := bufio.NewReaderSize(body, 1<<20)
+	first, _ := text.Peek(1)
+
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE incoming (ts timestamptz, field text, value jsonb) ON COMMIT DROP`); err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	// Rows for the small tables wait until the readings are in: the
+	// connection can do nothing else while it is copying.
+	var rest []tableRow
+	var next func() (reading, error)
+	if bytes.Equal(first, []byte("{")) {
+		next = backupReadings(text, &rest)
+	} else {
+		next = csvReadings(text)
+	}
+	var failed error
+	_, err = tx.CopyFrom(ctx, pgx.Identifier{"incoming"}, []string{"ts", "field", "value"}, pgx.CopyFromFunc(func() ([]any, error) {
+		rd, err := next()
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				failed = err
+			}
+			return nil, nil
+		}
+		return []any{rd.TS, rd.Field, []byte(rd.Value)}, nil
+	}))
+	if failed != nil {
+		http.Error(w, failed.Error(), http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		http.Error(w, "the file could not be read", http.StatusBadRequest)
+		return
+	}
+	other := 0
+	for _, row := range rest {
+		// The table name comes from the fixed list, never from the file.
+		tag, err := tx.Exec(ctx, `INSERT INTO `+row.Table+` SELECT * FROM jsonb_populate_record(NULL::`+row.Table+`, $1) ON CONFLICT DO NOTHING`, []byte(row.Row))
+		if err != nil {
+			http.Error(w, "the backup holds a row that does not fit: "+row.Table, http.StatusBadRequest)
+			return
+		}
+		other += int(tag.RowsAffected())
+	}
+	for table, serial := range backupTables {
+		if serial != "" {
+			tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence($1, $2), (SELECT max(`+serial+`) FROM `+table+`))`, table, serial)
+		}
+	}
+	added, err := tx.Exec(ctx, `INSERT INTO readings (ts, field, value) SELECT ts, field, value FROM incoming i WHERE NOT EXISTS (SELECT FROM readings r WHERE r.field = i.field AND r.ts = i.ts)`)
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	fmt.Fprintf(w, "Brought in %d readings", added.RowsAffected())
+	if other > 0 {
+		fmt.Fprintf(w, " and %d places and settings", other)
+	}
+}
+
+// tableRow is one row of a small table, as a backup carries it.
+type tableRow struct {
+	Table string          `json:"table"`
+	Row   json.RawMessage `json:"row"`
+}
+
+// backupReadings reads this site's own backup, handing back the readings one
+// at a time and setting the rows of the other tables aside in rest.
+func backupReadings(in *bufio.Reader, rest *[]tableRow) func() (reading, error) {
+	lines := json.NewDecoder(in)
+	return func() (reading, error) {
+		for {
+			var line tableRow
+			if err := lines.Decode(&line); err != nil {
+				if errors.Is(err, io.EOF) {
+					return reading{}, io.EOF
+				}
+				return reading{}, errors.New("the file is not a backup made by this site")
+			}
+			if line.Table == "readings" {
+				var rd reading
+				if json.Unmarshal(line.Row, &rd) != nil || rd.Field == "" || rd.TS.IsZero() || len(rd.Value) == 0 {
+					return reading{}, errors.New("the backup holds a reading that cannot be read")
+				}
+				return rd, nil
+			}
+			if _, known := backupTables[line.Table]; known {
+				*rest = append(*rest, line)
+			}
+		}
+	}
+}
+
+// csvReadings turns a CSV of positions into readings. It knows two layouts
+// by their headers: TeslaFi's export (a "Date" column, miles, local time)
+// and TeslaMate's positions table (a "date" column, kilometers, UTC).
+//
+// ponytail: brings in where the car was, its drives, battery, range and
+// temperatures. Charging sessions are not rebuilt from either layout.
+func csvReadings(in io.Reader) func() (reading, error) {
+	rows := csv.NewReader(in)
+	rows.FieldsPerRecord, rows.LazyQuotes, rows.ReuseRecord = -1, true, true
+	header, err := rows.Read()
+	col := map[string]int{}
+	for i, name := range header {
+		col[strings.TrimSpace(strings.TrimPrefix(name, "\ufeff"))] = i
+	}
+	_, teslafi := col["Date"]
+	_, teslamate := col["date"]
+	toMiles := 1.0
+	if teslamate {
+		toMiles = 1 / 1.609344
+	}
+	var queue []reading
+	last := map[string]string{}
+	return func() (reading, error) {
+		if err != nil || (!teslafi && !teslamate) || col["latitude"] == 0 && col["longitude"] == 0 {
+			return reading{}, errors.New("not a file this site knows: it takes its own backups, TeslaFi exports, and TeslaMate's positions table as CSV")
+		}
+		for len(queue) == 0 {
+			row, err := rows.Read()
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					return reading{}, io.EOF
+				}
+				return reading{}, errors.New("the CSV has a row that cannot be read")
+			}
+			get := func(name string) string {
+				if i, ok := col[name]; ok && i < len(row) {
+					if v := strings.TrimSpace(row[i]); v != "None" && v != "none" && v != "NULL" {
+						return v
+					}
+				}
+				return ""
+			}
+			var at time.Time
+			if teslafi {
+				at, err = time.ParseInLocation("2006-01-02 15:04:05", get("Date"), time.Local)
+			} else {
+				at, err = time.Parse("2006-01-02 15:04:05.999999", strings.TrimSuffix(get("date"), "+00"))
+			}
+			if err != nil {
+				continue
+			}
+			// A value is written only when it changes, as the car reports.
+			put := func(field, key, value string) {
+				if value != "" && last[field] != key {
+					last[field] = key
+					queue = append(queue, reading{at, field, json.RawMessage(value)})
+				}
+			}
+			number := func(field, raw string, scale float64) {
+				if v, err := strconv.ParseFloat(raw, 64); err == nil {
+					s := strconv.FormatFloat(v*scale, 'f', -1, 64)
+					put(field, s, s)
+				}
+			}
+			gear := "P"
+			if teslafi {
+				if g := get("shift_state"); g != "" {
+					gear = g
+				}
+			} else if get("drive_id") != "" {
+				gear = "D"
+			}
+			if last["Gear"] != gear {
+				// A drive starts and ends with a position of its own.
+				delete(last, "Location")
+			}
+			put("Gear", gear, `"ShiftState`+gear+`"`)
+			lat, errLat := strconv.ParseFloat(get("latitude"), 64)
+			lon, errLon := strconv.ParseFloat(get("longitude"), 64)
+			if errLat == nil && errLon == nil && (lat != 0 || lon != 0) {
+				where := fmt.Sprintf(`{"latitude":%v,"longitude":%v}`, lat, lon)
+				put("Location", where, where)
+			}
+			number("VehicleSpeed", get("speed"), toMiles)
+			number("Odometer", get("odometer"), toMiles)
+			number("BatteryLevel", get("battery_level"), 1)
+			number("InsideTemp", get("inside_temp"), 1)
+			number("OutsideTemp", get("outside_temp"), 1)
+			if teslafi {
+				number("RatedRange", get("battery_range"), 1)
+			} else {
+				number("RatedRange", get("rated_battery_range_km"), toMiles)
+			}
+		}
+		rd := queue[0]
+		queue = queue[1:]
+		return rd, nil
+	}
+}

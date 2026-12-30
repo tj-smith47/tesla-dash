@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS places (
 );
 ALTER TABLE places ADD COLUMN IF NOT EXISTS alert boolean NOT NULL DEFAULT false;
 ALTER TABLE places ADD COLUMN IF NOT EXISTS home boolean NOT NULL DEFAULT false;
+ALTER TABLE places ADD COLUMN IF NOT EXISTS price double precision;
 CREATE TABLE IF NOT EXISTS settings (
 	key   text PRIMARY KEY,
 	value text NOT NULL
@@ -175,6 +176,13 @@ func main() {
 	// Superchargers near the car with their free stalls, and charging and
 	// climate control, both through the sender.
 	mux.HandleFunc("GET /api/nearby", a.pass(http.MethodGet, "/nearby", 65*time.Second))
+	mux.HandleFunc("PUT /api/places/{id}/price", a.handlePlacePrice)
+	mux.HandleFunc("GET /api/setup", a.handleSetup)
+	mux.HandleFunc("GET /api/backup", a.handleBackup)
+	mux.HandleFunc("POST /api/backup", a.handleRestore)
+	mux.HandleFunc("GET /api/insights", a.handleInsights)
+	mux.HandleFunc("GET /api/prefs", a.handlePrefs)
+	mux.HandleFunc("PUT /api/prefs", a.handlePrefs)
 	mux.HandleFunc("POST /api/command", a.pass(http.MethodPost, "/command", 75*time.Second))
 	mux.HandleFunc("GET /api/plans", a.handleSavedPlans)
 	mux.HandleFunc("POST /api/plans", a.handleKeepPlan)
@@ -199,7 +207,7 @@ func main() {
 		}
 		w.Write([]byte("ok\n"))
 	})
-	srv := &http.Server{Addr: ":8080", Handler: http.NewCrossOriginProtection().Handler(mux), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":8080", Handler: (&login{password: os.Getenv("PASSWORD")}).guard(http.NewCrossOriginProtection().Handler(mux)), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -219,6 +227,31 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 	// The broker client delivers messages one at a time, in order, so the
 	// watcher needs no lock.
 	alertURL, watch := a.alertURL, &watcher{}
+	car := &carState{}
+	tell := func(al *alert) {
+		if al != nil && alertURL != "" && a.setting(ctx, al.key) {
+			go notify(ctx, alertURL, al.message)
+		}
+	}
+	// What the car last said, so alerts work from the start and not only
+	// after each value next changes. Nothing is announced from old readings.
+	if rows, err := db.Query(ctx, `SELECT DISTINCT ON (field) field, value, ts FROM readings WHERE field IN ('Gear', 'Locked', 'LocatedAtHome', 'DetailedChargeState', 'BatteryLevel', 'ChargeLimitSoc', 'SoftwareUpdateVersion') ORDER BY field, ts DESC`); err == nil {
+		for rows.Next() {
+			var field string
+			var value []byte
+			var at time.Time
+			if rows.Scan(&field, &value, &at) == nil {
+				car.reading(field, value, at)
+			}
+		}
+		rows.Close()
+	}
+	// Alerts that come due with time rather than with a reading.
+	go func() {
+		for range time.Tick(time.Minute) {
+			tell(car.due(time.Now()))
+		}
+	}()
 	var last []byte
 	// seen is when the last position arrived.
 	var seen time.Time
@@ -265,6 +298,7 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 				maps.cover(p.Lat, p.Lon)
 			}
 		}
+		tell(car.reading(field, m.Payload(), time.Now()))
 		// The car naming a destination, or dropping the one it had, is when
 		// one sent earlier may have been replaced.
 		if p, ok := parsePosition(m.Payload()); field == "DestinationLocation" && ok {
