@@ -8,8 +8,6 @@ sent to anyone else to be looked up.
 
 ![The Activity tab: a week of drives drawn on the map, with the trip list beside it](docs/screenshot.png)
 
-The screenshot uses made-up drives.
-
 The site takes its title from the name you gave the car, and shows the car's model and
 paint color as the car reports them. One site can hold several cars.
 
