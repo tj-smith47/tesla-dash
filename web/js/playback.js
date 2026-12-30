@@ -1,9 +1,10 @@
 import { $, ask, getJSON, json, page, reducedMotion, state } from "./core.js";
 import { efficiency, seconds, shown, title } from "./drives.js";
+import { t } from "./lang.js";
 import { bearing, car, drawLine, drawRoutes, fit, flag, map, placeCar } from "./map.js";
 import { T } from "./theme.js";
 import { el, sparkline } from "./ui.js";
-import { dayLabel, duration, fast, km, kwh, miles, percent, temperature, time } from "./units.js";
+import { dayLabel, duration, fast, kwh, miles, percent, temperature, time } from "./units.js";
 
 // One pass through any selection takes this long at 1×, whether it is a
 // single errand or a month.
@@ -71,11 +72,11 @@ async function showGraphs(d) {
   if (state.playSet[0] !== d || state.playSet.length !== 1) return;
   const t0 = new Date(d.start) / 1000, span = Math.max(1, seconds(d));
   const box = el(`<div class="graphs"></div>`);
-  for (const [field, label, unit, color, scale] of [["VehicleSpeed", "Speed", km() ? " km/h" : " mph", T.accent, km() ? 1.609344 : 1], ["BatteryLevel", "Battery", "%", T.live, 1]]) {
-    const pts = (series[field] || []).map(([t, v]) => [t, v * scale]);
+  for (const [field, label, format, color] of [["VehicleSpeed", t("drive.speed"), fast, T.accent], ["BatteryLevel", t("readings.battery"), percent, T.live]]) {
+    const pts = series[field] || [];
     if (pts.length < 2) continue;
-    const top = Math.max(...pts.map((p) => p[1]), 1), most = "up to " + Math.round(top) + unit;
-    box.append(el(`<div class="graph"></div>`, el(`<span class="mono dim"></span>`, label + " · " + most), sparkline(pts.map(([t, v]) => [(t - t0) / span, v / top]), color, label + " over the drive, " + most)));
+    const top = Math.max(...pts.map((p) => p[1]), 1), most = t("drive.upTo", { most: format(top) });
+    box.append(el(`<div class="graph"></div>`, el(`<span class="mono dim"></span>`, label + " · " + most), sparkline(pts.map(([at, v]) => [(at - t0) / span, v / top]), color, t("drive.graph", { label, most }))));
   }
   if (box.children.length) $("drive-stats").after(box);
 }
@@ -90,15 +91,15 @@ function showDriveStats(d) {
   $("labels").replaceChildren(...[...new Set(state.drives.map((x) => x.label).filter(Boolean))].map((l) => Object.assign(el(`<option></option>`), { value: l })));
   const hours = seconds(d) / 3600;
   const items = [
-    ["Distance", miles(d.meters)],
-    ["Time", duration(seconds(d))],
-    ["Average", hours ? fast(d.meters / 1609.344 / hours) : ""],
-    ["Top speed", d.maxSpeed != null ? fast(d.maxSpeed) : ""],
-    ["Energy", d.energyUsed ? kwh(d.energyUsed) : ""],
-    ["Efficiency", efficiency([d])],
-    ["Battery", d.batteryStart != null && d.batteryEnd != null ? percent(d.batteryStart) + " → " + percent(d.batteryEnd) : ""],
-    ["Outside", d.outsideTemp != null ? temperature(d.outsideTemp) : ""],
-    ["Self-driven", d.selfDrivenMeters ? percent((d.selfDrivenMeters / d.meters) * 100) : ""],
+    [t("drive.distance"), miles(d.meters)],
+    [t("drive.time"), duration(seconds(d))],
+    [t("drive.average"), hours ? fast(d.meters / 1609.344 / hours) : ""],
+    [t("drive.topSpeed"), d.maxSpeed != null ? fast(d.maxSpeed) : ""],
+    [t("drive.energy"), d.energyUsed ? kwh(d.energyUsed) : ""],
+    [t("drive.efficiency"), efficiency([d])],
+    [t("readings.battery"), d.batteryStart != null && d.batteryEnd != null ? percent(d.batteryStart) + " → " + percent(d.batteryEnd) : ""],
+    [t("readings.outside"), d.outsideTemp != null ? temperature(d.outsideTemp) : ""],
+    [t("drive.selfDriven"), d.selfDrivenMeters ? percent((d.selfDrivenMeters / d.meters) * 100) : ""],
   ].filter(([, v]) => v);
   box.replaceChildren(...items.map(([label, value]) => el(`<span></span>`, el(`<span class="mono dim"></span>`, label), el(`<span></span>`, value))));
 }
@@ -109,11 +110,11 @@ $("label").addEventListener("change", async () => {
   try {
     await ask("api/labels", json("POST", { start: d.start, label }));
   } catch (err) {
-    $("label-status").textContent = "Could not save";
+    $("label-status").textContent = t("common.saveFailed");
     return;
   }
   d.label = label;
-  $("label-status").textContent = label ? "Saved" : "Removed";
+  $("label-status").textContent = label ? t("common.saved") : t("label.removed");
   if (state.tab === "activity") { page.render(); markLegs(); }
 });
 
@@ -168,7 +169,7 @@ function seek(pos) {
   const when = new Date(at.clock * 1000);
   const arrived = state.pos >= d.endAt;
   $("now-time").textContent = dayLabel(when) + " · " + time(when);
-  $("now-label").textContent = (arrived ? "Arrived · " : "Driving to · ") + title(d.to);
+  $("now-label").textContent = (arrived ? t("player.arrived") : t("player.drivingTo")) + " · " + title(d.to);
   $("scrub").setAttribute("aria-valuetext", $("now-time").textContent + ", " + $("now-label").textContent);
 
   if (at.bearing !== null) lastBearing = at.bearing;
@@ -207,7 +208,7 @@ function play() {
   // Close enough to read street names, without losing the shape of the trip.
   map.easeTo({ center: [at.lon, at.lat], zoom: Math.max(map.getZoom(), 13), duration: reducedMotion ? 0 : 600 });
   $("play-icon").innerHTML = PAUSE_ICON;
-  $("play").setAttribute("aria-label", "Pause");
+  $("play").setAttribute("aria-label", t("player.pause"));
   lastTick = performance.now();
   // The camera move above must finish before following starts, or the two
   // fight over the centre.
@@ -218,16 +219,18 @@ function pause() {
   state.playing = false;
   cancelAnimationFrame(frame);
   $("play-icon").innerHTML = PLAY_ICON;
-  $("play").setAttribute("aria-label", "Play");
+  $("play").setAttribute("aria-label", t("common.play"));
 }
 export function togglePlay() { if (state.playing) pause(); else play(); }
 
 $("play").addEventListener("click", togglePlay);
 $("scrub").addEventListener("input", (e) => seek((e.target.value / 1000) * state.total));
-$("speed").addEventListener("click", () => {
-  state.speed = SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length];
+function setSpeed(speed) {
+  state.speed = speed;
   $("speed").textContent = (state.speed === 0.5 ? "½" : state.speed) + "×";
-  $("speed").setAttribute("aria-label", "Playback speed, " + state.speed + " times");
-});
+  $("speed").setAttribute("aria-label", t("player.speed", { speed: state.speed }));
+}
+setSpeed(1);
+$("speed").addEventListener("click", () => setSpeed(SPEEDS[(SPEEDS.indexOf(state.speed) + 1) % SPEEDS.length]));
 // Dragging the map during playback is the user taking the camera back.
 map.on("dragstart", () => { state.follow = false; });

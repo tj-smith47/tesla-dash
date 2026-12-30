@@ -1,3 +1,5 @@
+import { t } from "./lang.js";
+
 // The component kit. Each function builds one kind of control and returns its
 // node, so a control looks and behaves the same wherever it is used.
 
@@ -121,7 +123,7 @@ export function selectRow(label, options, value, onChange, id) {
 export function inputRow(label, attrs, onChange) {
   const input = Object.assign(el(`<input>`), attrs);
   input.addEventListener("change", () => onChange(input.value.trim()).then(() => input.setCustomValidity(""), () => {
-    input.setCustomValidity("Not a valid value");
+    input.setCustomValidity(t("common.invalid"));
     input.reportValidity();
   }));
   return pick(label, input);
@@ -130,17 +132,17 @@ export function inputRow(label, attrs, onChange) {
 export function fieldLabel(text, id) { return el(`<label class="mono dim"${id ? ` for="${id}"` : ""}></label>`, text); }
 
 // A range input with its ends marked, the chosen value and a Set button, under
-// its label.
-export function sliderRow(label, { id, min, max, step = 1, value, unit }, onSet) {
+// its label. format turns a number into the text shown for it.
+export function sliderRow(label, { id, min, max, step = 1, value, format }, onSet) {
   const input = el(`<input type="range" min="${min}" max="${max}" step="${step}">`), shown = el(`<b></b>`);
   if (id) input.id = id; else input.setAttribute("aria-label", label);
   input.value = value;
-  const show = () => { shown.textContent = input.value + unit; };
+  const show = () => { shown.textContent = format(+input.value); };
   show();
   input.addEventListener("input", show);
-  const ends = el(`<span class="ends mono dim"></span>`, el(`<span></span>`, min + unit), el(`<span></span>`, max + unit));
+  const ends = el(`<span class="ends mono dim"></span>`, el(`<span></span>`, format(min)), el(`<span></span>`, format(max)));
   const box = document.createDocumentFragment();
-  box.append(fieldLabel(label, id), el(`<div class="limit-row"></div>`, el(`<span class="slider"></span>`, input, ends), shown, chip("Set", () => onSet(+input.value), "primary")));
+  box.append(fieldLabel(label, id), el(`<div class="limit-row"></div>`, el(`<span class="slider"></span>`, input, ends), shown, chip(t("common.set"), () => onSet(+input.value), "primary")));
   return box;
 }
 

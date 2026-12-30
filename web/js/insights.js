@@ -1,20 +1,21 @@
 import { $, getJSON, state, sum } from "./core.js";
+import { t } from "./lang.js";
 import { openPlace } from "./place.js";
 import { T } from "./theme.js";
 import { el, empty, heading, row, sparkline, stat, stats } from "./ui.js";
-import { date, dayLabel, dayTime, far, fast, kwh, perDistance, roadMiles, temperature, time } from "./units.js";
+import { date, dayLabel, dayTime, dayWords, far, fast, figure, kwh, percent, perDistance, roadMiles, temperature, time } from "./units.js";
 
 // What the history says about the car: the battery's size over time, energy
 // use by weather and speed, how it spent the week, what sentry saw.
 export async function renderInsights() {
-  $("count").textContent = "Insights";
-  $("totals").textContent = "Loading";
+  $("count").textContent = t("tabs.insights");
+  $("totals").textContent = t("common.loading");
   let d;
-  try { d = await getJSON("api/insights"); } catch (err) { $("totals").textContent = "Could not load"; return; }
+  try { d = await getJSON("api/insights"); } catch (err) { $("totals").textContent = t("common.loadFailed"); return; }
   if (state.tab !== "insights") return;
-  $("totals").textContent = "From everything recorded";
+  $("totals").textContent = t("insights.from");
   $("list").replaceChildren(...health(d.health), ...energy(d), ...week(d.states), ...sentry(d.sentry),
-    ...list("Software versions", d.versions.map((v) => row(v.version, "since " + dayLabel(v.since))), "The car has not reported its version yet."));
+    ...list(t("insights.versions"), d.versions.map((v) => row(v.version, t("insights.since", { when: dayWords(v.since) }))), t("insights.noVersions")));
 }
 
 // A heading over its rows, or over a line saying why there are none.
@@ -22,26 +23,26 @@ function list(title, rows, none) { return [heading(title), ...(rows.length ? row
 
 function health(all) {
   const days = all.filter((h) => h.range != null || h.capacity != null), first = days[0], last = days[days.length - 1];
-  const change = (k) => (first[k] && last[k] && days.length > 1 ? (last[k] >= first[k] ? "+" : "") + ((last[k] / first[k] - 1) * 100).toFixed(1) + "% since " + date(first.day + "T12:00") : "");
+  const change = (k) => (first[k] && last[k] && days.length > 1 ? (last[k] >= first[k] ? "+" : "") + percent((last[k] / first[k] - 1) * 100, true) + " " + t("insights.since", { when: date(first.day + "T12:00") }) : "");
   const out = [];
   if (days.length) {
     const grid = stats();
-    if (last.range != null) grid.append(stat("Full charge", far(last.range), change("range")));
-    if (last.capacity != null) grid.append(stat("Pack holds", kwh(last.capacity), change("capacity")));
+    if (last.range != null) grid.append(stat(t("insights.fullCharge"), far(last.range), change("range")));
+    if (last.capacity != null) grid.append(stat(t("insights.capacity"), kwh(last.capacity), change("capacity")));
     const ranges = days.map((h) => h.range).filter((v) => v != null);
     if (ranges.length > 2) {
       const lo = Math.min(...ranges), hi = Math.max(...ranges), span = Math.max(hi - lo, 1);
-      const line = sparkline(ranges.map((v, i) => [i / (ranges.length - 1), (v - lo) / span]), T.accent, "Range at a full charge from " + far(ranges[0]) + " to " + far(last.range));
-      grid.append(el(`<div class="stat wide"><span class="mono dim">Full charge, day by day</span></div>`, line, el(`<span class="dim"></span>`, far(lo) + " to " + far(hi))));
+      const line = sparkline(ranges.map((v, i) => [i / (ranges.length - 1), (v - lo) / span]), T.accent, t("insights.rangeGraph", { first: far(ranges[0]), last: far(ranges[ranges.length - 1]) }));
+      grid.append(el(`<div class="stat wide"></div>`, el(`<span class="mono dim"></span>`, t("insights.byDay")), line, el(`<span class="dim"></span>`, far(lo) + " – " + far(hi))));
     }
     out.push(grid);
-    if (days.length < 14) out.push(empty("An estimate from the range and energy the car reports. It steadies after a few weeks of readings."));
+    if (days.length < 14) out.push(empty(t("insights.estimate")));
   }
-  return list("Battery health", out, "Shows once the car has reported its range above a half charge.");
+  return list(t("insights.health"), out, t("insights.noHealth"));
 }
 
 function energy({ byTemp, bySpeed }) {
-  if (!byTemp.length && !bySpeed.length) return list("Energy use", [], "Shows after a few drives of two miles or more.");
+  if (!byTemp.length && !bySpeed.length) return list(t("insights.energy"), [], t("insights.noEnergy", { distance: roadMiles(2) }));
   const bars = (title, rows, label) => {
     if (!rows.length) return [];
     const top = Math.max(...rows.map((r) => r.kWh / r.miles));
@@ -52,38 +53,39 @@ function energy({ byTemp, bySpeed }) {
       el(`<span class="mono dim"></span>`, roadMiles(r.miles)))))];
   };
   return [
-    ...bars("Energy use by temperature outside", byTemp, (c) => temperature(c).replace(/°.$/, "") + "–" + temperature(c + 5)),
-    ...bars("Energy use by average speed", bySpeed, (mph) => fast(mph).split(" ")[0] + "–" + fast(mph + 10)),
+    ...bars(t("insights.byTemperature"), byTemp, (c) => temperature(c).replace(/°.$/, "") + "–" + temperature(c + 5)),
+    ...bars(t("insights.bySpeed"), bySpeed, (mph) => fast(mph).split(" ")[0] + "–" + fast(mph + 10)),
   ];
 }
 
 function week(states) {
+  const names = { driving: t("now.driving"), charging: t("charge.charging"), awake: t("insights.awake"), asleep: t("insights.asleep") };
   const length = (s) => new Date(s.to) - new Date(s.from), out = [];
   if (sum(states, length)) {
     const strip = el(`<div class="strip" role="img"></div>`, ...states.map((s) => {
       const part = el(`<i class="${s.state}"></i>`);
       part.style.flexGrow = length(s);
-      part.title = s.state + " " + dayTime(s.from) + " – " + time(s.to);
+      part.title = (names[s.state] || s.state) + " " + dayTime(s.from) + " – " + time(s.to);
       return part;
     }));
     const legend = el(`<div class="legend mono"></div>`);
-    for (const [k, name] of Object.entries({ driving: "Driving", charging: "Charging", awake: "Awake", asleep: "Asleep" })) {
+    for (const [k, name] of Object.entries(names)) {
       const hours = sum(states.filter((s) => s.state === k), length) / 3600000;
-      if (hours) legend.append(el(`<span><i class="${k}"></i></span>`, el(`<span></span>`, name + " " + (hours < 10 ? hours.toFixed(1) : Math.round(hours)) + " h")));
+      if (hours) legend.append(el(`<span><i class="${k}"></i></span>`, el(`<span></span>`, name + " " + t("duration.onlyHours", { h: figure(hours) }))));
     }
     strip.setAttribute("aria-label", legend.textContent);
-    out.push(strip, legend, empty("Asleep is a guess: the car is taken to be asleep when it reports nothing for 20 minutes."));
+    out.push(strip, legend, empty(t("insights.asleepNote")));
   }
-  return list("The last seven days", out, "Nothing recorded yet.");
+  return list(t("insights.week"), out, t("insights.nothing"));
 }
 
 function sentry(events) {
-  return list("Sentry events", events.map((e) => {
-    const line = row(e.kind === "alarm" ? "Alarm went off" : "Noticed something nearby", dayTime(e.at) + (e.place ? " · " + e.place : ""));
+  return list(t("insights.sentry"), events.map((e) => {
+    const line = row(e.kind === "alarm" ? t("insights.alarm") : t("insights.noticed"), dayLabel(e.at) + " " + time(e.at) + (e.place ? " · " + e.place : ""));
     if (!e.lat) return line;
     line.classList.add("link");
     line.tabIndex = 0;
     line.addEventListener("click", () => openPlace({ name: e.place || "", address: "", lat: e.lat, lon: e.lon, saved: false }));
     return line;
-  }), "Nothing seen. Whatever Sentry notices is listed here from now on.");
+  }), t("insights.noSentry"));
 }

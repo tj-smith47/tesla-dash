@@ -1,10 +1,11 @@
 import { $, ask, getJSON, json, page, reason, SHARED, state } from "./core.js";
 import { offerClimate } from "./command.js";
 import { title } from "./drives.js";
+import { t } from "./lang.js";
 import { drop, flyTo, map, padding, ring } from "./map.js";
 import { closePlayer } from "./playback.js";
 import { el, empty, say } from "./ui.js";
-import { dayLabel, dots, duration, money, plural, time } from "./units.js";
+import { dayLabel, dots, duration, money, time } from "./units.js";
 
 export async function openPlace(spot) {
   // A shared view has no place pages: it only moves the map.
@@ -20,7 +21,7 @@ export async function openPlace(spot) {
   renderPlace();
   ring.setLngLat([spot.lon, spot.lat]).addTo(map);
   flyTo(spot, 14, { padding: padding() });
-  $("visits").replaceChildren(empty("Loading visits"));
+  $("visits").replaceChildren(empty(t("place.loadingVisits")));
   const at = new URLSearchParams({ lat: spot.lat, lon: spot.lon });
   const current = () => state.place?.lat === spot.lat && state.place?.lon === spot.lon;
   // What the feed calls a spot may be the car's navigation name; only the
@@ -35,7 +36,7 @@ export async function openPlace(spot) {
     const visits = await getJSON("api/visits?" + at);
     if (current()) renderVisits(visits);
   } catch (err) {
-    $("visits").replaceChildren(empty("Could not load visits."));
+    $("visits").replaceChildren(empty(t("place.visitsFailed")));
   }
 }
 
@@ -54,32 +55,32 @@ function renderPlace() {
   }
   // The address comes from public data, so only a web link is followed.
   if (/^https?:\/\//i.test(p.website || "")) {
-    const a = el(`<a target="_blank" rel="noopener noreferrer">Website</a>`);
+    const a = el(`<a target="_blank" rel="noopener noreferrer"></a>`, t("place.website"));
     a.href = p.website;
     contact.append(a);
   }
   contact.hidden = !contact.childNodes.length;
-  $("name-place").textContent = p.saved ? "Rename" : "Name this place";
+  $("name-place").textContent = p.saved ? t("place.rename") : t("place.name");
   // Alerts hang on a saved place, so an unnamed spot has to be named first.
   $("alert").hidden = !p.saved;
   $("alert").setAttribute("aria-pressed", !!p.alert);
-  $("alert").textContent = p.alert ? "Alerts on" : "Alerts off";
-  $("alert").title = "Notify me when the car arrives here or leaves";
+  $("alert").textContent = p.alert ? t("place.alertsOn") : t("place.alertsOff");
+  $("alert").title = t("place.alertsHint");
   $("home").hidden = $("forget").hidden = $("price-row").hidden = !p.saved;
   $("place-price").value = (state.places.find((x) => x.id === p.id) || {}).price ?? "";
   $("home").setAttribute("aria-pressed", !!p.home);
-  $("home").textContent = p.home ? "Home" : "Set as home";
-  $("home").title = "Trips are counted from home to home";
-  $("forget").title = "Remove this saved place";
+  $("home").textContent = p.home ? t("place.home") : t("place.setHome");
+  $("home").title = t("place.homeHint");
+  $("forget").title = t("place.forgetHint");
 }
 
 function renderVisits(visits) {
-  $("visits-title").textContent = visits.length ? plural(visits.length, "visit") : "Visits";
-  if (!visits.length) return $("visits").replaceChildren(empty("The car has not been here since recording began."));
+  $("visits-title").textContent = visits.length ? t("count.visits", { n: visits.length }) : t("place.visits");
+  if (!visits.length) return $("visits").replaceChildren(empty(t("place.noVisits")));
   $("visits").replaceChildren(...visits.map((v) => {
     const a = v.arrive, l = v.leave;
-    const when = a && l ? time(a) + " – " + time(l) + " · " + duration((new Date(l) - new Date(a)) / 1000) : a ? "arrived " + time(a) + ", still here" : "left " + time(l);
-    return el(`<div class="visit"></div>`, el(`<b></b>`, dayLabel(a || l) + " · " + when), el(`<span></span>`, dots(v.from && "from " + title(v.from), v.to && "then to " + title(v.to))));
+    const when = a && l ? time(a) + " – " + time(l) + " · " + duration((new Date(l) - new Date(a)) / 1000) : a ? t("place.stillHere", { time: time(a) }) : t("place.left", { time: time(l) });
+    return el(`<div class="visit"></div>`, el(`<b></b>`, dayLabel(a || l) + " · " + when), el(`<span></span>`, dots(v.from && t("place.from", { place: title(v.from) }), v.to && t("place.thenTo", { place: title(v.to) }))));
   }));
 }
 
@@ -118,7 +119,7 @@ function askName(name) {
 $("name-here").addEventListener("click", async () => {
   const now = state.now;
   await openPlace({ name: "", address: now.address, lat: now.lat, lon: now.lon, saved: false });
-  askName(now.suggest === "Work" ? "Work" : "");
+  askName(now.suggest === "Work" ? now.name : "");
 });
 $("name-place").addEventListener("click", () => {
   askName(state.place.name || "");
@@ -131,7 +132,7 @@ $("name-form").addEventListener("submit", async (e) => {
   try {
     await savePlace({ name });
   } catch (err) {
-    $("place-input").setCustomValidity("Could not save");
+    $("place-input").setCustomValidity(t("common.saveFailed"));
     return $("place-input").reportValidity();
   }
   state.place.saved = true;
@@ -142,17 +143,17 @@ $("name-form").addEventListener("submit", async (e) => {
   page.refreshNow();
 });
 $("home").addEventListener("click", async () => {
-  try { await savePlace({ home: !state.place.home }); } catch (err) { return say($("send-status"), "Could not change home", true); }
+  try { await savePlace({ home: !state.place.home }); } catch (err) { return say($("send-status"), t("place.homeFailed"), true); }
   renderPlace();
   page.load(true);
 });
 $("alert").addEventListener("click", async () => {
-  try { await savePlace({ alert: !state.place.alert }); } catch (err) { return say($("send-status"), "Could not change alerts", true); }
+  try { await savePlace({ alert: !state.place.alert }); } catch (err) { return say($("send-status"), t("place.alertsFailed"), true); }
   renderPlace();
 });
 $("forget").addEventListener("click", async () => {
   const p = state.place;
-  try { await ask("api/places/" + p.id, { method: "DELETE" }); } catch (err) { return say($("send-status"), "Could not remove the place", true); }
+  try { await ask("api/places/" + p.id, { method: "DELETE" }); } catch (err) { return say($("send-status"), t("place.forgetFailed"), true); }
   Object.assign(p, { name: "", saved: false, alert: false, home: false, id: 0 });
   renderPlace();
   refreshPlaces().catch(() => {});
@@ -165,10 +166,10 @@ $("place-price").addEventListener("change", async () => {
   if (!p || !p.id) return;
   try {
     await getJSON("api/places/" + p.id + "/price", json("PUT", { price: v === "" ? null : +v }));
-    say(status, v === "" ? "Charging here uses the everyday price" : "Charging here costs " + money(+v) + " a kWh");
+    say(status, v === "" ? t("place.usesEveryday") : t("place.costs", { price: money(+v) }));
     await refreshPlaces();
   } catch (err) {
-    say(status, "Could not save the price", true);
+    say(status, t("place.priceFailed"), true);
   }
 });
 
@@ -178,10 +179,10 @@ export function streetAddress(p) { return /^\d/.test(p.address || "") ? p.addres
 $("send").addEventListener("click", async () => {
   const p = state.place, status = $("send-status");
   $("send").disabled = true;
-  say(status, "Sending to the car");
+  say(status, t("common.sending"));
   try {
     await ask("api/send", json("POST", { lat: p.lat, lon: p.lon, address: streetAddress(p) }));
-    say(status, "Sent. It will show on the car's screen.");
+    say(status, t("place.sent"));
     offerClimate(status, status.textContent);
   } catch (err) {
     say(status, reason(err), true);

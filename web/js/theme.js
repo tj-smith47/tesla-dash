@@ -1,3 +1,4 @@
+import { t } from "./lang.js";
 import { el } from "./ui.js";
 
 // A theme is ten colors. The page, the map and the lines drawn on it all
@@ -8,14 +9,14 @@ import { el } from "./ui.js";
 //   accent buttons, routes, focus      live  the car's own and live things
 //   ink    words on an accent button   warn  cautions
 export const THEMES = {
-  midnight: { name: "Midnight", bg: "#070d18", panel: "#0b1422", row: "#12233a", line: "#1d3350", text: "#e6f0fb", dim: "#8fa6c2", accent: "#4da3ff", live: "#5ff2e0", ink: "#041020", warn: "#ffb454" },
-  graphite: { name: "Graphite", bg: "#0e0f11", panel: "#16181b", row: "#202327", line: "#30343a", text: "#eceef1", dim: "#9aa1ab", accent: "#d7dce3", live: "#7fe0c3", ink: "#0e0f11", warn: "#ffb454" },
-  ember: { name: "Ember", bg: "#120b09", panel: "#1b110e", row: "#2a1a15", line: "#43291f", text: "#f7ebe4", dim: "#bd9d8d", accent: "#ff7a45", live: "#ffd166", ink: "#1a0a04", warn: "#ffd166" },
-  forest: { name: "Forest", bg: "#08120d", panel: "#0d1a13", row: "#15291e", line: "#22412f", text: "#e6f5ec", dim: "#8fb39f", accent: "#4fd18b", live: "#b6f09c", ink: "#04140b", warn: "#ffb454" },
-  daylight: { name: "Daylight", light: true, bg: "#eef2f6", panel: "#ffffff", row: "#f1f5f9", line: "#cfd8e3", text: "#0f1b2a", dim: "#536579", accent: "#1f6feb", live: "#0a9e8a", ink: "#ffffff", warn: "#a15c00" },
+  midnight: { name: t("theme.midnight"), bg: "#070d18", panel: "#0b1422", row: "#12233a", line: "#1d3350", text: "#e6f0fb", dim: "#8fa6c2", accent: "#4da3ff", live: "#5ff2e0", ink: "#041020", warn: "#ffb454" },
+  graphite: { name: t("theme.graphite"), bg: "#0e0f11", panel: "#16181b", row: "#202327", line: "#30343a", text: "#eceef1", dim: "#9aa1ab", accent: "#d7dce3", live: "#7fe0c3", ink: "#0e0f11", warn: "#ffb454" },
+  ember: { name: t("theme.ember"), bg: "#120b09", panel: "#1b110e", row: "#2a1a15", line: "#43291f", text: "#f7ebe4", dim: "#bd9d8d", accent: "#ff7a45", live: "#ffd166", ink: "#1a0a04", warn: "#ffd166" },
+  forest: { name: t("theme.forest"), bg: "#08120d", panel: "#0d1a13", row: "#15291e", line: "#22412f", text: "#e6f5ec", dim: "#8fb39f", accent: "#4fd18b", live: "#b6f09c", ink: "#04140b", warn: "#ffb454" },
+  daylight: { name: t("theme.daylight"), light: true, bg: "#eef2f6", panel: "#ffffff", row: "#f1f5f9", line: "#cfd8e3", text: "#0f1b2a", dim: "#536579", accent: "#1f6feb", live: "#0a9e8a", ink: "#ffffff", warn: "#a15c00" },
 };
 const luminance = (hex) => [0, 1, 2].reduce((s, i) => s + parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) * [0.2126, 0.7152, 0.0722][i], 0) / 255;
-export function customTheme(colors) { return { ...colors, name: "Custom", light: luminance(colors.bg) > 0.5 }; }
+export function customTheme(colors) { return { ...colors, name: t("theme.custom"), light: luminance(colors.bg) > 0.5 }; }
 // The owner's own colors, kept on the device so the first paint has them.
 try {
   const c = JSON.parse(localStorage.getItem("theme.custom") || "null");
@@ -72,13 +73,13 @@ export function flavor() {
 
 // One button per theme, each showing its background and accent.
 export function swatches(checked, onPick) {
-  return Object.entries(THEMES).map(([key, t]) => {
+  return Object.entries(THEMES).map(([key, theme]) => {
     const b = el(`<button class="swatch" role="radio"></button>`);
-    b.title = t.name;
-    b.setAttribute("aria-label", t.name + " theme");
+    b.title = theme.name;
+    b.setAttribute("aria-label", t("theme.named", { name: theme.name }));
     b.setAttribute("aria-checked", key === checked);
-    b.style.background = `linear-gradient(135deg, ${t.bg} 50%, ${t.accent} 50%)`;
-    b.addEventListener("click", () => onPick(key, t));
+    b.style.background = `linear-gradient(135deg, ${theme.bg} 50%, ${theme.accent} 50%)`;
+    b.addEventListener("click", () => onPick(key, theme));
     return b;
   });
 }

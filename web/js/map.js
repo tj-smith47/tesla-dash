@@ -1,11 +1,13 @@
 import { $, BASE, NEAR_METERS, SHARED, page, phone, reducedMotion, state } from "./core.js";
 import { apart, title } from "./drives.js";
+import { lang, t } from "./lang.js";
 import { T, flavor } from "./theme.js";
 import { el } from "./ui.js";
 
 export const map = new maplibregl.Map({
   container: "map",
   attributionControl: { compact: true },
+  locale: { "Map.Title": t("map.label"), "Marker.Title": t("map.marker"), "AttributionControl.ToggleAttribution": t("map.attribution") },
   dragRotate: false,
   pitchWithRotate: false,
   center: [-98, 39],
@@ -25,7 +27,7 @@ export const map = new maplibregl.Map({
     },
     // Shops and other points of interest are left out: the page is about the
     // car's own stops, and their icons would compete with the stop markers.
-    layers: basemaps.layers("protomaps", flavor(), { lang: "en" }).filter((l) => !l.id.startsWith("pois")),
+    layers: basemaps.layers("protomaps", flavor(), { lang }).filter((l) => !l.id.startsWith("pois")),
   },
 });
 map.touchZoomRotate.disableRotation();

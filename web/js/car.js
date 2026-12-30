@@ -1,7 +1,8 @@
 import { $, getJSON, state } from "./core.js";
 import { command, commandSwitch } from "./command.js";
+import { t } from "./lang.js";
 import { chip, chipRow, el, fieldLabel, more, pick, segments, sliderRow, stat, stats, statusLine, switchRow } from "./ui.js";
-import { U, dayTime, dots, far, percent, pressure, temperature } from "./units.js";
+import { U, dayTime, dots, duration, far, percent, pressure, temperature } from "./units.js";
 import { number } from "./vitals.js";
 
 const control = (...nodes) => el(`<div class="charge-control"></div>`, ...nodes);
@@ -14,23 +15,23 @@ function climateControl() {
   const running = (key) => r[key] && r[key] !== key + "StateOff";
   // The target is kept in Celsius, as the car takes it, in half degrees.
   const metric = U.temperature === "C", target = state.cabinTarget;
-  const scale = metric ? { min: 15, max: 28, step: 0.5, value: target ?? 21, unit: "°C" } : { min: 60, max: 82, value: target == null ? 70 : Math.round(target * 9 / 5 + 32), unit: "°F" };
-  const cabin = sliderRow("Cabin temperature", { id: "cabin-temp", ...scale }, async (v) => {
+  const scale = metric ? { min: 15, max: 28, step: 0.5, value: target ?? 21, format: temperature } : { min: 60, max: 82, value: target == null ? 70 : Math.round(target * 9 / 5 + 32), format: (f) => temperature((f - 32) * 5 / 9) };
+  const cabin = sliderRow(t("climate.temperature"), { id: "cabin-temp", ...scale }, async (v) => {
     const celsius = metric ? v : Math.round((v - 32) * 5 / 9 * 2) / 2;
-    if (await command(status, { action: "temp", celsius }, "Temperature set to " + v + scale.unit)) state.cabinTarget = celsius;
+    if (await command(status, { action: "temp", celsius }, t("climate.temperatureSet", { value: scale.format(v) }))) state.cabinTarget = celsius;
   });
-  const keep = pick("Keep climate on after leaving", segments([[0, "Off"], [1, "Keep"], [2, "Dog"], [3, "Camp"]],
+  const keep = pick(t("keep.title"), segments([[0, t("common.off")], [1, t("keep.keep")], [2, t("keep.dog")], [3, t("keep.camp")]],
     { ClimateKeeperModeStateOff: 0, ClimateKeeperModeStateOn: 1, ClimateKeeperModeStateDog: 2, ClimateKeeperModeStateParty: 3 }[r.ClimateKeeperMode],
-    (level, name) => command(status, { action: "keep", level }, "Keep climate on after leaving: " + name)));
+    (level, name) => command(status, { action: "keep", level }, t("keep.set", { mode: name }))));
   keep.classList.add("stack");
   const box = control(
     cabin,
-    toggle("Climate", state.climateOn, (on) => ({ action: on ? "climate_on" : "climate_off" })),
-    more("Seats and cabin",
+    toggle(t("climate.title"), state.climateOn, (on) => ({ action: on ? "climate_on" : "climate_off" })),
+    more(t("climate.more"),
       seatControl(r, status),
-      toggle("Steering wheel heat", number(r, "HvacSteeringWheelHeatLevel") > 0, (on) => ({ action: "wheel_heat", on })),
-      toggle("Defrost", running("DefrostMode"), (on) => ({ action: "defrost", on })),
-      toggle("Cabin overheat protection", running("CabinOverheatProtectionMode"), (on) => ({ action: "overheat", on })),
+      toggle(t("climate.wheel"), number(r, "HvacSteeringWheelHeatLevel") > 0, (on) => ({ action: "wheel_heat", on })),
+      toggle(t("climate.defrost"), running("DefrostMode"), (on) => ({ action: "defrost", on })),
+      toggle(t("climate.overheat"), running("CabinOverheatProtectionMode"), (on) => ({ action: "overheat", on })),
       keep),
     status);
   box.classList.add("needs-commands");
@@ -43,20 +44,21 @@ function climateControl() {
 function seatControl(r, status) {
   const level = (k) => number(r, k) || 0;
   const seats = [
-    { id: 0, name: "Driver", heat: "SeatHeaterLeft", cool: "ClimateSeatCoolingFrontLeft", front: true },
-    { id: 1, name: "Passenger", heat: "SeatHeaterRight", cool: "ClimateSeatCoolingFrontRight", front: true },
-    { id: 2, name: "Rear left", heat: "SeatHeaterRearLeft" },
-    { id: 4, name: "Rear middle", heat: "SeatHeaterRearCenter" },
-    { id: 5, name: "Rear right", heat: "SeatHeaterRearRight" },
+    { id: 0, name: t("seat.driver"), heat: "SeatHeaterLeft", cool: "ClimateSeatCoolingFrontLeft", front: true },
+    { id: 1, name: t("seat.passenger"), heat: "SeatHeaterRight", cool: "ClimateSeatCoolingFrontRight", front: true },
+    { id: 2, name: t("seat.rearLeft"), heat: "SeatHeaterRearLeft" },
+    { id: 4, name: t("seat.rearMiddle"), heat: "SeatHeaterRearCenter" },
+    { id: 5, name: t("seat.rearRight"), heat: "SeatHeaterRearRight" },
   ];
   for (const s of seats) {
     s.mode = level(s.heat) ? "heat" : s.cool && level(s.cool) ? "cool" : "off";
     s.level = level(s.heat) || (s.cool && level(s.cool)) || 2;
   }
-  const strength = ["", "Low", "Med", "High"];
-  const says = (s) => ({ off: "Off", auto: "Auto", heat: "Heat · " + strength[s.level], cool: "Cool · " + strength[s.level] }[s.mode]);
-  const cabin = el(`<div class="seats"><div class="seat-grid" role="radiogroup" aria-label="Seat"></div><div class="seat-edit"></div></div>`);
+  const strength = ["", t("seat.low"), t("seat.medium"), t("seat.high")];
+  const says = (s) => ({ off: t("common.off"), auto: t("seat.auto"), heat: t("seat.heat") + " · " + strength[s.level], cool: t("seat.cool") + " · " + strength[s.level] }[s.mode]);
+  const cabin = el(`<div class="seats"><div class="seat-grid" role="radiogroup"></div><div class="seat-edit"></div></div>`);
   const [grid, edit] = cabin.children;
+  grid.setAttribute("aria-label", t("seat.title"));
   let picked = seats[0];
   const sent = (mode, seat, lvl) => (mode === "auto" ? { action: "seat_auto", seat, on: !!lvl } : { action: "seat_" + mode, seat, level: lvl });
   // Whatever the seat is doing now is switched off before the new setting,
@@ -65,7 +67,7 @@ function seatControl(r, status) {
     const sends = [];
     if (s.mode !== "off" && s.mode !== mode) sends.push(sent(s.mode, s.id, 0));
     if (mode !== "off") sends.push(sent(mode, s.id, lvl));
-    for (const body of sends) if (!(await command(status, body, s.name + " seat: " + says({ mode, level: lvl })))) return;
+    for (const body of sends) if (!(await command(status, body, t("seat.set", { seat: s.name, setting: says({ mode, level: lvl }) })))) return;
     s.mode = mode;
     s.level = lvl;
     draw();
@@ -76,8 +78,8 @@ function seatControl(r, status) {
       b.addEventListener("click", () => { picked = s; draw(); });
       return b;
     }));
-    const modes = segments([["off", "Off"], ["heat", "Heat"], ...(picked.front ? [["cool", "Cool"], ["auto", "Auto"]] : [])], picked.mode, (mode) => apply(picked, mode, picked.level), picked.name + " seat");
-    const levels = segments([1, 2, 3].map((n) => [n, strength[n]]), picked.level, (n) => apply(picked, picked.mode, n), "Strength");
+    const modes = segments([["off", t("common.off")], ["heat", t("seat.heat")], ...(picked.front ? [["cool", t("seat.cool")], ["auto", t("seat.auto")]] : [])], picked.mode, (mode) => apply(picked, mode, picked.level), t("seat.label", { seat: picked.name }));
+    const levels = segments([1, 2, 3].map((n) => [n, strength[n]]), picked.level, (n) => apply(picked, picked.mode, n), t("seat.strength"));
     levels.hidden = picked.mode !== "heat" && picked.mode !== "cool";
     edit.replaceChildren(modes, levels);
   };
@@ -89,23 +91,23 @@ function seatControl(r, status) {
 // first.
 function bodyControl() {
   const status = statusLine();
-  const lock = switchRow("Locked", (state.car || {}).Locked !== false, async (want) => {
-    if (!want && !confirm("Unlock the car?")) return;
-    if (await command(status, { action: want ? "lock" : "unlock" }, want ? "Locked" : "Unlocked")) return want;
+  const lock = switchRow(t("doors.locked"), (state.car || {}).Locked !== false, async (want) => {
+    if (!want && !confirm(t("doors.askUnlock"))) return;
+    if (await command(status, { action: want ? "lock" : "unlock" }, want ? t("doors.locked") : t("doors.unlocked"))) return want;
   });
   const buttons = [
-    ["Open trunk", { action: "trunk", which: "rear" }, "Trunk opened", "Open the trunk?"],
-    ["Open frunk", { action: "trunk", which: "front" }, "Frunk opened", "Open the frunk?"],
-    ["Vent windows", { action: "windows", on: true }, "Windows vented", "Vent the windows?"],
-    ["Close windows", { action: "windows", on: false }, "Windows closed"],
-    ["Open charge port", { action: "port", on: true }, "Charge port opened"],
-    ["Close charge port", { action: "port", on: false }, "Charge port closed"],
-    ["Flash lights", { action: "flash" }, "Lights flashed"],
-    ["Honk", { action: "honk" }, "Honked"],
+    [t("body.openTrunk"), { action: "trunk", which: "rear" }, t("body.trunkOpened"), t("body.askTrunk")],
+    [t("body.openFrunk"), { action: "trunk", which: "front" }, t("body.frunkOpened"), t("body.askFrunk")],
+    [t("body.ventWindows"), { action: "windows", on: true }, t("body.windowsVented"), t("body.askVent")],
+    [t("body.closeWindows"), { action: "windows", on: false }, t("body.windowsClosed")],
+    [t("body.openPort"), { action: "port", on: true }, t("body.portOpened")],
+    [t("body.closePort"), { action: "port", on: false }, t("body.portClosed")],
+    [t("body.flash"), { action: "flash" }, t("body.flashed")],
+    [t("body.honk"), { action: "honk" }, t("body.honked")],
   ].map(([label, body, done, ask]) => chip(label, () => { if (!ask || confirm(ask)) command(status, body, done); }));
   const r = state.car || {};
-  const sentry = commandSwitch(status, "Sentry mode", r.SentryMode && r.SentryMode !== "SentryModeStateOff", (on) => ({ action: "sentry", on }));
-  const box = control(lock, sentry, more("Controls", chipRow(buttons)), status);
+  const sentry = commandSwitch(status, t("sentry.mode"), r.SentryMode && r.SentryMode !== "SentryModeStateOff", (on) => ({ action: "sentry", on }));
+  const box = control(lock, sentry, more(t("body.title"), chipRow(buttons)), status);
   box.classList.add("needs-commands");
   return box;
 }
@@ -116,52 +118,53 @@ function updateControl(r) {
   if (!waiting || waiting === r.Version) return null;
   const status = statusLine(), at = el(`<input type="time" id="install-at">`);
   // The car reports 1% installed when no install has started.
-  const share = (doing, k) => r[k] > 1 && r[k] < 100 && doing + " " + percent(r[k]);
+  const share = (k) => r[k] > 1 && r[k] < 100 && percent(r[k]);
+  const downloaded = share("SoftwareUpdateDownloadPercentComplete"), installed = share("SoftwareUpdateInstallationPercentComplete");
   const start = number(r, "SoftwareUpdateScheduledStartTime"), takes = number(r, "SoftwareUpdateExpectedDurationMinutes");
-  const detail = dots(share("downloading", "SoftwareUpdateDownloadPercentComplete"), share("installing", "SoftwareUpdateInstallationPercentComplete"), start > Date.now() / 1000 && "installs " + dayTime(start * 1000), takes > 0 && "takes about " + Math.round(takes) + " min");
+  const detail = dots(downloaded && t("update.downloading", { share: downloaded }), installed && t("update.installing", { share: installed }), start > Date.now() / 1000 && t("update.installs", { when: dayTime(start * 1000) }), takes > 0 && t("update.takes", { duration: duration(takes * 60) }));
   const install = (minutes, done) => command(status, { action: "update", minutes }, done);
-  const set = chip("Set", () => {
+  const set = chip(t("common.set"), () => {
     if (!at.value) return at.focus();
     // The next time the clock reads that, today or tomorrow.
     const [h, m] = at.value.split(":").map(Number), when = new Date();
     when.setHours(h, m, 0, 0);
     if (when <= new Date()) when.setDate(when.getDate() + 1);
-    install(Math.round((when - new Date()) / 60000), "Installs " + dayTime(when));
+    install(Math.round((when - new Date()) / 60000), t("update.set", { when: dayTime(when) }));
   });
   return control(
-    fieldLabel("Software update"), el(`<b></b>`, waiting),
-    el(`<p class="mono dim"></p>`, detail || "Ready to install. The car cannot be driven while it installs."),
+    fieldLabel(t("update.title")), el(`<b></b>`, waiting),
+    el(`<p class="mono dim"></p>`, detail || t("update.ready")),
     el(`<div class="plan-leave needs-commands"></div>`,
-      chip("Install now", () => install(2, "Installing in two minutes"), "primary"),
-      chip("Cancel", () => command(status, { action: "update_cancel" }, "Install cancelled")),
-      fieldLabel("Or install at", "install-at"), at, set),
+      chip(t("update.now"), () => install(2, t("update.soon")), "primary"),
+      chip(t("common.cancel"), () => command(status, { action: "update_cancel" }, t("update.cancelled"))),
+      fieldLabel(t("update.at"), "install-at"), at, set),
     status);
 }
 
 function readings(car) {
   const r = car.readings, drain = car.drainPerDay;
-  const show = (label, key, format, note) => stat(label, number(r, key) != null ? format(r[key]) : "No data", note);
-  const tire = (k) => (number(r, k) != null ? pressure(r[k]) : "No data");
-  const tires = [["Front left", "Fl"], ["Front right", "Fr"], ["Rear left", "Rl"], ["Rear right", "Rr"]].map(([label, k]) => el(`<span></span>`, el(`<span class="dim"></span>`, label), el(`<span></span>`, tire("TpmsPressure" + k))));
+  const show = (label, key, format, note) => stat(label, number(r, key) != null ? format(r[key]) : t("common.noData"), note);
+  const tire = (k) => (number(r, k) != null ? pressure(r[k]) : t("common.noData"));
+  const tires = [[t("tires.frontLeft"), "Fl"], [t("tires.frontRight"), "Fr"], [t("tires.rearLeft"), "Rl"], [t("tires.rearRight"), "Rr"]].map(([label, k]) => el(`<span></span>`, el(`<span class="dim"></span>`, label), el(`<span></span>`, tire("TpmsPressure" + k))));
   return stats(
-    show("Battery", "BatteryLevel", percent, number(r, "ChargeLimitSoc") != null ? "charges to " + percent(r.ChargeLimitSoc) : ""),
-    drain != null ? stat("Parked drain", drain.toFixed(1) + "% a day", "last 7 days") : stat("Parked drain", "Not yet known", "needs 6 parked hours"),
-    show("Range", "RatedRange", far),
-    show("Odometer", "Odometer", far),
-    show("Cabin", "InsideTemp", temperature),
-    show("Outside", "OutsideTemp", temperature),
-    el(`<div class="stat wide"><span class="mono dim">Tires</span></div>`, el(`<div class="tires"></div>`, ...tires),
-      el(`<span class="dim"></span>`, number(r, "TpmsRecommendedFront") != null ? "Recommended " + tire("TpmsRecommendedFront") + " front, " + tire("TpmsRecommendedRear") + " rear" : "")),
-    stat("Software", typeof r.Version === "string" && r.Version ? r.Version : "No data", "", true),
+    show(t("readings.battery"), "BatteryLevel", (v) => percent(v), number(r, "ChargeLimitSoc") != null ? t("readings.chargesTo", { limit: percent(r.ChargeLimitSoc) }) : ""),
+    drain != null ? stat(t("readings.drain"), t("readings.perDay", { share: percent(drain, true) }), t("readings.lastWeek")) : stat(t("readings.drain"), t("readings.unknown"), t("readings.needsHours")),
+    show(t("readings.range"), "RatedRange", far),
+    show(t("readings.odometer"), "Odometer", far),
+    show(t("readings.cabin"), "InsideTemp", temperature),
+    show(t("readings.outside"), "OutsideTemp", temperature),
+    el(`<div class="stat wide"></div>`, el(`<span class="mono dim"></span>`, t("tires.title")), el(`<div class="tires"></div>`, ...tires),
+      el(`<span class="dim"></span>`, number(r, "TpmsRecommendedFront") != null ? t("tires.recommended", { front: tire("TpmsRecommendedFront"), rear: tire("TpmsRecommendedRear") }) : "")),
+    stat(t("readings.software"), typeof r.Version === "string" && r.Version ? r.Version : t("common.noData"), "", true),
   );
 }
 
 export async function renderCar() {
-  $("count").textContent = "Car";
-  $("totals").textContent = "Loading";
+  $("count").textContent = t("tabs.car");
+  $("totals").textContent = t("common.loading");
   let car;
-  try { car = await getJSON("api/car"); } catch (err) { $("totals").textContent = "Could not load"; return; }
+  try { car = await getJSON("api/car"); } catch (err) { $("totals").textContent = t("common.loadFailed"); return; }
   if (state.tab !== "car") return;
-  $("totals").textContent = car.at ? "As of " + dayTime(car.at) : "No readings yet";
+  $("totals").textContent = car.at ? t("readings.asOf", { when: dayTime(car.at) }) : t("readings.none");
   $("list").replaceChildren(...[climateControl(), bodyControl(), updateControl(car.readings), readings(car)].filter(Boolean));
 }

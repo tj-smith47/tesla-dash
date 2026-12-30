@@ -1,6 +1,7 @@
 import { $, CAR, SHARED, getJSON, reducedMotion, startOfDay, state } from "./core.js";
 import { title } from "./drives.js";
 import { load } from "./feed.js";
+import { t } from "./lang.js";
 import { car, placeCar, showNow } from "./map.js";
 import { drawPlan } from "./plan.js";
 import { closePlayer } from "./playback.js";
@@ -17,6 +18,8 @@ export async function refreshNow() {
   if (state.tab === "plan" && !$("feed-view").hidden) getJSON("api/plan").then((p) => {
     if (JSON.stringify(p) !== JSON.stringify(state.plan) && state.tab === "plan") { state.plan = p; drawPlan(); }
   }).catch(() => {});
+  // The server names the car's own shortcuts in English.
+  if (now.suggest) now.name = now.suggest === "Work" ? t("place.work") : t("place.favorite");
   const moved = !state.now || state.now.at !== now.at;
   const first = !state.now;
   state.now = now;
@@ -32,24 +35,24 @@ export async function refreshNow() {
   // A new installation is walked through its settings once.
   if (!SHARED && !prefs.setup && !state.asked) { state.asked = true; openSettings(true); }
   if (!now.at) {
-    $("now-title").textContent = "No position yet";
-    $("now-sub").textContent = "Waiting for the car to report";
+    $("now-title").textContent = t("now.noPosition");
+    $("now-sub").textContent = t("now.waiting");
     return;
   }
   const { charge, driving } = now, since = now.since ? new Date(now.since) : null;
   $("now-dot").className = "dot " + (driving ? "driving" : charge ? "charging" : "parked");
-  $("now-title").textContent = driving ? (now.heading ? "Driving to " + now.heading : "Driving") : (charge ? "Charging at " : "Parked at ") + title(now);
+  $("now-title").textContent = driving ? (now.heading ? t("now.drivingTo", { place: now.heading }) : t("now.driving")) : charge ? t("now.chargingAt", { place: title(now) }) : t("now.parkedAt", { place: title(now) });
   // A change in charging shows in the overlay cards at once.
   if (!!charge !== state.wasCharging) { state.wasCharging = !!charge; refreshVitals(); }
-  const rest = !since ? "" : driving && now.minutes != null ? (now.miles != null ? roadMiles(now.miles) + ", " : "") + duration(now.minutes * 60) + " to go" : duration((Date.now() - since) / 1000);
-  $("now-sub").textContent = since ? "since " + (startOfDay(since) < startOfDay(new Date()) ? date(since) + " " : "") + time(since) + " · " + rest : "";
-  const extra = driving ? dots(now.arrive != null && "Arrive with " + percent(now.arrive), now.delay >= 1 && Math.round(now.delay) + " min traffic delay")
-    : charge ? dots(charge.battery != null && percent(charge.battery) + (charge.limit != null ? " → " + percent(charge.limit) : ""), charge.power && Math.round(charge.power) + " kW", charge.hoursLeft && duration(charge.hoursLeft * 3600) + " left") : "";
+  const rest = !since ? "" : driving && now.minutes != null ? t("feed.toGo", { left: (now.miles != null ? roadMiles(now.miles) + ", " : "") + duration(now.minutes * 60) }) : duration((Date.now() - since) / 1000);
+  $("now-sub").textContent = since ? t("now.since", { when: (startOfDay(since) < startOfDay(new Date()) ? date(since) + " " : "") + time(since) }) + " · " + rest : "";
+  const extra = driving ? dots(now.arrive != null && t("now.arriveWith", { battery: percent(now.arrive) }), now.delay >= 1 && t("now.delay", { duration: duration(now.delay * 60) }))
+    : charge ? dots(charge.battery != null && percent(charge.battery) + (charge.limit != null ? " → " + percent(charge.limit) : ""), charge.power && Math.round(charge.power) + " kW", charge.hoursLeft && t("common.left", { duration: duration(charge.hoursLeft * 3600) })) : "";
   $("now-extra").hidden = !extra;
   $("now-extra").textContent = extra;
   // The car has this spot saved, but not under a name it shares.
   $("name-here").hidden = !now.suggest;
-  $("name-here").textContent = now.suggest === "Work" ? "The car has this saved as Work. Name it here" : "The car has this saved as a favorite. Name it here";
+  $("name-here").textContent = now.suggest === "Work" ? t("now.nameWork") : t("now.nameFavorite");
   if (!$("player").hidden) return;
   placeCar();
   if (first) showNow(0);
@@ -62,7 +65,7 @@ export async function refreshNow() {
 function offerCars(cars) {
   const pick = $("car-pick");
   if (cars.length < 2 || pick.options.length) return;
-  pick.append(...cars.map((c, i) => new Option(c.name || c.model || "Car " + (i + 1), i, false, String(i) === (CAR || "0"))));
+  pick.append(...cars.map((c, i) => new Option(c.name || c.model || t("cars.numbered", { n: i + 1 }), i, false, String(i) === (CAR || "0"))));
   pick.hidden = false;
   pick.addEventListener("change", () => {
     localStorage.setItem("car", pick.value);
@@ -83,7 +86,7 @@ $("now").addEventListener("click", () => {
 // has reported one. Done on the finished page so every message, present and
 // future, is covered, the server's replies included.
 let carName = "";
-const THE_CAR = /\b[Tt]he car\b/g, HAS_CAR = /\b[Tt]he car\b/;
+const HAS_CAR = new RegExp(t("car.pattern")), THE_CAR = new RegExp(HAS_CAR, "g");
 function rename(root) {
   if (!carName) return;
   const swap = (s) => s.replace(THE_CAR, carName);

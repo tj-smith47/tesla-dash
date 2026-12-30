@@ -10,21 +10,21 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div id="map" role="application" aria-label="Map of the selected drives"></div>
+<div id="map" role="application" data-aria-label="map.label"></div>
 
 <dialog id="settings" class="settings" aria-labelledby="settings-title">
-  <div class="place-bar"><h2 id="settings-title">Settings</h2><button class="round" id="settings-close" aria-label="Close"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
-  <p class="dim" id="settings-note" hidden>A few choices to start with. All of them stay under the settings button, bottom right.</p>
+  <div class="place-bar"><h2 id="settings-title"></h2><button class="round" id="settings-close" data-aria-label="common.close"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
+  <p class="dim" id="settings-note" data-t="settings.note" hidden></p>
   <div id="settings-body"></div>
-  <div class="actions" id="settings-steps" hidden><span class="mono dim" id="settings-step"></span><button class="chip" id="settings-back">Back</button><button class="chip primary" id="settings-next">Next</button></div>
+  <div class="actions" id="settings-steps" hidden><span class="mono dim" id="settings-step"></span><button class="chip" id="settings-back" data-t="common.back"></button><button class="chip primary" id="settings-next"></button></div>
 </dialog>
 <dialog id="ask-climate" aria-labelledby="ask-climate-title">
   <form method="dialog">
-    <h2 id="ask-climate-title">Turn on climate?</h2>
-    <p class="dim">The destination is on the car's screen. Start warming or cooling the cabin now?</p>
+    <h2 id="ask-climate-title" data-t="climate.ask"></h2>
+    <p class="dim" data-t="climate.askNote"></p>
     <div class="actions">
-      <button class="chip primary" value="yes" autofocus>Turn on climate</button>
-      <button class="chip" value="no">Not now</button>
+      <button class="chip primary" value="yes" data-t="climate.turnOn" autofocus></button>
+      <button class="chip" value="no" data-t="climate.notNow"></button>
     </div>
   </form>
 </dialog>
@@ -33,39 +33,39 @@
     <div class="box brand">
       <svg id="car-icon" aria-hidden="true" width="36" height="16" viewBox="0 0 32 14"></svg>
       <h1 id="site-name">Tesla Dash</h1>
-      <select id="car-pick" class="car-pick" aria-label="Switch to another car" hidden></select>
+      <select id="car-pick" class="car-pick" data-aria-label="cars.switch" hidden></select>
     </div>
     <div class="box model" id="model-box" hidden><span class="mono dim" id="model"></span></div>
     <div class="search-wrap">
       <div class="box search">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 L14 14"/></svg>
-        <label for="q" class="sr">Search a place or address</label>
-        <input id="q" type="search" placeholder="Search a place or address" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results">
+        <label for="q" class="sr" data-t="search.label"></label>
+        <input id="q" type="search" data-placeholder="search.label" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results">
       </div>
       <div class="results" id="results" role="listbox" hidden></div>
     </div>
   </header>
 
   <div class="foot">
-  <div class="vitals" id="vitals" aria-label="The car right now" hidden></div>
+  <div class="vitals" id="vitals" data-aria-label="vitals.label" hidden></div>
   <div class="layers">
-    <button class="round" id="open-settings" aria-label="Settings"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="9" cy="9" r="2.4"/><path d="M9 1.8v2M9 14.2v2M1.8 9h2M14.2 9h2M3.9 3.9l1.4 1.4M12.7 12.7l1.4 1.4M3.9 14.1l1.4-1.4M12.7 5.3l1.4-1.4"/></svg></button>
-    <button class="round" id="layers" aria-label="Show or hide overlays" aria-expanded="false" aria-controls="layer-menu"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M9 2 L16 6 L9 10 L2 6 Z"/><path d="M2 9.5 L9 13.5 L16 9.5"/><path d="M2 13 L9 17 L16 13" opacity="0.6"/></svg></button>
+    <button class="round" id="open-settings" data-aria-label="settings.title"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="9" cy="9" r="2.4"/><path d="M9 1.8v2M9 14.2v2M1.8 9h2M14.2 9h2M3.9 3.9l1.4 1.4M12.7 12.7l1.4 1.4M3.9 14.1l1.4-1.4M12.7 5.3l1.4-1.4"/></svg></button>
+    <button class="round" id="layers" data-aria-label="layers.label" aria-expanded="false" aria-controls="layer-menu"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M9 2 L16 6 L9 10 L2 6 Z"/><path d="M2 9.5 L9 13.5 L16 9.5"/><path d="M2 13 L9 17 L16 13" opacity="0.6"/></svg></button>
     <div class="layer-menu" id="layer-menu" hidden>
-      <div class="themes" id="themes" role="radiogroup" aria-label="Theme"></div>
-      <button class="chip" data-layer="vehicle" aria-pressed="true">Vehicle</button>
-      <button class="chip" data-layer="businesses" aria-pressed="false">Businesses</button>
-      <button class="chip" data-layer="chargers" aria-pressed="true">Chargers</button>
+      <div class="themes" id="themes" role="radiogroup" data-aria-label="theme.title"></div>
+      <button class="chip" data-layer="vehicle" aria-pressed="true" data-t="layers.vehicle"></button>
+      <button class="chip" data-layer="businesses" aria-pressed="false" data-t="layers.businesses"></button>
+      <button class="chip" data-layer="chargers" aria-pressed="true" data-t="layers.chargers"></button>
     </div>
   </div>
 
   </div>
-  <section class="panel side" id="side" aria-label="Car activity">
-    <div class="grip" id="grip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Drag to make the panel wider or narrower" title="Drag to resize, double-click to reset"></div>
-    <button class="now" id="now" aria-label="Show the car on the map">
+  <section class="panel side" id="side" data-aria-label="side.label">
+    <div class="grip" id="grip" role="separator" aria-orientation="vertical" tabindex="0" data-aria-label="side.resize" data-title="side.resizeHint"></div>
+    <button class="now" id="now" data-aria-label="now.show">
       <span class="dot" id="now-dot"></span>
       <span class="now-text">
-        <span class="now-title" id="now-title">Finding the car</span>
+        <span class="now-title" id="now-title" data-t="now.finding"></span>
         <span class="mono dim" id="now-sub">&nbsp;</span>
         <span class="mono dim" id="now-extra" hidden></span>
       </span>
@@ -75,46 +75,46 @@
     <button class="chip name-here" id="name-here" hidden></button>
 
     <div id="feed-view" data-tab="activity">
-      <div class="tabs" role="group" aria-label="View">
-        <button data-tab="activity" aria-pressed="true">Activity</button>
-        <button data-tab="car" aria-pressed="false">Car</button>
-        <button data-tab="charging" aria-pressed="false">Charging</button>
-        <button data-tab="insights" aria-pressed="false">Insights</button>
-        <button data-tab="plan" aria-pressed="false">Plan</button>
-        <button data-tab="totals" aria-pressed="false">Totals</button>
+      <div class="tabs" role="group" data-aria-label="tabs.label">
+        <button data-tab="activity" aria-pressed="true" data-t="tabs.activity"></button>
+        <button data-tab="car" aria-pressed="false" data-t="tabs.car"></button>
+        <button data-tab="charging" aria-pressed="false" data-t="tabs.charging"></button>
+        <button data-tab="insights" aria-pressed="false" data-t="tabs.insights"></button>
+        <button data-tab="plan" aria-pressed="false" data-t="tabs.plan"></button>
+        <button data-tab="totals" aria-pressed="false" data-t="tabs.totals"></button>
       </div>
-      <div class="ranges" role="group" aria-label="Time range">
-        <button data-range="recent" aria-pressed="true">Recent</button>
-        <button data-range="day" aria-pressed="false">Day</button>
-        <button data-range="week" aria-pressed="false">Week</button>
-        <button data-range="month" aria-pressed="false">Month</button>
-        <button data-range="custom" aria-pressed="false">Custom</button>
+      <div class="ranges" role="group" data-aria-label="range.label">
+        <button data-range="recent" aria-pressed="true" data-t="range.recent"></button>
+        <button data-range="day" aria-pressed="false" data-t="range.day"></button>
+        <button data-range="week" aria-pressed="false" data-t="range.week"></button>
+        <button data-range="month" aria-pressed="false" data-t="range.month"></button>
+        <button data-range="custom" aria-pressed="false" data-t="range.custom"></button>
       </div>
       <div class="datenav" id="datenav" hidden>
-        <button id="prev" class="icon" aria-label="Previous"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3 L5 8 L10 13"/></svg></button>
+        <button id="prev" class="icon" data-aria-label="range.previous"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3 L5 8 L10 13"/></svg></button>
         <span id="datelabel" aria-live="polite"></span>
-        <button id="next" class="icon" aria-label="Next"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3 L11 8 L6 13"/></svg></button>
+        <button id="next" class="icon" data-aria-label="range.next"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3 L11 8 L6 13"/></svg></button>
       </div>
       <div class="custom" id="custom" hidden>
-        <label>From <input type="date" id="from"></label>
-        <label>To <input type="date" id="to"></label>
+        <label><span data-t="range.from"></span> <input type="date" id="from"></label>
+        <label><span data-t="range.to"></span> <input type="date" id="to"></label>
       </div>
       <div class="summary">
         <span class="summary-text">
-          <h2 id="count">Loading</h2>
+          <h2 id="count" data-t="common.loading"></h2>
           <p class="mono dim" id="totals">&nbsp;</p>
           <p class="mono self" id="self-line" hidden></p>
         </span>
-        <button id="play-all" class="chip" hidden>Play</button>
-        <button id="expand" class="icon chev" aria-label="Show the list" aria-expanded="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10 L8 5 L13 10"/></svg></button>
+        <button id="play-all" class="chip" data-t="common.play" hidden></button>
+        <button id="expand" class="icon chev" data-aria-label="feed.expand" aria-expanded="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10 L8 5 L13 10"/></svg></button>
       </div>
       <div class="list" id="list"></div>
     </div>
 
     <div id="place-view" hidden>
       <div class="place-bar">
-        <button class="back" id="back"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3 L5 8 L10 13"/></svg> Activity</button>
-        <button class="round" id="place-close" aria-label="Close and remove the pin"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 2 L12 12 M12 2 L2 12"/></svg></button>
+        <button class="back" id="back" data-t="tabs.activity"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3 L5 8 L10 13"/></svg> </button>
+        <button class="round" id="place-close" data-aria-label="place.close"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 2 L12 12 M12 2 L2 12"/></svg></button>
       </div>
       <div class="place-head">
         <h2 id="place-name"></h2>
@@ -122,27 +122,27 @@
         <p class="dim place-contact" id="place-contact" hidden></p>
       </div>
       <div class="actions">
-        <button id="send" class="chip primary needs-nav">Send to car</button>
-        <button id="name-place" class="chip">Name this place</button>
-        <button id="add-stop" class="chip">Add to trip</button>
-        <button id="alert" class="chip" aria-pressed="false" hidden>Alerts off</button>
-        <button id="home" class="chip" aria-pressed="false" hidden>Home</button>
-        <button id="forget" class="chip" hidden>Forget</button>
+        <button id="send" class="chip primary needs-nav" data-t="place.send"></button>
+        <button id="name-place" class="chip"></button>
+        <button id="add-stop" class="chip" data-t="place.addToTrip"></button>
+        <button id="alert" class="chip" aria-pressed="false" hidden></button>
+        <button id="home" class="chip" aria-pressed="false" hidden></button>
+        <button id="forget" class="chip" data-t="place.forget" hidden></button>
       </div>
-      <div class="pick" id="price-row" hidden><label for="place-price">Charging here costs, per kWh</label><input id="place-price" type="number" min="0" max="100" step="0.01" placeholder="everyday price"></div>
+      <div class="pick" id="price-row" hidden><label for="place-price" data-t="place.price"></label><input id="place-price" type="number" min="0" max="100" step="0.01" data-placeholder="place.everydayPrice"></div>
       <p class="mono dim" id="send-status" role="status"></p>
       <form class="name-form" id="name-form" hidden>
-        <label class="sr" for="place-input">Name for this place</label>
-        <input id="place-input" maxlength="80" placeholder="Name this place" autocomplete="off">
-        <button>Save</button>
+        <label class="sr" for="place-input" data-t="place.nameLabel"></label>
+        <input id="place-input" maxlength="80" data-placeholder="place.name" autocomplete="off">
+        <button data-t="common.save"></button>
       </form>
-      <h3 class="mono dim" id="visits-title">Visits</h3>
+      <h3 class="mono dim" id="visits-title"></h3>
       <div class="list" id="visits"></div>
     </div>
   </section>
 
   <div class="panel player" id="player" hidden>
-    <button id="play" class="play" aria-label="Play"><svg id="play-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><path d="M5 3 L15 9 L5 15 Z"/></svg></button>
+    <button id="play" class="play" data-aria-label="common.play"><svg id="play-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><path d="M5 3 L15 9 L5 15 Z"/></svg></button>
     <div class="playing">
       <span class="mono" id="now-time">&nbsp;</span>
       <span class="mono dim" id="now-label">&nbsp;</span>
@@ -150,15 +150,15 @@
     <div class="timeline">
       <div class="track"><div class="fill" id="fill"></div></div>
       <div class="ticks" id="ticks" aria-hidden="true"></div>
-      <label for="scrub" class="sr">Playback position</label>
+      <label for="scrub" class="sr" data-t="player.position"></label>
       <input id="scrub" type="range" min="0" max="1000" value="0" step="1">
     </div>
-    <button id="speed" class="speed" aria-label="Playback speed, 1 times">1×</button>
-    <button id="close-player" class="icon" aria-label="Close playback"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3 L13 13 M13 3 L3 13"/></svg></button>
+    <button id="speed" class="speed"></button>
+    <button id="close-player" class="icon" data-aria-label="player.close"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 3 L13 13 M13 3 L3 13"/></svg></button>
     <div class="drive-stats" id="drive-stats" hidden></div>
     <form class="label-form" id="label-form" hidden>
-      <label class="mono dim" for="label">Label</label>
-      <input id="label" list="labels" maxlength="40" placeholder="Work, errand, trip…" autocomplete="off">
+      <label class="mono dim" for="label" data-t="label.title"></label>
+      <input id="label" list="labels" maxlength="40" data-placeholder="label.examples" autocomplete="off">
       <datalist id="labels"></datalist>
       <span class="mono dim" id="label-status" role="status"></span>
     </form>

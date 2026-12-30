@@ -1,4 +1,5 @@
 import { $, getJSON, state } from "./core.js";
+import { t } from "./lang.js";
 import { el } from "./ui.js";
 import { dots, duration, far, percent, pressure, temperature } from "./units.js";
 
@@ -11,8 +12,8 @@ const ICONS = {
 };
 // One segment of the bar: an icon, the figure, and a quiet note. With a tab
 // it is also a button that opens that tab, where the matching controls are.
-function vital(name, value, note = "", { warn, tab, hint } = {}) {
-  const c = el(`<div class="vital${warn ? " warn" : ""}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">${ICONS[name]}</svg></div>`, el(`<b></b>`, value), el(`<span class="dim"></span>`, note));
+function vital(icon, name, value, note = "", { warn, tab, hint } = {}) {
+  const c = el(`<div class="vital${warn ? " warn" : ""}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">${ICONS[icon]}</svg></div>`, el(`<b></b>`, value), el(`<span class="dim"></span>`, note));
   c.setAttribute("aria-label", [name, value, note].filter(Boolean).join(", "));
   c.title = hint || name;
   if (!tab) return c;
@@ -26,8 +27,8 @@ function vital(name, value, note = "", { warn, tab, hint } = {}) {
   return c;
 }
 
-const CHARGE = { DetailedChargeStateCharging: "Charging", DetailedChargeStateStarting: "Starting", DetailedChargeStateComplete: "Charged", DetailedChargeStateStopped: "Plugged in", DetailedChargeStateNoPower: "No power", DetailedChargeStateDisconnected: "Idle" };
-const CLIMATE = { HvacPowerStateOn: "climate on", HvacPowerStatePrecondition: "preconditioning", HvacPowerStateOverheatProtect: "overheat protection", HvacPowerStateOff: "climate off" };
+const CHARGE = { DetailedChargeStateCharging: t("charge.charging"), DetailedChargeStateStarting: t("charge.starting"), DetailedChargeStateComplete: t("charge.charged"), DetailedChargeStateStopped: t("charge.pluggedIn"), DetailedChargeStateNoPower: t("charge.noPower"), DetailedChargeStateDisconnected: t("charge.idle") };
+const CLIMATE = { HvacPowerStateOn: t("vitals.climateOn"), HvacPowerStatePrecondition: t("vitals.preconditioning"), HvacPowerStateOverheatProtect: t("vitals.overheat"), HvacPowerStateOff: t("vitals.climateOff") };
 
 // A reading that is a number, else null.
 export function number(readings, key) { return typeof readings[key] === "number" ? readings[key] : null; }
@@ -41,30 +42,30 @@ export async function refreshVitals() {
   state.car = r;
   const limit = num("ChargeLimitSoc"), battery = num("BatteryLevel");
   if (limit != null) state.limit = Math.round(limit);
-  if (battery != null) cells.push(vital("Battery", percent(battery), num("RatedRange") != null ? far(num("RatedRange")) : "", { warn: battery < 20 }));
+  if (battery != null) cells.push(vital("Battery", t("readings.battery"), percent(battery), num("RatedRange") != null ? far(num("RatedRange")) : "", { warn: battery < 20 }));
 
   const charge = CHARGE[r.DetailedChargeState];
   if (charge) {
     const power = (num("ACChargingPower") || 0) + (num("DCChargingPower") || 0), left = num("TimeToFullCharge");
-    const note = charge === "Charging" ? dots(power && Math.round(power) + " kW", left && duration(left * 3600) + " left") : limit != null ? "limit " + percent(limit) : "";
-    cells.push(vital("Charging", charge, note, { tab: "charging", hint: "Charging and the charge limit" }));
+    const note = r.DetailedChargeState === "DetailedChargeStateCharging" ? dots(power && Math.round(power) + " kW", left && t("common.left", { duration: duration(left * 3600) })) : limit != null ? t("vitals.limit", { limit: percent(limit) }) : "";
+    cells.push(vital("Charging", t("tabs.charging"), charge, note, { tab: "charging", hint: t("vitals.chargingHint") }));
   }
 
   const tires = ["Fl", "Fr", "Rl", "Rr"].map((k) => num("TpmsPressure" + k)).filter((v) => v != null);
   if (tires.length) {
     const want = num("TpmsRecommendedFront"), low = Math.min(...tires), high = pressure(Math.max(...tires));
-    cells.push(vital("Tires", pressure(low) === high ? high : pressure(low).split(" ")[0] + "–" + high, "", { warn: want && low < want * 0.85 }));
+    cells.push(vital("Tires", t("tires.title"), pressure(low) === high ? high : pressure(low).split(" ")[0] + "–" + high, "", { warn: want && low < want * 0.85 }));
   }
 
   const inside = num("InsideTemp"), outside = num("OutsideTemp");
   if (num("HvacLeftTemperatureRequest") != null) state.cabinTarget = num("HvacLeftTemperatureRequest");
   if (inside != null || outside != null) {
     state.climateOn = !!r.HvacPower && r.HvacPower !== "HvacPowerStateOff";
-    cells.push(vital("Cabin", inside != null ? temperature(inside) : "No data", dots(CLIMATE[r.HvacPower], outside != null && temperature(outside) + " out"), { tab: "car", hint: "Climate control" }));
+    cells.push(vital("Cabin", t("readings.cabin"), inside != null ? temperature(inside) : t("common.noData"), dots(CLIMATE[r.HvacPower], outside != null && t("vitals.outside", { temperature: temperature(outside) })), { tab: "car", hint: t("vitals.climateHint") }));
   }
 
-  const sentry = r.SentryMode ? (r.SentryMode === "SentryModeStateOff" ? "sentry off" : "sentry on") : "";
-  if (typeof r.Locked === "boolean") cells.push(vital("Doors", r.Locked ? "Locked" : "Unlocked", sentry, { warn: !r.Locked, tab: "car", hint: "Sentry mode" }));
+  const sentry = r.SentryMode ? (r.SentryMode === "SentryModeStateOff" ? t("vitals.sentryOff") : t("vitals.sentryOn")) : "";
+  if (typeof r.Locked === "boolean") cells.push(vital("Doors", t("vitals.doors"), r.Locked ? t("doors.locked") : t("doors.unlocked"), sentry, { warn: !r.Locked, tab: "car", hint: t("sentry.mode") }));
   $("vitals").replaceChildren(...cells);
   $("vitals").hidden = !cells.length || !state.vehicle;
 }

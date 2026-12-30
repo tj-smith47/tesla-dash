@@ -1,5 +1,6 @@
 import { $, getJSON, state } from "./core.js";
 import { apart } from "./drives.js";
+import { t } from "./lang.js";
 import { drop, map, pinButton, ready, viewBox } from "./map.js";
 import { openPlace } from "./place.js";
 import { T, mix, swatches, themeName } from "./theme.js";
@@ -61,7 +62,8 @@ ready.then(() => {
       .sort((p, q) => apart(here, p) - apart(here, q));
     if (under.length === 1) return open(under[0]);
     if (!under.length) return;
-    const list = el(`<div role="listbox" aria-label="Businesses here"></div>`, ...under.map((h) => result(h.name, h.category || h.detail || "", () => { listed?.remove(); open(h); })));
+    const list = el(`<div role="listbox"></div>`, ...under.map((h) => result(h.name, h.category || h.detail || "", () => { listed?.remove(); open(h); })));
+    list.setAttribute("aria-label", t("layers.businessesHere"));
     listed = new maplibregl.Popup({ closeButton: false, maxWidth: "280px", className: "biz-pop" }).setLngLat(e.lngLat).setDOMContent(list).addTo(map);
   });
   for (const id of ["businesses", "business-dots"]) {

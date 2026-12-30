@@ -1,10 +1,11 @@
 import { $, ask, json, reason, state } from "./core.js";
+import { t } from "./lang.js";
 import { say, switchRow } from "./ui.js";
 import { refreshVitals } from "./vitals.js";
 
 // Sends one command to the car and reports the outcome in a status line.
 export async function command(status, body, done) {
-  say(status, "Sending to the car");
+  say(status, t("common.sending"));
   try {
     await ask("api/command", json("POST", body));
     say(status, done);
@@ -18,7 +19,7 @@ export async function command(status, body, done) {
 
 // A switch that moves once the car has taken its command.
 export function commandSwitch(status, label, on, send) {
-  return switchRow(label, on, async (want) => { if (await command(status, send(want), label + (want ? " on" : " off"))) return want; });
+  return switchRow(label, on, async (want) => { if (await command(status, send(want), want ? t("switch.on", { name: label }) : t("switch.off", { name: label }))) return want; });
 }
 
 // After a destination goes to the car, a trip is about to start: ask once
@@ -29,7 +30,7 @@ export function offerClimate(status, sent) {
   const ask = $("ask-climate");
   ask.returnValue = "no";
   ask.addEventListener("close", () => {
-    if (ask.returnValue === "yes") command(status, { action: "climate_on" }, sent + " Climate is on.");
+    if (ask.returnValue === "yes") command(status, { action: "climate_on" }, sent + " " + t("climate.isOn"));
   }, { once: true });
   ask.showModal();
 }

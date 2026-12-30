@@ -3,13 +3,14 @@ import { renderCar } from "./car.js";
 import { renderCharges } from "./charging.js";
 import { estimated, isHome, meters, seconds, selfShare, shown, title, tripsOf } from "./drives.js";
 import { renderInsights } from "./insights.js";
+import { t } from "./lang.js";
 import { drawRoutes, fit, placeCar, ready } from "./map.js";
 import { openPlace } from "./place.js";
 import { renderPlan } from "./plan.js";
 import { closePlayer, playDrives, selectDrive } from "./playback.js";
 import { renderTotals } from "./totals.js";
 import { chip, el, empty, marker, spotRow } from "./ui.js";
-import { dayLabel, dots, duration, miles, percent, plural, rangeLabel, roadMiles, time } from "./units.js";
+import { dayLabel, dots, duration, miles, percent, rangeLabel, roadMiles, time } from "./units.js";
 
 let request = 0;
 export async function load(quiet) {
@@ -26,9 +27,9 @@ export async function load(quiet) {
     else [drives, sessions] = await Promise.all([getJSON("api/drives?" + range), getJSON("api/charges?" + range).catch(() => [])]);
   } catch (err) {
     if (mine === request && !quiet) {
-      $("count").textContent = "Could not load";
+      $("count").textContent = t("common.loadFailed");
       if (SHARED) return;
-      $("totals").textContent = "Check the connection and try again";
+      $("totals").textContent = t("feed.retry");
       $("list").replaceChildren();
     }
     return;
@@ -88,15 +89,15 @@ $("to").addEventListener("change", () => load());
 function renderFeed() {
   const d = state.drives, list = $("list"), self = selfShare(d);
   const { grouped, trips } = tripsOf(d);
-  $("count").textContent = d.length ? (grouped ? plural(trips.length, "trip") + " · " : "") + plural(d.length, "drive") : "No drives";
+  $("count").textContent = d.length ? dots(grouped && t("count.trips", { n: trips.length }), t("count.drives", { n: d.length })) : t("feed.none");
   $("totals").textContent = d.length
     ? miles(meters(d)) + " · " + duration(sum(d, seconds))
-    : state.range === "recent" ? "Nothing in the last " + RECENT_DAYS + " days" : "Nothing recorded in this range";
+    : state.range === "recent" ? t("feed.nothingRecent", { days: RECENT_DAYS }) : t("range.nothing");
   $("self-line").hidden = !self.share;
-  $("self-line").textContent = self.share + "% self-driven";
+  $("self-line").textContent = t("feed.selfDriven", { share: percent(self.share) });
   $("play-all").hidden = !d.length;
   list.replaceChildren();
-  if (!d.length) return list.append(empty("Drives appear here a few seconds after the car parks."));
+  if (!d.length) return list.append(empty(t("feed.empty")));
 
   const newest = d[d.length - 1], now = state.now;
   trips.reverse().forEach((drives, n) => {
@@ -112,7 +113,7 @@ function renderFeed() {
       into = tripBox(drives, stops, !closed && last === newest);
       // Between two trips the car sat at home.
       const later = trips[n - 1];
-      if (later && closed && isHome(later[0].from)) list.append(el(`<div class="between mono dim"></div>`, "At home " + duration((new Date(later[0].start) - new Date(last.end)) / 1000), ...gained(last, later[0])));
+      if (later && closed && isHome(later[0].from)) list.append(el(`<div class="between mono dim"></div>`, t("feed.atHome", { duration: duration((new Date(later[0].start) - new Date(last.end)) / 1000) }), ...gained(last, later[0])));
       list.append(into);
     }
     let lastDay = "";
@@ -133,14 +134,14 @@ function renderFeed() {
       if (x === newest && now && now.driving && now.dest) {
         // The drive under way is listed by where it is going, like a
         // finished one, with the arrival the car expects.
-        const eta = now.minutes != null ? "Arriving about " + time(Date.now() + now.minutes * 60000) : "On the way now";
-        stop(now.dest, eta + (now.miles != null ? " · " + roadMiles(now.miles) + " to go" : ""), new Date(), false, now.arrive);
-      } else if (x === newest && now && now.driving) stop(x.to, "On the way now", x.end);
+        const eta = now.minutes != null ? t("feed.arriving", { time: time(Date.now() + now.minutes * 60000) }) : t("feed.onTheWay");
+        stop(now.dest, dots(eta, now.miles != null && t("feed.toGo", { left: roadMiles(now.miles) })), new Date(), false, now.arrive);
+      } else if (x === newest && now && now.driving) stop(x.to, t("feed.onTheWay"), x.end);
       else if (after) stop(x.to, arrive + " – " + time(after.start) + " · " + duration((new Date(after.start) - new Date(x.end)) / 1000), x.end, false, x.batteryEnd, gained(x, after));
-      else stop(x.to, "Arrived " + arrive + (here ? " · here now" : ""), x.end, here, x.batteryEnd);
+      else stop(x.to, dots(t("feed.arrived", { time: arrive }), here && t("feed.hereNow")), x.end, here, x.batteryEnd);
       into.append(legRow(x));
     }
-    stop(first.from, "Left " + time(first.start), first.start, false, first.batteryStart);
+    stop(first.from, t("feed.left", { time: time(first.start) }), first.start, false, first.batteryStart);
   });
 }
 
@@ -148,28 +149,28 @@ function renderFeed() {
 // "+42%". Nothing when it did not charge.
 function gained(before, after) {
   const up = before.batteryEnd != null && after.batteryStart != null ? Math.round(after.batteryStart - before.batteryEnd) : 0;
-  return up > 1 ? [el(`<span class="gain mono"></span>`, "+" + up + "%")] : [];
+  return up > 1 ? [el(`<span class="gain mono"></span>`, "+" + percent(up))] : [];
 }
 
 // The frame around one trip, with its figures and a play button on top.
 function tripBox(drives, stops, open) {
   const figures = el(`<span class="mono dim"></span>`, miles(meters(drives)) + " · " + duration(sum(drives, seconds)));
-  if (open) figures.append(el(`<span class="live"> · in progress</span>`));
-  const play = chip("Play", () => playDrives(drives));
-  play.setAttribute("aria-label", "Play this trip");
-  return el(`<div class="trip"></div>`, el(`<div class="trip-head"></div>`, el(`<span class="stop-main"></span>`, el(`<b></b>`, "Trip · " + plural(stops, "stop")), figures), play));
+  if (open) figures.append(el(`<span class="live"></span>`, " · " + t("feed.inProgress")));
+  const play = chip(t("common.play"), () => playDrives(drives));
+  play.setAttribute("aria-label", t("feed.playTrip"));
+  return el(`<div class="trip"></div>`, el(`<div class="trip-head"></div>`, el(`<span class="stop-main"></span>`, el(`<b></b>`, t("feed.trip") + " · " + t("count.stops", { n: stops })), figures), play));
 }
 
 function legRow(x) {
-  const lines = el(`<span class="leg-main"></span>`, el(`<span class="mono"></span>`, "Drove " + miles(x.meters) + " · " + duration(seconds(x))));
+  const lines = el(`<span class="leg-main"></span>`, el(`<span class="mono"></span>`, t("feed.drove", { distance: miles(x.meters) }) + " · " + duration(seconds(x))));
   // Everything else about the drive goes on a second line, so the first
   // never wraps.
   const share = x.meters ? Math.round((x.selfDrivenMeters / x.meters) * 100) : 0;
-  const rest = dots(estimated(x) && "partly estimated", x.label);
-  if (share > 0) lines.append(el(`<span class="mono"></span>`, el(`<span class="self"></span>`, share + "% self-driven"), (rest && " · ") + rest));
+  const rest = dots(estimated(x) && t("feed.estimated"), x.label);
+  if (share > 0) lines.append(el(`<span class="mono"></span>`, el(`<span class="self"></span>`, t("feed.selfDriven", { share: percent(share) })), (rest && " · ") + rest));
   else if (rest) lines.append(el(`<span class="mono"></span>`, rest));
   const leg = el(`<button class="leg"></button>`, marker(), lines);
-  leg.setAttribute("aria-label", "Show the drive to " + title(x.to));
+  leg.setAttribute("aria-label", t("feed.showDrive", { place: title(x.to) }));
   leg.addEventListener("click", () => selectDrive(x));
   leg.drive = x;
   return leg;
