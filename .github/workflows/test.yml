@@ -15,5 +15,5 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
-      - run: node --check web/app.js
+      - run: for f in web/js/*.js; do node --check --input-type=module < "$f" || exit 1; done
       - run: python3 -m py_compile places/load.py

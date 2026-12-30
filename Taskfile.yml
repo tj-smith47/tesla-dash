@@ -19,6 +19,7 @@ tasks:
     cmds:
       - go vet ./...
       - go test ./...
+      - for f in web/js/*.js; do node --check --input-type=module < "$f" || exit 1; done
   image:
     desc: Build and push the container image, tagged with the current commit
     requires:
