@@ -416,7 +416,7 @@ func scopes(token string) []string {
 // handleInvoices serves GET /invoices?from=&to=&page=: one page of Tesla's
 // own record of paid charging for the car, passed on as Tesla gives it.
 func (s *sender) handleInvoices(w http.ResponseWriter, r *http.Request) {
-	q := url.Values{"vin": {s.car(r.Context())}, "pageSize": {"25"}, "pageNo": {cmp.Or(r.URL.Query().Get("page"), "1")}, "sortBy": {"chargeStartDateTime"}, "sortOrder": {"DESC"}}
+	q := url.Values{"vin": {s.car(r.Context())}, "pageSize": {"25"}, "pageNo": {cmp.Or(r.URL.Query().Get("page"), "1")}}
 	for from, to := range map[string]string{"from": "startTime", "to": "endTime"} {
 		if v := r.URL.Query().Get(from); v != "" {
 			q.Set(to, v)
