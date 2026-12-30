@@ -16,8 +16,8 @@ import (
 type Leg struct {
 	Meters  float64 `json:"meters"`
 	Seconds float64 `json:"seconds"`
-	// Line is the road as [lat, lon] points.
-	Line [][2]float64 `json:"-"`
+	// Line is the road as [lat, lon] points, for drawing the leg on the map.
+	Line [][2]float64 `json:"line,omitempty"`
 	// Arrive is the battery the car is estimated to have on arriving, in
 	// percent; it goes below zero when the leg is out of reach. Charger is
 	// a charger on the way, suggested when the car would arrive low.

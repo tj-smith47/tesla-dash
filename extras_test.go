@@ -221,3 +221,10 @@ func TestCurve(t *testing.T) {
 		}
 	}
 }
+
+func TestDue(t *testing.T) {
+	a := &api{}
+	if !a.due("tires", time.Hour) || a.due("tires", time.Hour) || !a.due("model", time.Hour) || !a.due("tires", 0) {
+		t.Error("due must allow the first ask of each kind and then wait")
+	}
+}

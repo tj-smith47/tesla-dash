@@ -2,7 +2,7 @@ import { $, getJSON, json, reason, state, sum } from "./core.js";
 import { offerClimate } from "./command.js";
 import { title } from "./drives.js";
 import { t } from "./lang.js";
-import { flyTo } from "./map.js";
+import { drawTrip, flyTo } from "./map.js";
 import { openPlace, streetAddress } from "./place.js";
 import { chip, chipRow, el, empty, fieldLabel, heading, iconButton, rowText, say, spotRow, statusLine } from "./ui.js";
 import { dots, duration, miles, percent, roadMiles, time } from "./units.js";
@@ -46,6 +46,7 @@ export function drawPlan(message, bad) {
     heading(t("plan.saved")), savedTrips(p),
     ...(p.length ? [] : [empty(t("plan.empty"))]),
   );
+  drawTrip(left);
   if (left.length) addLegs(p, left);
 }
 
@@ -133,6 +134,7 @@ async function addLegs(p, left) {
   const legs = await getJSON("api/plan/legs").catch(() => null);
   if (!legs || state.plan !== p || state.tab !== "plan") return;
   const known = left.filter((s) => legs[s.id]);
+  drawTrip(left, known.map((s) => legs[s.id].line || []));
   for (const s of known) {
     const leg = legs[s.id], stop = $("list").querySelector(`[data-stop="${s.id}"]`), line = stop.querySelector(".mono");
     line.textContent += " · " + miles(leg.meters) + ", " + duration(leg.seconds);

@@ -257,6 +257,7 @@ body.playing-open .vitals { display: none; }
 #scrub::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 30%, transparent); border: 0; }
 .speed { min-width: 48px; height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-soft); background: none; font-size: 13px; font-weight: 500; }
 
+.plan-pin { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--panel); border: 2px solid var(--blue); color: var(--text); font-size: 12px; font-weight: 600; }
 .pin { width: 14px; height: 14px; border-radius: 50%; background: var(--panel); border: 3px solid var(--blue); cursor: pointer; padding: 0; }
 .drop { width: 22px; height: 30px; pointer-events: none; }
 .flag { width: 22px; height: 28px; pointer-events: none; }

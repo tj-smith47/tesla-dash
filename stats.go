@@ -265,14 +265,15 @@ func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {
 // tires stores the car's tire pressures from Tesla's API when the newest
 // ones on record are over half an hour old. The live stream reports them as
 // unavailable on this car, so without this there would be none. A sleeping
-// car is not woken: its last pressures stay on record.
+// car is not asked, and an awake one at most every half hour, answered or
+// not: its last pressures stay on record.
 func (a *api) tires(ctx context.Context) {
 	if a.sender == "" {
 		return
 	}
 	var fresh bool
 	_ = a.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM readings WHERE field = 'TpmsPressureFl' AND jsonb_typeof(value) = 'number' AND ts > now() - interval '30 minutes')`).Scan(&fresh)
-	if fresh {
+	if fresh || !a.awake(ctx) || !a.due("tires", 30*time.Minute) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)

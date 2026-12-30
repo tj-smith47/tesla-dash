@@ -4,7 +4,7 @@ import { renderCharges } from "./charging.js";
 import { estimated, isHome, meters, seconds, selfShare, shown, title, tripsOf } from "./drives.js";
 import { renderInsights } from "./insights.js";
 import { t } from "./lang.js";
-import { drawRoutes, fit, placeCar, ready } from "./map.js";
+import { drawRoutes, drawTrip, fit, placeCar, ready } from "./map.js";
 import { openPlace } from "./place.js";
 import { renderPlan } from "./plan.js";
 import { closePlayer, playDrives, selectDrive } from "./playback.js";
@@ -52,6 +52,7 @@ export async function load(quiet) {
 
 export function render() {
   $("feed-view").dataset.tab = state.tab;
+  if (state.tab !== "plan") drawTrip();
   $("play-all").hidden = true;
   $("list").replaceChildren();
   $("self-line").hidden = true;

@@ -2,8 +2,7 @@
 
 # tesla-dash
 
-A self-hosted dashboard for your Tesla: every drive and charge on your own map,
-and the controls you use every day.
+A self-hosted dashboard for your Tesla.
 
 [![test](https://github.com/tj-smith47/tesla-dash/actions/workflows/test.yml/badge.svg)](https://github.com/tj-smith47/tesla-dash/actions/workflows/test.yml)
 [![release](https://github.com/tj-smith47/tesla-dash/actions/workflows/release.yml/badge.svg)](https://github.com/tj-smith47/tesla-dash/actions/workflows/release.yml)
@@ -20,78 +19,79 @@ and the controls you use every day.
 
 ![The Activity tab: a week of drives drawn on the map, with the trip list beside it](docs/images/activity.png)
 
-tesla-dash reads the car's own telemetry stream, keeps the history in your database,
-and draws it on a map. Map tiles, addresses, routes and business listings are served
-from your own machines, so the car's position is not sent anywhere to be looked up.
-The site takes its name, model and paint color from the car, and one site can hold
-several cars.
+tesla-dash records your car's telemetry into Postgres and shows it on a map. Map
+tiles, address search, routing and business listings run on your own hardware.
 
 ## Features
 
-Everything here is in one place, in any browser, in English, Simplified Chinese,
-German, French or Dutch.
+### Drives
 
-### What the Tesla app does not do
+- Record your drive history and play it back on the map
+- Speed and battery graphs for each drive
+- See how much of a drive was on Full Self-Driving
+- Group drives into home-to-home trips
+- Totals by day, week, month or custom range
+- Name a place and track visits to it
+- Share past drives with a link that expires after seven days
+- Export drives as GPX
 
-**Drives and places**
+![A drive selected on the map, with its playback bar, stats and speed and battery graphs](docs/images/drive.png)
 
-- Every drive on the map, with playback, speed and battery graphs, and the share
-  driven by Full Self-Driving.
-- Drives grouped into home-to-home trips, with totals by day, week, month or any range.
-- Any place named, with every visit to it listed.
-- A link to chosen past drives that works for seven days without a login.
-- Any drive exported as GPX.
+### Charging
 
-**Charging and battery**
+- Charging history with energy, power, location and cost
+- Billed amounts and PDF receipts for Supercharger sessions
+- Charging curves
+- Battery health over time
+- Parked drain per day
+- Energy use by temperature and by speed
 
-- Every charging session with its energy, power, place and cost. Supercharger sessions
-  show what Tesla billed, with the PDF receipt; the rest are estimated at your price.
-- The charging curve of every session: power against battery level.
-- Battery health: the range and energy a full pack holds, day by day.
-- Percent lost per day while parked.
-- Energy per mile by outside temperature and by speed.
+### Car
 
-**The car**
+- Battery pack and motor temperatures, lifetime energy used
+- Recent alerts
+- Sentry and alarm events
+- Software version history
+- Time spent driving, charging, awake and asleep
 
-- Battery pack and motor temperatures, and lifetime energy used.
-- The car's recent alerts with Tesla's advice.
-- Every time Sentry noticed something or the alarm went off, and where.
-- Every software version the car has run, with dates.
-- Hours spent driving, charging, awake and asleep each week.
+### Trip planning
 
-**Planning**
+- Plan multi-stop trips and save them for reuse
+- Route and stops drawn on the map, with drive time and arrival battery per leg
+- Charging stops added when a leg is longer than the range
+- Schedule a departure to precondition the cabin and send the first stop
+- Re-sends your destination if the car replaces it
 
-- Multi-stop trips saved for reuse, with charging stops added when a leg is longer
-  than the range. Each stop is sent when the car parks at the one before.
-- A departure time on a trip: the cabin starts 30 minutes ahead and the first stop is
-  on the screen.
-- If the car replaces your destination as you get in, it is sent once more.
+![The Plan tab: a three-stop trip with drive times and arrival battery, and the route on the map](docs/images/plan.png)
 
-**Notifications**
+### Notifications
 
-- Your choice of notifications, sent to your own webhook: alarm, left unlocked away
-  from home, not plugged in at home by evening, update ready, low tire, and arrivals
-  and departures per place.
-- "On my way": a message to someone when a drive starts from one place or toward
-  another, with the arrival time and a live link.
+- Alarm, left unlocked, not plugged in at home, update ready, low tire
+- Arrivals and departures per place
+- "On my way" messages to someone else, with ETA and a live link
+- Works with ntfy, Apprise, Home Assistant or any webhook
 
-**Your data**
-
-- The history lives in your database, with one backup file that restores into a new
-  installation.
-- Import from a TeslaFi export or TeslaMate's positions table.
-- Each car appears in Home Assistant as a device.
-
-### What you already use the app for
+### Controls
 
 - Climate, seats, defrost and climate schedules
 - Locks, trunks, windows, lights, horn and Sentry
 - Charge limit, charging current, charging schedules, start and stop
 - Media, car name, valet and guest mode, PIN to drive, speed limit
-- Software update install, and sending a destination
+- Install software updates
+- Send a destination to the car
 
-Each control appears only when your Tesla login is allowed to use it. With no
-commands granted, the site is read-only.
+Controls follow the scopes on your Tesla token. Without command scopes the site
+is read-only.
+
+### General
+
+- Multi-car support
+- Home Assistant integration through MQTT discovery
+- Backup and restore
+- Import from TeslaFi and TeslaMate
+- Optional built-in password login
+- Five themes plus a custom one
+- Available in English, Simplified Chinese, German, French and Dutch
 
 <p align="center">
   <img src="docs/images/car.png" alt="The Car tab: climate, locks, Sentry and the car's readings" width="24%">
@@ -102,9 +102,9 @@ commands granted, the site is read-only.
 
 ## Quick start
 
-You need a Tesla developer account with a Fleet API app, and
-[Tesla fleet-telemetry](https://github.com/teslamotors/fleet-telemetry) reachable
-by the car. [Installing](docs/install.md) has the full list.
+Requires a Tesla developer account with a Fleet API app, and
+[fleet-telemetry](https://github.com/teslamotors/fleet-telemetry) set up for your
+car. See [Installing](docs/install.md) for the details.
 
 ```bash
 cd deploy/compose
@@ -113,19 +113,17 @@ docker compose up -d        # the site is on 127.0.0.1:8080
 docker compose --profile controls up -d   # with commands
 ```
 
-Do not put the site on the internet without a login. See
+Don't expose the site to the internet without a login. See
 [Access and privacy](docs/access.md).
 
 ## Documentation
 
-| Page | What it covers |
-|---|---|
-| [Installing](docs/install.md) | How the parts fit together, what you need, Docker Compose and Kubernetes |
-| [Configuration](docs/configuration.md) | Every environment variable, and which Tesla scopes enable which controls |
-| [Access and privacy](docs/access.md) | Logins, share links, and what leaves your network |
-| [Notifications](docs/notifications.md) | Receivers, on-my-way messages and Home Assistant |
-| [Languages and themes](docs/customizing.md) | Adding a language, themes and car drawings |
-| [Limits](docs/limits.md) | What Tesla does not offer and what is approximate |
+- [Installing](docs/install.md): requirements, Docker Compose, Kubernetes
+- [Configuration](docs/configuration.md): environment variables and Tesla scopes
+- [Access and privacy](docs/access.md): logins, share links, what leaves your network
+- [Notifications](docs/notifications.md): receivers, on-my-way messages, Home Assistant
+- [Languages and themes](docs/customizing.md): adding a language or a theme
+- [Limits](docs/limits.md): what Tesla doesn't offer and what is approximate
 
 ## Development
 
@@ -135,8 +133,8 @@ task lint    # golangci-lint
 task build
 ```
 
-The page is plain HTML, CSS and JavaScript modules in `web/`, embedded in the binary.
-It has no build step.
+The frontend is plain HTML, CSS and JavaScript modules in `web/`, embedded in the
+binary. There is no build step.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 

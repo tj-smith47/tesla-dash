@@ -36,7 +36,7 @@ const collection = (features) => ({ type: "FeatureCollection", features });
 const line = (coordinates, properties = {}) => ({ type: "Feature", properties, geometry: { type: "LineString", coordinates } });
 // The style has to be loaded before anything can be drawn on it.
 export const ready = new Promise((resolve) => map.on("load", () => {
-  for (const id of ["route", "done", "ahead"]) map.addSource(id, { type: "geojson", data: collection([]) });
+  for (const id of ["route", "done", "ahead", "plan"]) map.addSource(id, { type: "geojson", data: collection([]) });
   const round = { "line-cap": "round", "line-join": "round" };
   const kind = (k) => ["==", ["get", "kind"], k];
   map.addLayer({ id: "route-glow", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: round, paint: { "line-color": ["case", kind("self"), T.live, T.accent], "line-opacity": 0.18, "line-width": 16 } });
@@ -45,6 +45,7 @@ export const ready = new Promise((resolve) => map.on("load", () => {
   map.addLayer({ id: "route", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: round, paint: { "line-color": ["case", kind("self"), T.live, T.accent], "line-width": 4 } });
   // The road the car plans to take from where it is now.
   map.addLayer({ id: "ahead", type: "line", source: "ahead", layout: { "line-join": "round" }, paint: { "line-color": T.text, "line-opacity": 0.55, "line-width": 2.5, "line-dasharray": [0.5, 2] } });
+  map.addLayer({ id: "plan", type: "line", source: "plan", layout: round, paint: { "line-color": T.accent, "line-opacity": 0.9, "line-width": 4 } });
   map.addLayer({ id: "done", type: "line", source: "done", layout: round, paint: { "line-color": T.text, "line-width": 4 } });
   resolve();
 }));
@@ -147,6 +148,19 @@ export function drawRoutes(drives) {
     seen.push(e);
     pins.push(pinButton("pin", title(e), e, () => page.openPlace(e)));
   }
+}
+// The planned trip: the road to each stop still ahead and a numbered pin on
+// each stop. Called with nothing, it clears them.
+let planPins = [];
+export function drawTrip(stops = [], lines = []) {
+  map.getSource("plan")?.setData(collection(lines.map((l) => line(l.map(([lat, lon]) => [lon, lat])))));
+  for (const pin of planPins) pin.remove();
+  planPins = stops.map((s, i) => new maplibregl.Marker({ element: el(`<span class="plan-pin">${i + 1}</span>`) }).setLngLat([s.lon, s.lat]).addTo(map));
+  if (!stops.length) return;
+  const box = new maplibregl.LngLatBounds();
+  for (const s of stops) box.extend([s.lon, s.lat]);
+  for (const l of lines) for (const [lat, lon] of l) box.extend([lon, lat]);
+  map.fitBounds(box, { padding: padding(), maxZoom: 15, duration: reducedMotion ? 0 : 900 });
 }
 // A button on the map. The click stops there, so the map does not take it too.
 export function pinButton(kind, label, spot, onClick, icon = "") {

@@ -51,13 +51,50 @@ func (a *api) read(ctx context.Context, path string, timeout time.Duration) ([]b
 	return nil, say("sender.noAnswer")
 }
 
+// keep is how long an answer from Tesla is reused before asking again.
+// Schedules are not kept: they are read only when the owner asks, and must
+// show a change just made.
+var keep = map[string]time.Duration{"alerts": 10 * time.Minute, "notes": 6 * time.Hour, "drivers": 6 * time.Hour, "service": 6 * time.Hour}
+
+type kept struct {
+	at  time.Time
+	raw []byte
+}
+
+// due reports whether what was last asked of Tesla at least every ago, and
+// if so marks it as asked now, whatever the answer turns out to be.
+func (a *api) due(what string, every time.Duration) bool {
+	now := time.Now()
+	last, _ := a.asked.Load(what)
+	if at, ok := last.(time.Time); ok && now.Sub(at) < every {
+		return false
+	}
+	a.asked.Store(what, now)
+	return true
+}
+
+// awake reports whether the car has sent anything in the time after which
+// it is taken to be asleep. A sleeping car answers Tesla's data requests
+// with nothing, and they are billed all the same.
+func (a *api) awake(ctx context.Context) bool {
+	var yes bool
+	_ = a.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM readings WHERE ts > now() - make_interval(secs => $1))`, asleepAfter.Seconds()).Scan(&yes)
+	return yes
+}
+
 // serveRead answers with one of the sender's records, cut down to what the
 // page shows by reduce.
 func serveRead[T any](a *api, w http.ResponseWriter, r *http.Request, what string, timeout time.Duration, reduce func([]byte) (T, error)) {
-	raw, why := a.read(r.Context(), "/read/"+what, timeout)
-	if why != nil {
-		a.refuse(w, r, http.StatusBadGateway, why)
-		return
+	var raw []byte
+	if had, ok := a.kept.Load(what); ok && time.Since(had.(kept).at) < keep[what] {
+		raw = had.(kept).raw
+	} else {
+		var why *words
+		if raw, why = a.read(r.Context(), "/read/"+what, timeout); why != nil {
+			a.refuse(w, r, http.StatusBadGateway, why)
+			return
+		}
+		a.kept.Store(what, kept{time.Now(), raw})
 	}
 	out, err := reduce(raw)
 	if err != nil {

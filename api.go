@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -14,6 +15,10 @@ import (
 )
 
 type api struct {
+	// asked is when each kind of request was last made to Tesla, and kept
+	// the last answers worth reusing. Tesla bills every request, including
+	// the ones a sleeping car does not answer.
+	asked, kept sync.Map
 	// vin is the car this is about, and db the database as that car sees
 	// it. pool is the whole database, for what is not about one car.
 	vin  string
@@ -379,8 +384,8 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	}
 	if model := a.model.Load(); model != nil {
 		now.Model = *model
-	} else if last := a.modelAsked.Load(); time.Now().Unix()-last > 900 && a.modelAsked.CompareAndSwap(last, time.Now().Unix()) {
-		// A sleeping car does not answer; asking again later costs little.
+	} else if last := a.modelAsked.Load(); time.Now().Unix()-last > 900 && a.awake(ctx) && a.modelAsked.CompareAndSwap(last, time.Now().Unix()) {
+		// A sleeping car does not answer and the request is still billed.
 		go a.askModel(context.WithoutCancel(ctx))
 	}
 	var raw, gear, dest []byte
