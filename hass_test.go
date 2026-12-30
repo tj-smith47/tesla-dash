@@ -21,7 +21,7 @@ func TestHassDiscovery(t *testing.T) {
 		t.Errorf("device: %v", battery["device"])
 	}
 	var where map[string]any
-	json.Unmarshal(msgs["homeassistant/device_tracker/tesla_dash_vin123/location/config"], &where)
+	_ = json.Unmarshal(msgs["homeassistant/device_tracker/tesla_dash_vin123/location/config"], &where)
 	if where["json_attributes_topic"] != "telemetry/VIN123/v/Location" || where["state_topic"] != nil {
 		t.Errorf("tracker: %v", where)
 	}

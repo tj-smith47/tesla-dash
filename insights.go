@@ -318,7 +318,7 @@ func (a *api) handleInsights(w http.ResponseWriter, r *http.Request) {
 	from := now.Add(-stateDays * 24 * time.Hour).Truncate(time.Minute)
 	// Nothing is known about the time before the first reading.
 	var first *time.Time
-	if a.db.QueryRow(ctx, `SELECT min(ts) FROM readings WHERE ts >= $1`, from).Scan(&first); first != nil {
+	if _ = a.db.QueryRow(ctx, `SELECT min(ts) FROM readings WHERE ts >= $1`, from).Scan(&first); first != nil {
 		from = first.Truncate(time.Minute)
 	}
 	recent := drives[:0:0]

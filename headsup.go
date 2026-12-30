@@ -79,7 +79,7 @@ func (l *leaving) reading(field string, payload []byte, prev *position, places [
 		}
 	case "DestinationName":
 		l.destName = ""
-		json.Unmarshal(payload, &l.destName)
+		_ = json.Unmarshal(payload, &l.destName)
 	case "MinutesToArrival":
 		l.minutes = nil
 		var m float64
@@ -171,7 +171,8 @@ func (a *api) announce(ctx context.Context, l *leaving, places []Place, now time
 		if h.Link {
 			link = a.liveLink(ctx, l.started, l.minutes, now)
 		}
-		go post(context.WithoutCancel(ctx), h.URL, h.Topic, headsUpText(a.lang(ctx), h, from, to, l.minutes, now, link))
+		text := headsUpText(a.lang(ctx), h, from, to, l.minutes, now, link)
+		go func() { _ = post(context.WithoutCancel(ctx), h.URL, h.Topic, text) }()
 	}
 }
 

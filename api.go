@@ -48,7 +48,7 @@ type api struct {
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(v)
 }
 
 type position struct {
@@ -134,11 +134,11 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 			}
 		case "Gear":
 			var g string
-			json.Unmarshal(raw, &g)
+			_ = json.Unmarshal(raw, &g)
 			gears = append(gears, GearChange{T: ts, Parked: g == "ShiftStateP"})
 		case "DestinationName":
 			var name string
-			json.Unmarshal(raw, &name)
+			_ = json.Unmarshal(raw, &name)
 			dests = append(dests, Destination{T: ts, Name: name})
 		case "DestinationLocation":
 			if p, ok := parsePosition(raw); ok {
@@ -331,7 +331,7 @@ func (a *api) charging(ctx context.Context) *Charging {
 		}
 		var v float64
 		if field == "DetailedChargeState" {
-			json.Unmarshal(raw, &state)
+			_ = json.Unmarshal(raw, &state)
 		} else if json.Unmarshal(raw, &v) == nil {
 			num[field] = &v
 		}
@@ -391,16 +391,16 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	}
 	p, _ := parsePosition(raw)
 	now.At, now.Lat, now.Lon = &at, p.Lat, p.Lon
-	a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'Gear' ORDER BY ts DESC LIMIT 1`).Scan(&gear)
-	a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'DestinationName' ORDER BY ts DESC LIMIT 1`).Scan(&dest)
+	_ = a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'Gear' ORDER BY ts DESC LIMIT 1`).Scan(&gear)
+	_ = a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'DestinationName' ORDER BY ts DESC LIMIT 1`).Scan(&dest)
 	var g string
-	json.Unmarshal(gear, &g)
+	_ = json.Unmarshal(gear, &g)
 	now.Driving = g != "" && g != "ShiftStateP" && time.Since(at) < stopGap
 	places, _ := a.places(ctx)
 	if now.Driving {
-		json.Unmarshal(dest, &now.Heading)
+		_ = json.Unmarshal(dest, &now.Heading)
 		var target []byte
-		a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'DestinationLocation' ORDER BY ts DESC LIMIT 1`).Scan(&target)
+		_ = a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'DestinationLocation' ORDER BY ts DESC LIMIT 1`).Scan(&target)
 		if t, ok := parsePosition(target); ok && now.Heading != "" {
 			dest := endAt(places, t.Lat, t.Lon)
 			if dest.Name == "" {
@@ -432,9 +432,9 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	// The car parked at its last shift into park, and the current drive
 	// began at the first gear reading after that.
 	var parked, left *time.Time
-	a.db.QueryRow(ctx, `SELECT max(ts) FROM readings WHERE field = 'Gear' AND value = '"ShiftStateP"'`).Scan(&parked)
+	_ = a.db.QueryRow(ctx, `SELECT max(ts) FROM readings WHERE field = 'Gear' AND value = '"ShiftStateP"'`).Scan(&parked)
 	if now.Driving && parked != nil {
-		a.db.QueryRow(ctx, `SELECT min(ts) FROM readings WHERE field = 'Gear' AND ts > $1`, *parked).Scan(&left)
+		_ = a.db.QueryRow(ctx, `SELECT min(ts) FROM readings WHERE field = 'Gear' AND ts > $1`, *parked).Scan(&left)
 		now.Since = left
 	} else {
 		now.Since = parked
@@ -449,7 +449,7 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 			// they are called.
 			for _, known := range [][2]string{{"LocatedAtWork", "Work"}, {"LocatedAtFavorite", "a favorite"}} {
 				var there bool
-				if a.db.QueryRow(ctx, `SELECT value = 'true' FROM readings WHERE field = $1 ORDER BY ts DESC LIMIT 1`, known[0]).Scan(&there); there {
+				if _ = a.db.QueryRow(ctx, `SELECT value = 'true' FROM readings WHERE field = $1 ORDER BY ts DESC LIMIT 1`, known[0]).Scan(&there); there {
 					now.Name, now.Suggest = known[1], known[1]
 					break
 				}
@@ -560,9 +560,9 @@ type Setup struct {
 func (a *api) handleSetup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	out := Setup{Sender: a.sender != "", Geocoder: a.geo != nil, Router: a.router != "", Alerts: a.alertURL != "", PublicURL: os.Getenv("PUBLIC_URL") != ""}
-	a.db.QueryRow(ctx, `SELECT max(ts) FROM readings`).Scan(&out.LastReading)
-	a.db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM places WHERE home)`).Scan(&out.Home)
-	a.db.QueryRow(ctx, `SELECT to_regclass('businesses') IS NOT NULL`).Scan(&out.Businesses)
+	_ = a.db.QueryRow(ctx, `SELECT max(ts) FROM readings`).Scan(&out.LastReading)
+	_ = a.db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM places WHERE home)`).Scan(&out.Home)
+	_ = a.db.QueryRow(ctx, `SELECT to_regclass('businesses') IS NOT NULL`).Scan(&out.Businesses)
 	writeJSON(w, out)
 }
 

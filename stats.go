@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -161,7 +162,7 @@ func (a *api) charges(ctx context.Context, from, to time.Time) ([]Charge, error)
 			return nil, err
 		}
 		var state string
-		json.Unmarshal(raw, &state)
+		_ = json.Unmarshal(raw, &state)
 		states = append(states, stateChange{T: ts, Charging: state == "DetailedChargeStateCharging" || state == "DetailedChargeStateStarting"})
 	}
 	if err := rows.Err(); err != nil || len(states) == 0 {
@@ -270,7 +271,7 @@ func (a *api) tires(ctx context.Context) {
 		return
 	}
 	var fresh bool
-	a.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM readings WHERE field = 'TpmsPressureFl' AND jsonb_typeof(value) = 'number' AND ts > now() - interval '30 minutes')`).Scan(&fresh)
+	_ = a.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM readings WHERE field = 'TpmsPressureFl' AND jsonb_typeof(value) = 'number' AND ts > now() - interval '30 minutes')`).Scan(&fresh)
 	if fresh {
 		return
 	}
@@ -287,14 +288,16 @@ func (a *api) tires(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	var values map[string]*float64
 	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&values) != nil {
 		return
 	}
 	for field, v := range values {
 		if v != nil && strings.HasPrefix(field, "Tpms") {
-			a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, to_jsonb($2::float8))`, field, *v)
+			if _, err := a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, to_jsonb($2::float8))`, field, *v); err != nil {
+				slog.Error("store tire pressure", "field", field, "err", err)
+			}
 		}
 	}
 	if low := lowTires(values); len(low) > 0 && a.alertURL != "" && a.setting(ctx, "alertLowTire") {

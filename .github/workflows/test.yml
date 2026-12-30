@@ -13,6 +13,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16
       - run: go vet ./...
       - run: go test ./...
       - run: for f in web/js/*.js; do node --check --input-type=module < "$f" || exit 1; done

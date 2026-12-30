@@ -82,7 +82,7 @@ func post(ctx context.Context, url, topic, message string) *words {
 		slog.Error("message not sent", "err", err)
 		return say("headsup.unreachable")
 	}
-	res.Body.Close()
+	_ = res.Body.Close()
 	if res.StatusCode >= 300 {
 		slog.Error("message refused", "status", res.StatusCode)
 		return say("headsup.answered", "status", strconv.Itoa(res.StatusCode))
@@ -98,7 +98,7 @@ func (a *api) notify(ctx context.Context, message ...*words) {
 		return
 	}
 	lang := a.lang(ctx)
-	post(ctx, a.alertURL, os.Getenv("ALERT_TOPIC"), a.named(lang, sentences(lang, message)))
+	_ = post(ctx, a.alertURL, os.Getenv("ALERT_TOPIC"), a.named(lang, sentences(lang, message)))
 }
 
 // handleLabel serves POST /api/labels: {"start": "<drive start>", "label":
@@ -188,7 +188,7 @@ func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="drives.csv"`)
 	out := csv.NewWriter(w)
-	out.Write([]string{"start", "end", "from", "from_address", "to", "to_address", "miles", "minutes", "self_driven_miles", "energy_kwh", "partly_estimated", "label"})
+	_ = out.Write([]string{"start", "end", "from", "from_address", "to", "to_address", "miles", "minutes", "self_driven_miles", "energy_kwh", "partly_estimated", "label"})
 	for _, d := range drives {
 		energy, estimated := "", "no"
 		if d.EnergyUsed != nil {
@@ -200,7 +200,7 @@ func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		out.Write([]string{
+		_ = out.Write([]string{
 			d.Start.Format(time.RFC3339), d.End.Format(time.RFC3339),
 			csvCell(d.From.Name), csvCell(d.From.Address), csvCell(d.To.Name), csvCell(d.To.Address),
 			fmt.Sprintf("%.1f", d.Meters/mile), fmt.Sprintf("%.0f", d.End.Sub(d.Start).Minutes()),
@@ -214,24 +214,24 @@ func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 func writeGPX(w http.ResponseWriter, drives []Drive) {
 	w.Header().Set("Content-Type", "application/gpx+xml")
 	w.Header().Set("Content-Disposition", `attachment; filename="drives.gpx"`)
-	fmt.Fprint(w, xml.Header, `<gpx version="1.1" creator="tesla-dash" xmlns="http://www.topografix.com/GPX/1/1">`+"\n")
+	_, _ = fmt.Fprint(w, xml.Header, `<gpx version="1.1" creator="tesla-dash" xmlns="http://www.topografix.com/GPX/1/1">`+"\n")
 	for _, d := range drives {
 		var name strings.Builder
-		xml.EscapeText(&name, []byte(d.From.Name+" to "+d.To.Name))
-		fmt.Fprintf(w, "<trk><name>%s</name><trkseg>\n", name.String())
+		_ = xml.EscapeText(&name, []byte(d.From.Name+" to "+d.To.Name))
+		_, _ = fmt.Fprintf(w, "<trk><name>%s</name><trkseg>\n", name.String())
 		for _, p := range d.Track {
-			fmt.Fprintf(w, `<trkpt lat="%.6f" lon="%.6f"><time>%s</time></trkpt>`+"\n", p[1], p[2], time.Unix(int64(p[0]), 0).UTC().Format(time.RFC3339))
+			_, _ = fmt.Fprintf(w, `<trkpt lat="%.6f" lon="%.6f"><time>%s</time></trkpt>`+"\n", p[1], p[2], time.Unix(int64(p[0]), 0).UTC().Format(time.RFC3339))
 		}
-		fmt.Fprint(w, "</trkseg></trk>\n")
+		_, _ = fmt.Fprint(w, "</trkseg></trk>\n")
 	}
-	fmt.Fprint(w, "</gpx>\n")
+	_, _ = fmt.Fprint(w, "</gpx>\n")
 }
 
 // settings are the owner's switches, each stored as "true" or "false".
 
 func (a *api) setting(ctx context.Context, key string) bool {
 	var on bool
-	a.db.QueryRow(ctx, `SELECT value = 'true' FROM settings WHERE key = $1`, key).Scan(&on)
+	_ = a.db.QueryRow(ctx, `SELECT value = 'true' FROM settings WHERE key = $1`, key).Scan(&on)
 	return on
 }
 
@@ -296,7 +296,7 @@ func (a *api) askSender(ctx context.Context, path string) (string, bool) {
 		slog.Error("ask sender", "path", path, "err", err)
 		return "", false
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	var text string
 	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 512)).Decode(&text) != nil {
 		return "", false
@@ -314,7 +314,9 @@ func (a *api) askName(ctx context.Context) {
 		return
 	}
 	if old := a.name.Load(); old == nil || *old != name {
-		a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('VehicleName', to_jsonb($1::text))`, name)
+		if _, err := a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('VehicleName', to_jsonb($1::text))`, name); err != nil {
+			slog.Error("store name", "err", err)
+		}
 	}
 	a.name.Store(&name)
 }
@@ -326,7 +328,9 @@ func (a *api) askModel(ctx context.Context) {
 	if !ok {
 		return
 	}
-	a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('CarModel', to_jsonb($1::text))`, answer)
+	if _, err := a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('CarModel', to_jsonb($1::text))`, answer); err != nil {
+		slog.Error("store model", "err", err)
+	}
 	a.setModel(answer)
 }
 
@@ -335,10 +339,10 @@ func (a *api) askModel(ctx context.Context) {
 func (a *api) setModel(answer string) {
 	model, color, _ := strings.Cut(answer, "|")
 	first := a.cars[0] == a
-	if model != "" && !(first && os.Getenv("CAR_MODEL") != "") {
+	if model != "" && (!first || os.Getenv("CAR_MODEL") == "") {
 		a.model.Store(&model)
 	}
-	if color != "" && !(first && os.Getenv("CAR_COLOR") != "") {
+	if color != "" && (!first || os.Getenv("CAR_COLOR") == "") {
 		a.color.Store(&color)
 	}
 }
@@ -366,12 +370,14 @@ func (a *api) can(ctx context.Context) Can {
 				canAsked.Store(time.Now().Unix() - 280)
 				return
 			}
-			defer res.Body.Close()
+			defer func() { _ = res.Body.Close() }()
 			var c Can
 			if res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 512)).Decode(&c) == nil {
 				canNow.Store(&c)
 				text, _ := json.Marshal(c)
-				a.pool.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('can', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, string(text))
+				if _, err := a.pool.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('can', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, string(text)); err != nil {
+					slog.Error("store login permissions", "err", err)
+				}
 			}
 		}()
 	}

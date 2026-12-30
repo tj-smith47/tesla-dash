@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,7 +29,7 @@ func (a *api) handleBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", `attachment; filename="tesla-dash-`+time.Now().Format("2006-01-02")+`.ndjson.gz"`)
 	zip := gzip.NewWriter(w)
-	defer zip.Close()
+	defer func() { _ = zip.Close() }()
 	dump := func(table, query string) error {
 		rows, err := a.pool.Query(r.Context(), query)
 		if err != nil {
@@ -40,16 +41,21 @@ func (a *api) handleBackup(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(&row); err != nil {
 				return err
 			}
-			fmt.Fprintf(zip, `{"table":%q,"row":%s}`+"\n", table, row)
+			if _, err := fmt.Fprintf(zip, `{"table":%q,"row":%s}`+"\n", table, row); err != nil {
+				return err
+			}
 		}
 		return rows.Err()
 	}
 	for table := range backupTables {
 		if err := dump(table, `SELECT to_jsonb(t) FROM `+table+` t`); err != nil {
+			slog.Error("backup", "table", table, "err", err)
 			return
 		}
 	}
-	dump("readings", `SELECT jsonb_build_object('vin', vin, 'ts', ts, 'field', field, 'value', value) FROM ONLY readings ORDER BY ts`)
+	if err := dump("readings", `SELECT jsonb_build_object('vin', vin, 'ts', ts, 'field', field, 'value', value) FROM ONLY readings ORDER BY ts`); err != nil {
+		slog.Error("backup", "table", "readings", "err", err)
+	}
 }
 
 // reading is one row on its way into the readings table. VIN is empty for
@@ -85,7 +91,7 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 		return
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE incoming (vin text, ts timestamptz, field text, value jsonb) ON COMMIT DROP`); err != nil {
 		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 		return
@@ -130,7 +136,10 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	for table, serial := range backupTables {
 		if serial != "" {
-			tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence($1, $2), (SELECT max(`+serial+`) FROM `+table+`))`, table, serial)
+			if _, err := tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence($1, $2), (SELECT max(`+serial+`) FROM `+table+`))`, table, serial); err != nil {
+				a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
+				return
+			}
 		}
 	}
 	added, err := tx.Exec(ctx, `INSERT INTO readings (vin, ts, field, value) SELECT vin, ts, field, value FROM incoming i WHERE NOT EXISTS (SELECT FROM readings r WHERE r.vin = i.vin AND r.field = i.field AND r.ts = i.ts)`)
@@ -145,7 +154,7 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 	if other > 0 {
 		done = say("backup.doneAlso", "readings", fmt.Sprint(added.RowsAffected()), "other", fmt.Sprint(other))
 	}
-	fmt.Fprint(w, done.in(a.lang(ctx)))
+	_, _ = fmt.Fprint(w, done.in(a.lang(ctx)))
 }
 
 // tableRow is one row of a small table, as a backup carries it.

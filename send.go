@@ -73,7 +73,7 @@ func (a *api) toSender(ctx context.Context, path string, req any) error {
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode >= 300 {
 		return refusal(res)
 	}
@@ -114,7 +114,7 @@ func (a *api) pass(method, path string, timeout time.Duration) http.HandlerFunc 
 			a.refuse(w, r, http.StatusBadGateway, say("sender.unreachable"))
 			return
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode >= 300 {
 			a.refuse(w, r, res.StatusCode, refusal(res))
 			return
@@ -123,7 +123,7 @@ func (a *api) pass(method, path string, timeout time.Duration) http.HandlerFunc 
 			w.Header().Set("Content-Type", t)
 		}
 		w.WriteHeader(res.StatusCode)
-		io.Copy(w, io.LimitReader(res.Body, 1<<16))
+		_, _ = io.Copy(w, io.LimitReader(res.Body, 1<<16))
 	}
 }
 
@@ -240,7 +240,7 @@ func runSender() {
 	mux.HandleFunc("GET /invoices", s.handleInvoices)
 	mux.HandleFunc("GET /read/{what}", s.handleRead)
 	mux.HandleFunc("GET /invoice/{id}", s.handleInvoice)
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
 	log.Print("sender listening on :8081")
 	log.Fatal((&http.Server{Addr: ":8081", Handler: s.forCar(mux), ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }
@@ -293,19 +293,19 @@ func (s *sender) command(ctx context.Context, base, command string, body any) er
 		if err != nil {
 			return err
 		}
-		switch {
-		case status == http.StatusOK:
+		switch status {
+		case http.StatusOK:
 			var out struct {
 				Response struct {
 					Result bool   `json:"result"`
 					Reason string `json:"reason"`
 				} `json:"response"`
 			}
-			if json.Unmarshal(text, &out); !out.Response.Result {
+			if _ = json.Unmarshal(text, &out); !out.Response.Result {
 				return say("sender.refused", "reason", out.Response.Reason)
 			}
 			return nil
-		case status == http.StatusRequestTimeout:
+		case http.StatusRequestTimeout:
 			if _, _, err := s.call(ctx, "/api/1/vehicles/"+s.car(ctx)+"/wake_up", nil); err != nil {
 				return err
 			}
@@ -314,7 +314,7 @@ func (s *sender) command(ctx context.Context, base, command string, body any) er
 				return say("sender.asleep")
 			case <-time.After(wakePause):
 			}
-		case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		case http.StatusUnauthorized, http.StatusForbidden:
 			return say("sender.login")
 		default:
 			return fmt.Errorf("tesla answered %d: %.200s", status, text)
@@ -351,8 +351,7 @@ func (s *sender) handleTires(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := out.Response.State
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]*float64{"TpmsPressureFl": t.FL, "TpmsPressureFr": t.FR, "TpmsPressureRl": t.RL, "TpmsPressureRr": t.RR, "TpmsRecommendedFront": t.Front, "TpmsRecommendedRear": t.Rear})
+	writeJSON(w, map[string]*float64{"TpmsPressureFl": t.FL, "TpmsPressureFr": t.FR, "TpmsPressureRl": t.RL, "TpmsPressureRr": t.RR, "TpmsRecommendedFront": t.Front, "TpmsRecommendedRear": t.Rear})
 }
 
 // handleName serves GET /name: what the owner called the car, from Tesla's
@@ -370,8 +369,7 @@ func (s *sender) handleName(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Tesla did not answer", http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(out.Response.Name)
+	writeJSON(w, out.Response.Name)
 }
 
 // Can is what the Tesla login in use allows, which decides the controls
@@ -408,7 +406,7 @@ func scopes(token string) []string {
 	var claims struct {
 		Scopes []string `json:"scp"`
 	}
-	json.Unmarshal(raw, &claims)
+	_ = json.Unmarshal(raw, &claims)
 	return claims.Scopes
 }
 
@@ -499,7 +497,7 @@ func relay(w http.ResponseWriter, status int, text []byte, kind string) {
 		w.Header().Set("Content-Type", kind)
 	}
 	w.WriteHeader(status)
-	w.Write(text)
+	_, _ = w.Write(text)
 }
 
 // handleCan serves GET /can: what the login allows.
@@ -509,8 +507,7 @@ func (s *sender) handleCan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Tesla refused the login", http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(allowed(scopes(token), s.signed != ""))
+	writeJSON(w, allowed(scopes(token), s.signed != ""))
 }
 
 // modelLabel turns the car's own description of itself into the words on
@@ -562,8 +559,7 @@ func (s *sender) handleModel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The car did not answer", http.StatusServiceUnavailable)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(modelLabel(out.Response.Config.CarType, out.Response.Config.Trim) + "|" + paint(out.Response.Config.Color))
+	writeJSON(w, modelLabel(out.Response.Config.CarType, out.Response.Config.Trim)+"|"+paint(out.Response.Config.Color))
 }
 
 // Site is a Supercharger near the car, with how many stalls are free.
@@ -607,8 +603,7 @@ func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
 	for _, c := range out.Response.Superchargers {
 		sites = append(sites, Site{Name: c.Name, Lat: c.Location.Lat, Lon: c.Location.Long, Miles: c.Miles, Available: c.Available, Total: c.Total, Closed: c.Closed})
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(sites)
+	writeJSON(w, sites)
 }
 
 // CommandRequest asks the car to do something. Charging: {"action": "limit",
@@ -718,7 +713,10 @@ func ofDay(minutes int) bool { return minutes >= 0 && minutes < 24*60 }
 // signed, so they go through the signing proxy.
 func (s *sender) handleCommand(w http.ResponseWriter, r *http.Request) {
 	var req CommandRequest
-	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
+		senderRefuse(w, http.StatusBadRequest, say("error.request"))
+		return
+	}
 	command, body := "", map[string]any{}
 	level := req.Level >= 0 && req.Level <= 3
 	pin := validPin.MatchString(req.Pin)
@@ -863,7 +861,7 @@ func (s *sender) requestAt(ctx context.Context, base, method, path string, body 
 	if err != nil {
 		return 0, nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	text, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
 	return res.StatusCode, text, err
 }
@@ -892,7 +890,7 @@ func (s *sender) token(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	var out struct {
 		Access  string `json:"access_token"`
 		Refresh string `json:"refresh_token"`

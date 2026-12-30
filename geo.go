@@ -133,7 +133,7 @@ func (g *geocoder) get(ctx context.Context, path string, query url.Values) ([]ph
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("geocoder answered %s", resp.Status)
 	}

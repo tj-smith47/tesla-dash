@@ -20,11 +20,11 @@ func TestSenderWakesTheCarAndKeepsItsLogin(t *testing.T) {
 		calls = append(calls, r.URL.Path)
 		switch {
 		case r.URL.Path == "/token":
-			r.ParseForm()
+			_ = r.ParseForm()
 			if r.Form.Get("refresh_token") != "seed" {
 				t.Errorf("refresh token = %q", r.Form.Get("refresh_token"))
 			}
-			w.Write([]byte(`{"access_token":"a1","refresh_token":"r2","expires_in":28800}`))
+			_, _ = w.Write([]byte(`{"access_token":"a1","refresh_token":"r2","expires_in":28800}`))
 		case r.Header.Get("Authorization") != "Bearer a1":
 			w.WriteHeader(http.StatusUnauthorized)
 		case strings.HasSuffix(r.URL.Path, "/wake_up"):
@@ -33,11 +33,11 @@ func TestSenderWakesTheCarAndKeepsItsLogin(t *testing.T) {
 			w.WriteHeader(http.StatusRequestTimeout)
 		default:
 			var body map[string]any
-			json.NewDecoder(r.Body).Decode(&body)
+			_ = json.NewDecoder(r.Body).Decode(&body)
 			if body["lat"] != 47.5 || body["lon"] != -122.0 {
 				t.Errorf("body = %v", body)
 			}
-			w.Write([]byte(`{"response":{"result":true,"reason":""}}`))
+			_, _ = w.Write([]byte(`{"response":{"result":true,"reason":""}}`))
 		}
 	}))
 	defer tesla.Close()

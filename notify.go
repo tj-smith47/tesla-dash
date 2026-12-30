@@ -60,9 +60,9 @@ func (c *carState) reading(field string, payload []byte, now time.Time) *alert {
 	var text string
 	var number float64
 	var flag bool
-	json.Unmarshal(payload, &text)
-	json.Unmarshal(payload, &number)
-	json.Unmarshal(payload, &flag)
+	_ = json.Unmarshal(payload, &text)
+	_ = json.Unmarshal(payload, &number)
+	_ = json.Unmarshal(payload, &flag)
 	switch field {
 	case "Gear":
 		c.parked, c.seen = text == "ShiftStateP" || string(payload) == "null", true

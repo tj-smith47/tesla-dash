@@ -12,7 +12,7 @@ import (
 
 func TestLogin(t *testing.T) {
 	l := &login{password: "open sesame", lang: func(context.Context) string { return "en" }}
-	site := l.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("inside")) }))
+	site := l.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("inside")) }))
 	get := func(path, cookie string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		if cookie != "" {

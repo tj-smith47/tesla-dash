@@ -34,7 +34,7 @@ func TestCommands(t *testing.T) {
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		got = r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:] + " " + string(body)
-		w.Write([]byte(`{"response":{"result":true}}`))
+		_, _ = w.Write([]byte(`{"response":{"result":true}}`))
 	}))
 	defer proxy.Close()
 	s := &sender{vins: []string{"VIN"}, api: proxy.URL, signed: proxy.URL, client: proxy.Client(), access: "a", expires: time.Now().Add(time.Hour)}
@@ -102,7 +102,7 @@ func TestReadSchedulesWakesTheCar(t *testing.T) {
 		case asleep:
 			w.WriteHeader(http.StatusRequestTimeout)
 		default:
-			w.Write([]byte(`{"response":{}}`))
+			_, _ = w.Write([]byte(`{"response":{}}`))
 		}
 	}))
 	defer tesla.Close()

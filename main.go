@@ -135,7 +135,9 @@ func main() {
 	// Trips were first counted from the place named Home; mark it once, so
 	// the owner's later choice of home is not overridden at every start.
 	if tag, err := db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('homeSeeded', 'true') ON CONFLICT DO NOTHING`); err == nil && tag.RowsAffected() == 1 {
-		db.Exec(ctx, `UPDATE places SET home = true WHERE id = (SELECT id FROM places WHERE lower(name) = 'home' ORDER BY id LIMIT 1)`)
+		if _, err := db.Exec(ctx, `UPDATE places SET home = true WHERE id = (SELECT id FROM places WHERE lower(name) = 'home' ORDER BY id LIMIT 1)`); err != nil {
+			slog.Error("mark home", "err", err)
+		}
 	}
 
 	source := os.Getenv("TILES_SOURCE")
@@ -262,14 +264,14 @@ func main() {
 			http.Error(w, "database unreachable", http.StatusServiceUnavailable)
 			return
 		}
-		w.Write([]byte("ok\n"))
+		_, _ = w.Write([]byte("ok\n"))
 	})
 	srv := &http.Server{Addr: ":8080", Handler: (&login{password: os.Getenv("PASSWORD"), lang: g[0].lang}).guard(http.NewCrossOriginProtection().Handler(mux)), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		srv.Shutdown(shutdown)
+		_ = srv.Shutdown(shutdown)
 	}()
 	slog.Info("listening", "addr", srv.Addr)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

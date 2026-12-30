@@ -78,7 +78,7 @@ func (a *api) handleSavePlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	keep := []int64{}
 	for i, s := range in {
 		s.Name = strings.TrimSpace(s.Name)
@@ -330,14 +330,20 @@ func (a *api) handleLoadPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var stops []PlanStop
-	json.Unmarshal(raw, &stops)
+	if json.Unmarshal(raw, &stops) != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
-	defer tx.Rollback(ctx)
-	tx.Exec(ctx, `DELETE FROM plan_stops`)
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `DELETE FROM plan_stops`); err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
 	for i, s := range stops {
 		if _, err := tx.Exec(ctx, `INSERT INTO plan_stops (position, name, address, lat, lon) VALUES ($1, $2, $3, $4, $5)`, i, s.Name, s.Address, s.Lat, s.Lon); err != nil {
 			http.Error(w, "database error", http.StatusInternalServerError)

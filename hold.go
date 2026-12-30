@@ -74,11 +74,15 @@ func (a *api) remember(ctx context.Context, req SendRequest) {
 
 func (a *api) saveSent(ctx context.Context, rec *sentRecord) {
 	if rec == nil {
-		a.db.Exec(ctx, `DELETE FROM settings WHERE key = $1`, a.key(sentKey))
+		if _, err := a.db.Exec(ctx, `DELETE FROM settings WHERE key = $1`, a.key(sentKey)); err != nil {
+			slog.Error("forget sent destination", "err", err)
+		}
 		return
 	}
 	text, _ := json.Marshal(rec)
-	a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, a.key(sentKey), string(text))
+	if _, err := a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, a.key(sentKey), string(text)); err != nil {
+		slog.Error("store sent destination", "err", err)
+	}
 }
 
 // hold reacts to the car reporting where it is headed, or that it is headed
@@ -94,7 +98,7 @@ func (a *api) hold(ctx context.Context, to, car *position) {
 	}
 	var gear string
 	var gearAt time.Time
-	a.db.QueryRow(ctx, `SELECT value #>> '{}', ts FROM readings WHERE field = 'Gear' ORDER BY ts DESC LIMIT 1`).Scan(&gear, &gearAt)
+	_ = a.db.QueryRow(ctx, `SELECT value #>> '{}', ts FROM readings WHERE field = 'Gear' ORDER BY ts DESC LIMIT 1`).Scan(&gear, &gearAt)
 	switch holdDecision(rec, time.Now(), to, car, gear == "ShiftStateP" || gear == "", gearAt) {
 	case holdForget:
 		a.saveSent(ctx, nil)

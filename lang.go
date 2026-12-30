@@ -82,7 +82,7 @@ func sentences(lang string, texts []*words) string {
 // lang is the language the owner picked, English until then.
 func (a *api) lang(ctx context.Context) string {
 	var lang string
-	a.db.QueryRow(ctx, `SELECT value FROM settings WHERE key = 'pref.lang'`).Scan(&lang)
+	_ = a.db.QueryRow(ctx, `SELECT value FROM settings WHERE key = 'pref.lang'`).Scan(&lang)
 	if _, ok := catalogs[lang]; !ok {
 		return "en"
 	}

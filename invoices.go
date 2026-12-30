@@ -104,7 +104,7 @@ func (a *api) pullInvoices(ctx context.Context) {
 			return
 		}
 		raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		res.Body.Close()
+		_ = res.Body.Close()
 		if res.StatusCode != http.StatusOK {
 			// A login without the charging scope is refused here; the
 			// estimated prices stay in use.

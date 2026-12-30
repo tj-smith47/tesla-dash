@@ -56,12 +56,14 @@ func TestTextsAreUsedAndExist(t *testing.T) {
 	english := catalogs["en"].text
 	used := regexp.MustCompile("(?:\\b(?:t|say)\\(|data-(?:t|aria-label|title|placeholder)=)\"([\\w.]+)\"")
 	files, _ := filepath.Glob("*.go")
-	fs.WalkDir(web, "web", func(path string, d fs.DirEntry, err error) error {
+	if err := fs.WalkDir(web, "web", func(path string, d fs.DirEntry, err error) error {
 		if strings.HasPrefix(path, "web/js/") || path == "web/index.html" {
 			files = append(files, path)
 		}
 		return err
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var all strings.Builder
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {

@@ -34,7 +34,7 @@ func (a *api) read(ctx context.Context, path string, timeout time.Duration) ([]b
 		slog.Error("read", "path", path, "err", err)
 		return nil, say("sender.noAnswer")
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	switch {
 	case res.StatusCode == http.StatusOK:
 		raw, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
@@ -349,7 +349,7 @@ func (a *api) handleReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": cmp.Or(name, "invoice.pdf")}))
-	w.Write(pdf)
+	_, _ = w.Write(pdf)
 }
 
 // handleRename serves POST /api/name: {"name": "Rosie"}. The car sends its
@@ -382,8 +382,8 @@ var doorNames = []string{"DriverFront", "DriverRear", "PassengerFront", "Passeng
 func doors(raw []byte) map[string]bool {
 	var state map[string]bool
 	var open string
-	json.Unmarshal(raw, &state)
-	json.Unmarshal(raw, &open)
+	_ = json.Unmarshal(raw, &state)
+	_ = json.Unmarshal(raw, &open)
 	names := strings.Split(open, "|")
 	out := map[string]bool{}
 	for _, door := range doorNames {

@@ -150,7 +150,7 @@ func (a *api) savePlan(ctx context.Context, stops []PlanStop, added bool) {
 		slog.Error("plan charging", "err", err)
 		return
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	for i, s := range stops {
 		if s.ID != 0 {
 			_, err = tx.Exec(ctx, `UPDATE plan_stops SET position = $1 WHERE id = $2`, i, s.ID)
@@ -250,7 +250,7 @@ func (a *api) route(ctx context.Context, points ...[2]float64) (Leg, error) {
 	if err != nil {
 		return Leg{}, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	var out struct {
 		Routes []struct {
 			Distance float64 `json:"distance"`

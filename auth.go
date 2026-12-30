@@ -60,7 +60,7 @@ func (l *login) guard(next http.Handler) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(status)
-		w.Write([]byte(strings.NewReplacer("%LANG%", lang, "%SIGNIN%", say("login.title").in(lang), "%PASSWORD%", say("login.password").in(lang), "%NEXT%", html.EscapeString(to), "%NOTE%", note).Replace(loginPage)))
+		_, _ = w.Write([]byte(strings.NewReplacer("%LANG%", lang, "%SIGNIN%", say("login.title").in(lang), "%PASSWORD%", say("login.password").in(lang), "%NEXT%", html.EscapeString(to), "%NOTE%", note).Replace(loginPage)))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path

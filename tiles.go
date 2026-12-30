@@ -109,7 +109,7 @@ func readArchive(path string) (archive, error) {
 	if err != nil {
 		return archive{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	buf := make([]byte, pmtiles.HeaderV3LenBytes)
 	if _, err := io.ReadFull(f, buf); err != nil {
 		return archive{}, err
@@ -164,7 +164,7 @@ func (t *tiles) handle(w http.ResponseWriter, r *http.Request) {
 		// Archives are only ever added, so a tile that exists does not change
 		// for the life of a page.
 		w.Header().Set("Cache-Control", "private, max-age=86400")
-		w.Write(body)
+		_, _ = w.Write(body)
 		return
 	}
 	// A 404 makes the map keep drawing the parent tile, scaled up, where an
@@ -245,7 +245,7 @@ func (t *tiles) coverRegion(lat, lon float64) {
 			t.mu.Lock()
 			have := slices.ContainsFunc(t.archives, func(a archive) bool { return a.name == name })
 			last, tried := t.tried[name]
-			if !have && !(tried && time.Since(last) < time.Hour) {
+			if !have && (!tried || time.Since(last) >= time.Hour) {
 				t.tried[name] = time.Now()
 			} else {
 				have = true
@@ -285,7 +285,7 @@ func (t *tiles) download(ctx context.Context, name, bbox string, maxZoom int8) e
 	// Written under another name first: the server must never read a
 	// half-written archive.
 	tmp := filepath.Join(t.dir, name+".partial")
-	defer os.Remove(tmp)
+	defer func() { _ = os.Remove(tmp) }()
 	logger := log.New(io.Discard, "", 0)
 	if err := pmtiles.Extract(ctx, logger, "", build, -1, maxZoom, "", bbox, tmp, 4, 0.05, false); err != nil {
 		return err
@@ -306,7 +306,7 @@ func (t *tiles) latestBuild(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusOK {
 			return url, nil
 		}
