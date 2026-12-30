@@ -272,9 +272,6 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 		} else if field == "DestinationName" && string(m.Payload()) == "null" {
 			go a.hold(ctx, nil, watch.prev, alertURL)
 		}
-		if key, msg := watch.carAlert(field, m.Payload()); msg != "" && alertURL != "" && a.setting(ctx, key) {
-			go notify(ctx, alertURL, msg)
-		}
 		if field != "Location" && field != "Gear" {
 			return
 		}

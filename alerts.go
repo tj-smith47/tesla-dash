@@ -24,8 +24,6 @@ type watcher struct {
 	// announced is the place the last arrival alert was for, so that
 	// shuffling the car in a driveway does not announce it twice.
 	announced int64
-	// battery is the last battery level seen, in percent; 0 before the first.
-	battery float64
 }
 
 // A departure needs the car to be clearly gone, not parked across the street.
@@ -211,7 +209,7 @@ func writeGPX(w http.ResponseWriter, drives []Drive) {
 }
 
 // settings are the owner's switches, each stored as "true" or "false".
-var settingKeys = []string{"alertChargeDone", "alertLowBattery", "alertLowTire"}
+var settingKeys = []string{"alertLowTire"}
 
 func (a *api) setting(ctx context.Context, key string) bool {
 	var on bool
@@ -242,36 +240,6 @@ func (a *api) handleSettings(w http.ResponseWriter, r *http.Request) {
 		out[key] = a.setting(ctx, key)
 	}
 	writeJSON(w, out)
-}
-
-// lowBatteryPercent is where the low-battery alert fires, once, on the way
-// down.
-const lowBatteryPercent = 20
-
-// carAlert returns the alert a reading calls for, if any: charging that has
-// just finished, or the battery dropping below the low mark.
-func (w *watcher) carAlert(field string, payload []byte) (setting, message string) {
-	switch field {
-	case "DetailedChargeState":
-		if string(payload) == `"DetailedChargeStateComplete"` {
-			message = "Charging finished"
-			if w.battery > 0 {
-				message += fmt.Sprintf(" at %.0f%%", w.battery)
-			}
-			return "alertChargeDone", message
-		}
-	case "BatteryLevel":
-		var level float64
-		if json.Unmarshal(payload, &level) != nil {
-			return "", ""
-		}
-		was := w.battery
-		w.battery = level
-		if was >= lowBatteryPercent && level < lowBatteryPercent {
-			return "alertLowBattery", fmt.Sprintf("Battery is down to %.0f%%", level)
-		}
-	}
-	return "", ""
 }
 
 // vehicleName is what the owner called the car, once the car has said. It
@@ -370,4 +338,39 @@ func setModel(answer string) {
 	if color != "" && os.Getenv("CAR_COLOR") == "" {
 		vehicleColor.Store(&color)
 	}
+}
+
+// canNow is what the sender last said the login allows, and canAsked when
+// it was last asked, in Unix seconds.
+var (
+	canNow   atomic.Pointer[Can]
+	canAsked atomic.Int64
+)
+
+// can reports which controls the login allows. The answer changes only when
+// the owner signs in again, so the sender is asked every few minutes, off
+// the request; until it has answered nothing is allowed.
+func (a *api) can(ctx context.Context) Can {
+	if last := canAsked.Load(); a.sender != "" && time.Now().Unix()-last > 300 && canAsked.CompareAndSwap(last, time.Now().Unix()) {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, a.sender+"/can", nil)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				// Asked again soon: the sender may still be starting.
+				canAsked.Store(time.Now().Unix() - 280)
+				return
+			}
+			defer res.Body.Close()
+			var c Can
+			if res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 512)).Decode(&c) == nil {
+				canNow.Store(&c)
+			}
+		}()
+	}
+	if c := canNow.Load(); c != nil {
+		return *c
+	}
+	return Can{}
 }

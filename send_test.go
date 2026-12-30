@@ -71,3 +71,24 @@ func TestSendRequestValid(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowed(t *testing.T) {
+	for _, c := range []struct {
+		scopes []string
+		signed bool
+		want   Can
+	}{
+		{[]string{"vehicle_device_data"}, true, Can{Sender: true}},
+		{[]string{"vehicle_cmds"}, false, Can{Sender: true, Nav: true}},
+		{[]string{"vehicle_charging_cmds"}, true, Can{Sender: true, Charging: true}},
+		{[]string{"vehicle_cmds", "vehicle_charging_cmds"}, true, Can{Sender: true, Nav: true, Commands: true, Charging: true}},
+	} {
+		if got := allowed(c.scopes, c.signed); got != c.want {
+			t.Errorf("allowed(%v, %v) = %+v, want %+v", c.scopes, c.signed, got, c.want)
+		}
+	}
+	// {"scp":["openid","vehicle_cmds"]}
+	if got := scopes("x.eyJzY3AiOlsib3BlbmlkIiwidmVoaWNsZV9jbWRzIl19.y"); len(got) != 2 || got[1] != "vehicle_cmds" {
+		t.Errorf("scopes = %v", got)
+	}
+}

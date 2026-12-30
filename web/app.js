@@ -261,6 +261,9 @@ async function refreshNow() {
   state.now = now;
   if (now.car && now.car !== carName) { carName = now.car; rename(document.body); }
   identify(now.car, now.model, now.color);
+  // Controls the login does not allow are left off the page.
+  const can = now.can || {};
+  for (const [name, ok] of Object.entries({ sender: can.sender, nav: can.nav, commands: can.commands, charging: can.charging })) document.body.classList.toggle("no-" + name, !ok);
   siteTheme(now.theme, now.accent);
   if (!now.at) {
     $("now-title").textContent = "No position yet";
@@ -421,6 +424,9 @@ function drawPlan(message, bad) {
   list.replaceChildren();
   const actions = el(`<div class="plan-actions"><button class="chip primary"></button><button class="chip">Send whole trip</button><button class="chip">Free stalls near the car</button><button class="chip">Clear</button></div>`);
   const [send, whole, stalls, clear] = actions.children;
+  send.classList.add("needs-nav");
+  whole.classList.add("needs-nav");
+  stalls.classList.add("needs-sender");
   stalls.addEventListener("click", async () => {
     drawStatus("Asking Tesla. A sleeping car is woken first, which can take half a minute.");
     try {
@@ -477,7 +483,7 @@ function drawPlan(message, bad) {
   if (bad) status.className = "mono bad";
   // A time to leave: half an hour before it the site turns the climate on
   // and puts the first stop on the car's screen.
-  const leave = el(`<div class="plan-leave"><label class="mono dim" for="leave-at">Leave at</label><input type="datetime-local" id="leave-at"><button class="chip">Set</button><button class="chip">Clear</button><p class="mono dim"></p></div>`);
+  const leave = el(`<div class="plan-leave needs-nav"><label class="mono dim" for="leave-at">Leave at</label><input type="datetime-local" id="leave-at"><button class="chip">Set</button><button class="chip">Clear</button><p class="mono dim"></p></div>`);
   const [, when, setLeave, clearLeave, leaveNote] = leave.children;
   const showLeave = (d) => {
     const at = d.at ? new Date(d.at) : null;
@@ -704,17 +710,16 @@ async function command(status, body, done) {
 
 // Climate on and off and the cabin temperature, sent to the car.
 function climateControl() {
-  const box = el(`<div class="charge-control"><label class="mono dim" for="cabin-temp">Cabin temperature</label><div class="limit-row"><span class="slider"><input id="cabin-temp" type="range" min="60" max="82" step="1"><span class="ends mono dim"><span>60°F</span><span>82°F</span></span></span><b></b><button class="chip primary">Set</button></div><div class="plan-actions"><button class="chip">Climate on</button><button class="chip">Climate off</button></div><p class="mono dim" role="status"></p></div>`);
+  const box = el(`<div class="charge-control"><label class="mono dim" for="cabin-temp">Cabin temperature</label><div class="limit-row"><span class="slider"><input id="cabin-temp" type="range" min="60" max="82" step="1"><span class="ends mono dim"><span>60°F</span><span>82°F</span></span></span><b></b><button class="chip primary">Set</button></div><p class="mono dim" role="status"></p></div>`);
+  box.classList.add("needs-commands");
   const slider = box.querySelector("input"), shown = box.querySelector("b"), status = box.querySelector("p");
-  const [set, on, off] = box.querySelectorAll("button");
+  const set = box.querySelector("button");
   const show = () => { shown.textContent = slider.value + "°F"; };
   slider.value = state.cabinTarget ?? 70;
   show();
   slider.addEventListener("input", show);
   // The car takes Celsius, in half degrees.
   set.addEventListener("click", async () => { if (await command(status, { action: "temp", celsius: Math.round((slider.value - 32) * 5 / 9 * 2) / 2 }, "Temperature set to " + slider.value + "°F")) state.cabinTarget = +slider.value; });
-  on.addEventListener("click", () => command(status, { action: "climate_on" }, "Climate is on"));
-  off.addEventListener("click", () => command(status, { action: "climate_off" }, "Climate is off"));
 
   // The rest of the climate controls. What the car last reported is shown,
   // where it reports it.
@@ -825,7 +830,8 @@ function climateControl() {
     choice("Keep climate on after leaving", ["Off", "Keep", "Dog", "Camp"], { ClimateKeeperModeStateOff: 0, ClimateKeeperModeStateOn: 1, ClimateKeeperModeStateDog: 2, ClimateKeeperModeStateParty: 3 }[r.ClimateKeeperMode], (n) => ({ action: "keep", level: n })),
   );
   const guard = toggle("Sentry mode", r.SentryMode && r.SentryMode !== "SentryModeStateOff", (on) => ({ action: "sentry", on }));
-  status.before(guard, more);
+  const power = toggle("Climate", state.climateOn, (on) => ({ action: on ? "climate_on" : "climate_off" }));
+  status.before(power, guard, more);
   return box;
 }
 
@@ -833,6 +839,7 @@ function climateControl() {
 // the car's last report.
 function chargeControl() {
   const box = el(`<div class="charge-control"><label class="mono dim" for="limit">Charge limit</label><div class="limit-row"><span class="slider"><input id="limit" type="range" min="50" max="100" step="1"><span class="ends mono dim"><span>50%</span><span>100%</span></span></span><b></b><button class="chip primary">Set</button></div><div class="plan-actions"><button class="chip">Start charging</button><button class="chip">Stop charging</button></div><p class="mono dim" role="status"></p></div>`);
+  box.classList.add("needs-charging");
   const slider = box.querySelector("input"), shown = box.querySelector("b"), status = box.querySelector("p");
   const [set, start, stop] = box.querySelectorAll("button");
   const show = () => { shown.textContent = slider.value + "%"; };
@@ -1062,7 +1069,7 @@ async function renderCar() {
   const waiting = typeof r.SoftwareUpdateVersion === "string" ? r.SoftwareUpdateVersion.trim() : "";
   let update = null;
   if (waiting && waiting !== r.Version) {
-    update = el(`<div class="charge-control"><label class="mono dim">Software update</label><b></b><p class="mono dim"></p><div class="plan-leave"><button class="chip primary">Install now</button><button class="chip">Cancel</button><label class="mono dim" for="install-at">Or install at</label><input type="time" id="install-at"><button class="chip">Set</button></div><p class="mono dim" role="status"></p></div>`);
+    update = el(`<div class="charge-control"><label class="mono dim">Software update</label><b></b><p class="mono dim"></p><div class="plan-leave needs-commands"><button class="chip primary">Install now</button><button class="chip">Cancel</button><label class="mono dim" for="install-at">Or install at</label><input type="time" id="install-at"><button class="chip">Set</button></div><p class="mono dim" role="status"></p></div>`);
     const [now, cancel, at, then] = update.querySelectorAll("button, input"), [detail, said] = update.querySelectorAll("p");
     update.querySelector("b").textContent = waiting;
     // The car reports 1% installed when no install has started.
@@ -1083,7 +1090,7 @@ async function renderCar() {
   list.replaceChildren(...[climateControl(), update, grid, el(`<div class="section mono dim">Notify me when</div>`)].filter(Boolean));
   const switches = el(`<div class="switches"></div>`);
   list.append(switches);
-  const names = { alertChargeDone: "Charging finishes", alertLowBattery: "Battery drops below 20%", alertLowTire: "A tire is low" };
+  const names = { alertLowTire: "A tire is low" };
   const draw = (settings) => switches.replaceChildren(...Object.entries(names).map(([key, label]) => {
     const b = el(`<button class="chip"></button>`);
     b.textContent = label;

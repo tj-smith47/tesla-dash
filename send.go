@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -189,6 +190,7 @@ func runSender() {
 	mux.HandleFunc("GET /tires", s.handleTires)
 	mux.HandleFunc("GET /name", s.handleName)
 	mux.HandleFunc("GET /model", s.handleModel)
+	mux.HandleFunc("GET /can", s.handleCan)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	log.Print("sender listening on :8081")
 	log.Fatal((&http.Server{Addr: ":8081", Handler: mux, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
@@ -329,6 +331,55 @@ func (s *sender) handleName(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(out.Response.Name)
+}
+
+// Can is what the Tesla login in use allows, which decides the controls
+// the page shows.
+type Can struct {
+	// Sender is true whenever a sender answers at all.
+	Sender bool `json:"sender"`
+	// Nav is sending destinations.
+	Nav bool `json:"nav"`
+	// Commands is climate, seats, sentry and software updates.
+	Commands bool `json:"commands"`
+	// Charging is the charge limit, current, and start and stop.
+	Charging bool `json:"charging"`
+}
+
+// allowed works out what a login may do from the scopes Tesla granted it.
+// Everything but navigation is a signed command and also needs the proxy.
+func allowed(scopes []string, signed bool) Can {
+	cmds, charging := slices.Contains(scopes, "vehicle_cmds"), slices.Contains(scopes, "vehicle_charging_cmds")
+	return Can{Sender: true, Nav: cmds, Commands: cmds && signed, Charging: (cmds || charging) && signed}
+}
+
+// scopes reads the granted scopes out of a Tesla access token, which is a
+// JWT. The token came from Tesla over TLS, so its signature is not checked.
+func scopes(token string) []string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil
+	}
+	var claims struct {
+		Scopes []string `json:"scp"`
+	}
+	json.Unmarshal(raw, &claims)
+	return claims.Scopes
+}
+
+// handleCan serves GET /can: what the login allows.
+func (s *sender) handleCan(w http.ResponseWriter, r *http.Request) {
+	token, err := s.token(r.Context())
+	if err != nil {
+		http.Error(w, "Tesla refused the login", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(allowed(scopes(token), s.signed != ""))
 }
 
 // modelLabel turns the car's own description of itself into the words on

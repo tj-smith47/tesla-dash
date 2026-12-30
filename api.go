@@ -269,6 +269,8 @@ type Now struct {
 	// in; each is empty until known.
 	Model string `json:"model,omitempty"`
 	Color string `json:"color,omitempty"`
+	// Can is which controls the Tesla login allows.
+	Can Can `json:"can"`
 	// Theme and Accent are the site's default theme preset and accent
 	// color, from THEME and THEME_ACCENT; a device may pick its own theme.
 	Theme  string `json:"theme,omitempty"`
@@ -338,6 +340,7 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 		go a.askName(context.WithoutCancel(ctx))
 	}
 	now.Theme, now.Accent = os.Getenv("THEME"), os.Getenv("THEME_ACCENT")
+	now.Can = a.can(ctx)
 	if color := vehicleColor.Load(); color != nil {
 		now.Color = *color
 	}

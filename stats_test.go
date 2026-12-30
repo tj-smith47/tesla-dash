@@ -102,22 +102,6 @@ func TestNextPlanStop(t *testing.T) {
 	}
 }
 
-func TestCarAlerts(t *testing.T) {
-	w := &watcher{}
-	for _, step := range []struct{ field, payload, key, message string }{
-		{"BatteryLevel", "55", "", ""},
-		{"DetailedChargeState", `"DetailedChargeStateCharging"`, "", ""},
-		{"DetailedChargeState", `"DetailedChargeStateComplete"`, "alertChargeDone", "Charging finished at 55%"},
-		{"BatteryLevel", "20.4", "", ""},
-		{"BatteryLevel", "19.6", "alertLowBattery", "Battery is down to 20%"},
-		{"BatteryLevel", "18", "", ""},
-	} {
-		if key, msg := w.carAlert(step.field, []byte(step.payload)); key != step.key || msg != step.message {
-			t.Errorf("%s %s = %q %q, want %q %q", step.field, step.payload, key, msg, step.key, step.message)
-		}
-	}
-}
-
 func TestLowTires(t *testing.T) {
 	v := func(f float64) *float64 { return &f }
 	fine := map[string]*float64{"TpmsPressureFl": v(2.6), "TpmsPressureFr": v(2.6), "TpmsPressureRl": v(2.6), "TpmsPressureRr": v(2.6), "TpmsRecommendedFront": v(2.9), "TpmsRecommendedRear": v(2.9)}
