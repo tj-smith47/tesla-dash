@@ -4,8 +4,8 @@
 #   docker compose up -d                      # site, database, broker, telemetry
 #   docker compose --profile controls up -d   # also the sender, for commands
 #
-# The site has no login of its own: publish port 8080 only to a reverse proxy
-# that asks for one.
+# Set PASSWORD in .env for a simple login, or put the site behind a reverse
+# proxy that asks for one.
 services:
   site:
     image: ${IMAGE:-ghcr.io/tj-smith47/tesla-dash:latest}
@@ -27,6 +27,7 @@ services:
       ROUTER_URL: ${ROUTER_URL:-}
       ALERT_URL: ${ALERT_URL:-}
       HASS_DISCOVERY: ${HASS_DISCOVERY:-}
+      PASSWORD: ${PASSWORD:-}
     volumes:
       - tiles:/tiles
     ports:

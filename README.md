@@ -104,6 +104,7 @@ The site and recorder (`tesla-dash`):
 | `ROUTER_URL` | no | An OSRM server |
 | `SENDER_URL` | no | The sender, to enable sending and controls |
 | `ALERT_URL` | no | A webhook that receives alerts as `{"message": "..."}` |
+| `PASSWORD` | no | Makes the site ask for this password. Unset, the site has no login and must sit behind your own |
 | `HASS_DISCOVERY` | no | Any value makes each car appear in Home Assistant through MQTT discovery. The broker user needs to write to `homeassistant/#`, and Home Assistant must use the same broker |
 | `PLUG_REMINDER_HOUR` | no | The hour, 0 to 23, after which a car at home and unplugged is worth a notification. Default `21` |
 | `TZ` | no | The time zone for that hour and for daily figures |
@@ -204,11 +205,15 @@ Things to change for your cluster:
 
 ## Access and privacy
 
-**tesla-dash has no login of its own, on purpose.** Anyone who can reach it can see
-where the car is and, with the sender configured, unlock it, send it destinations and
-change its charging. Sign-in belongs to the proxy in front of it: Authentik, Authelia,
-oauth2-proxy, Tailscale or a VPN all work, and each does the job better than a password
-form here would. Do not expose it bare.
+Anyone who can reach the site can see where the car is and, with the sender configured,
+unlock it, send it destinations and change its charging. Do not expose it bare. There
+are two ways to guard it:
+
+- **Set `PASSWORD`.** The site then asks for that one password and keeps a device
+  signed in for 30 days. Enough for a household, with nothing else to run.
+- **Put it behind your own sign-in** and leave `PASSWORD` unset: Authentik, Authelia,
+  oauth2-proxy, Tailscale or a VPN. Better when you already run one, or want separate
+  accounts.
 
 The one exception by design is `/s/`: share links, which show a fixed range of past
 drives to anyone holding the 48-character link until it expires. If you front the site

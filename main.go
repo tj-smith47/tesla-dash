@@ -228,7 +228,7 @@ func main() {
 		}
 		w.Write([]byte("ok\n"))
 	})
-	srv := &http.Server{Addr: ":8080", Handler: http.NewCrossOriginProtection().Handler(mux), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":8080", Handler: (&login{password: os.Getenv("PASSWORD")}).guard(http.NewCrossOriginProtection().Handler(mux)), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
