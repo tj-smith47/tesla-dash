@@ -173,5 +173,11 @@
   },
   "VehicleName": {
     "interval_seconds": 300
+  },
+  "ScheduledChargingMode": {
+    "interval_seconds": 60
+  },
+  "ScheduledChargingStartTime": {
+    "interval_seconds": 60
   }
 }
