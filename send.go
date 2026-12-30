@@ -16,10 +16,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // SendRequest is a spot to navigate to. Address is optional: with it the
@@ -440,7 +442,38 @@ func (s *sender) handleRead(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.pass(w, r, fmt.Sprintf(path, s.car(r.Context())), "application/json")
+	path = fmt.Sprintf(path, s.car(r.Context()))
+	if r.PathValue("what") != "schedules" {
+		s.pass(w, r, path, "application/json")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	status, text, err := s.getAwake(ctx, path)
+	if err != nil {
+		senderRefuse(w, http.StatusServiceUnavailable, say("sender.asleep"))
+		return
+	}
+	relay(w, status, text, "application/json")
+}
+
+// getAwake reads what only an awake car answers, waking it first when it
+// sleeps. It gives up when ctx ends.
+func (s *sender) getAwake(ctx context.Context, path string) (int, []byte, error) {
+	for {
+		status, text, err := s.request(ctx, http.MethodGet, path, nil)
+		if err != nil || status != http.StatusRequestTimeout {
+			return status, text, err
+		}
+		if _, _, err := s.call(ctx, "/api/1/vehicles/"+s.car(ctx)+"/wake_up", nil); err != nil {
+			return 0, nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return 0, nil, ctx.Err()
+		case <-time.After(wakePause):
+		}
+	}
 }
 
 // handleInvoice serves GET /invoice/{id}: the PDF Tesla issued for a paid
@@ -453,9 +486,15 @@ func (s *sender) handleInvoice(w http.ResponseWriter, r *http.Request) {
 func (s *sender) pass(w http.ResponseWriter, r *http.Request, path, kind string) {
 	status, text, err := s.request(r.Context(), http.MethodGet, path, nil)
 	if err != nil {
-		http.Error(w, "Could not reach Tesla", http.StatusBadGateway)
+		senderRefuse(w, http.StatusBadGateway, say("sender.noAnswer"))
 		return
 	}
+	relay(w, status, text, kind)
+}
+
+// relay writes an answer from Tesla, which is of the given kind when it is
+// the one asked for.
+func relay(w http.ResponseWriter, status int, text []byte, kind string) {
 	if status == http.StatusOK {
 		w.Header().Set("Content-Type", kind)
 	}
@@ -544,25 +583,7 @@ type Site struct {
 func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
-	var status int
-	var text []byte
-	var err error
-	for {
-		status, text, err = s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.car(ctx)+"/nearby_charging_sites", nil)
-		if err != nil || status != http.StatusRequestTimeout {
-			break
-		}
-		if _, _, err = s.call(ctx, "/api/1/vehicles/"+s.car(ctx)+"/wake_up", nil); err != nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			err = ctx.Err()
-		case <-time.After(wakePause):
-			continue
-		}
-		break
-	}
+	status, text, err := s.getAwake(ctx, "/api/1/vehicles/"+s.car(ctx)+"/nearby_charging_sites")
 	var out struct {
 		Response struct {
 			Superchargers []struct {
@@ -599,8 +620,16 @@ func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
 // {"action": "sentry", "on": true}. The body: "lock", "unlock", "honk",
 // "flash", {"action": "trunk", "which": "rear"}, {"action": "windows", "on":
 // true} to vent and false to close, {"action": "port", "on": true} for the
-// charge port door. Charging at a set time: {"action": "schedule", "on":
-// true, "minutes": 90} for 1:30 AM.
+// charge port door. Schedules: {"action": "charge_schedule", "on": true,
+// "lat": 47.6, "lon": -122.3, "days": ["MON", "TUES"], "start": 90} charges
+// from 1:30 AM, and {"action": "precondition_schedule", ..., "minutes": 450}
+// has the cabin ready at 7:30 AM. With "id" they change a schedule the car
+// has; "charge_schedule_remove" and "precondition_schedule_remove" drop it.
+// Limits on driving, each with its 4-digit "pin": "valet", "speed_limit",
+// "pin_to_drive". {"action": "speed_limit_set", "mph": 70}. Also {"action":
+// "name", "name": "Rosie"}, {"action": "guest", "on": true}, {"action":
+// "bioweapon", "on": true}, "remote_start", {"action": "homelink", "lat":
+// 47.6, "lon": -122.3} and {"action": "media", "which": "next"}.
 type CommandRequest struct {
 	Action  string  `json:"action"`
 	Percent int     `json:"percent"`
@@ -616,11 +645,74 @@ type CommandRequest struct {
 	// a scheduled install off.
 	Amps    int `json:"amps"`
 	Minutes int `json:"minutes"`
-	// Which is the trunk for "trunk": "front" or "rear". For "schedule",
-	// On says whether charging waits for a set time and Minutes is that
-	// time, counted from midnight.
-	Which string `json:"which"`
+	// Which is the trunk for "trunk": "front" or "rear", and the button for
+	// "media": "toggle", "next", "previous", "up" or "down".
+	Which string  `json:"which"`
+	Name  string  `json:"name"`
+	Pin   string  `json:"pin"`
+	Mph   float64 `json:"mph"`
+	// A schedule applies where the car is parked at Lat and Lon. On says
+	// whether it is in use and Once whether it runs a single time. ID is 0
+	// for a new one. Start and End are minutes after midnight, nil when
+	// charging does not wait for a time or has no time to stop at.
+	Lat   float64  `json:"lat"`
+	Lon   float64  `json:"lon"`
+	ID    int64    `json:"id"`
+	Days  []string `json:"days"`
+	Start *int     `json:"start"`
+	End   *int     `json:"end"`
+	Once  bool     `json:"once"`
 }
+
+// weekdays are Tesla's names for the days. The car keeps a schedule's days
+// as a number with one bit for each, Sunday the lowest.
+var weekdays = []string{"SUN", "MON", "TUES", "WED", "THURS", "FRI", "SAT"}
+
+// dayNames lists the days in the car's number.
+func dayNames(mask int) []string {
+	out := []string{}
+	for i, day := range weekdays {
+		if mask&(1<<i) != 0 {
+			out = append(out, day)
+		}
+	}
+	return out
+}
+
+// dayMask is the car's number for some days. ok is false for no days and
+// for a name that is not a day.
+func dayMask(days []string) (mask int, ok bool) {
+	for _, day := range days {
+		i := slices.Index(weekdays, day)
+		if i < 0 {
+			return 0, false
+		}
+		mask |= 1 << i
+	}
+	return mask, mask != 0
+}
+
+var validPin = regexp.MustCompile(`^[0-9]{4}$`)
+
+// mediaCommands are Tesla's names for the buttons of "media".
+var mediaCommands = map[string]string{"toggle": "media_toggle_playback", "next": "media_next_track", "previous": "media_prev_track", "up": "media_volume_up", "down": "media_volume_down"}
+
+// schedule is what Tesla's two kinds of schedule have in common. ok is
+// false when a part of it is missing or out of range.
+func (r CommandRequest) schedule() (body map[string]any, ok bool) {
+	mask, ok := dayMask(r.Days)
+	if !ok || r.ID < 0 || !(SendRequest{Lat: r.Lat, Lon: r.Lon}).valid() {
+		return nil, false
+	}
+	body = map[string]any{"lat": r.Lat, "lon": r.Lon, "days_of_week": strings.Join(dayNames(mask), ","), "enabled": r.On, "one_time": r.Once}
+	if r.ID != 0 {
+		body["id"] = r.ID
+	}
+	return body, true
+}
+
+// ofDay reports whether a time in minutes after midnight is one.
+func ofDay(minutes int) bool { return minutes >= 0 && minutes < 24*60 }
 
 // handleCommand serves POST /command. These commands are only accepted
 // signed, so they go through the signing proxy.
@@ -629,6 +721,9 @@ func (s *sender) handleCommand(w http.ResponseWriter, r *http.Request) {
 	json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
 	command, body := "", map[string]any{}
 	level := req.Level >= 0 && req.Level <= 3
+	pin := validPin.MatchString(req.Pin)
+	name := strings.TrimSpace(req.Name)
+	schedule, scheduled := req.schedule()
 	switch {
 	case req.Action == "limit" && req.Percent >= 50 && req.Percent <= 100:
 		command, body = "set_charge_limit", map[string]any{"percent": req.Percent}
@@ -677,8 +772,44 @@ func (s *sender) handleCommand(w http.ResponseWriter, r *http.Request) {
 		command = "flash_lights"
 	case req.Action == "port":
 		command = map[bool]string{true: "charge_port_door_open", false: "charge_port_door_close"}[req.On]
-	case req.Action == "schedule" && req.Minutes >= 0 && req.Minutes < 24*60:
-		command, body = "set_scheduled_charging", map[string]any{"enable": req.On, "time": req.Minutes}
+	case req.Action == "charge_schedule" && scheduled && (req.Start != nil || req.End != nil) && (req.Start == nil || ofDay(*req.Start)) && (req.End == nil || ofDay(*req.End)):
+		command, body = "add_charge_schedule", schedule
+		body["start_enabled"], body["end_enabled"] = req.Start != nil, req.End != nil
+		if req.Start != nil {
+			body["start_time"] = *req.Start
+		}
+		if req.End != nil {
+			body["end_time"] = *req.End
+		}
+	case req.Action == "precondition_schedule" && scheduled && ofDay(req.Minutes):
+		command, body = "add_precondition_schedule", schedule
+		body["precondition_time"] = req.Minutes
+	case req.Action == "charge_schedule_remove" && req.ID > 0:
+		command, body = "remove_charge_schedule", map[string]any{"id": req.ID}
+	case req.Action == "precondition_schedule_remove" && req.ID > 0:
+		command, body = "remove_precondition_schedule", map[string]any{"id": req.ID}
+	case req.Action == "name" && name != "" && utf8.RuneCountInString(name) <= 50:
+		command, body = "set_vehicle_name", map[string]any{"vehicle_name": name}
+	case req.Action == "valet" && !req.On:
+		command, body = "set_valet_mode", map[string]any{"on": false}
+	case req.Action == "valet" && pin:
+		command, body = "set_valet_mode", map[string]any{"on": true, "password": req.Pin}
+	case req.Action == "pin_to_drive" && pin:
+		command, body = "set_pin_to_drive", map[string]any{"on": req.On, "password": req.Pin}
+	case req.Action == "speed_limit" && pin:
+		command, body = map[bool]string{true: "speed_limit_activate", false: "speed_limit_deactivate"}[req.On], map[string]any{"pin": req.Pin}
+	case req.Action == "speed_limit_set" && req.Mph >= 50 && req.Mph <= 90:
+		command, body = "speed_limit_set_limit", map[string]any{"limit_mph": req.Mph}
+	case req.Action == "guest":
+		command, body = "guest_mode", map[string]any{"enable": req.On}
+	case req.Action == "bioweapon":
+		command, body = "set_bioweapon_mode", map[string]any{"on": req.On, "manual_override": true}
+	case req.Action == "remote_start":
+		command = "remote_start_drive"
+	case req.Action == "homelink" && (SendRequest{Lat: req.Lat, Lon: req.Lon}).valid():
+		command, body = "trigger_homelink", map[string]any{"lat": req.Lat, "lon": req.Lon}
+	case req.Action == "media" && mediaCommands[req.Which] != "":
+		command = mediaCommands[req.Which]
 	case req.Action == "sentry":
 		command, body = "set_sentry_mode", map[string]any{"on": req.On}
 	case req.Action == "overheat":
@@ -712,6 +843,10 @@ func (s *sender) request(ctx context.Context, method, path string, body any) (in
 	return s.requestAt(ctx, s.api, method, path, body)
 }
 
+// maxAnswer is the most read of one answer: an invoice is a PDF, which can
+// run to a few megabytes.
+const maxAnswer = 8 << 20
+
 func (s *sender) requestAt(ctx context.Context, base, method, path string, body any) (int, []byte, error) {
 	token, err := s.token(ctx)
 	if err != nil {
@@ -729,8 +864,8 @@ func (s *sender) requestAt(ctx context.Context, base, method, path string, body 
 		return 0, nil, err
 	}
 	defer res.Body.Close()
-	text, _ := io.ReadAll(io.LimitReader(res.Body, 1<<16))
-	return res.StatusCode, text, nil
+	text, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
+	return res.StatusCode, text, err
 }
 
 // token returns an access token, renewing it when it is close to expiry.

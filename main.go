@@ -83,6 +83,8 @@ CREATE TABLE IF NOT EXISTS invoices (
 	cost     double precision NOT NULL,
 	currency text NOT NULL
 );
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS content_id text NOT NULL DEFAULT '';
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS file_name text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS heads_up (
 	id         bigserial PRIMARY KEY,
 	name       text NOT NULL,
@@ -229,6 +231,15 @@ func main() {
 	mux.HandleFunc("POST /api/command", g.each(func(a *api, w http.ResponseWriter, r *http.Request) {
 		a.pass(http.MethodPost, "/command", 75*time.Second)(w, r)
 	}))
+	mux.HandleFunc("POST /api/name", g.each((*api).handleRename))
+	mux.HandleFunc("GET /api/schedules", g.each((*api).handleSchedules))
+	mux.HandleFunc("GET /api/alerts", g.each((*api).handleAlerts))
+	mux.HandleFunc("GET /api/drivers", g.each((*api).handleDrivers))
+	mux.HandleFunc("GET /api/service", g.each((*api).handleService))
+	mux.HandleFunc("GET /api/notes", g.each((*api).handleNotes))
+	mux.HandleFunc("GET /api/curve", g.each((*api).handleCurve))
+	mux.HandleFunc("GET /api/receipts", g.each((*api).handleReceipts))
+	mux.HandleFunc("GET /api/invoice/{id}", g.each((*api).handleReceipt))
 	mux.HandleFunc("GET /api/plans", g.each((*api).handleSavedPlans))
 	mux.HandleFunc("POST /api/plans", g.each((*api).handleKeepPlan))
 	mux.HandleFunc("POST /api/plans/{name}/load", g.each((*api).handleLoadPlan))

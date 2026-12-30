@@ -12,11 +12,17 @@ import (
 
 // invoice is one paid charging session as Tesla billed it.
 type invoice struct {
-	ID          int64
-	Start, Stop time.Time
-	Site        string
-	KWh, Cost   float64
-	Currency    string
+	ID       int64     `json:"-"`
+	Start    time.Time `json:"start"`
+	Stop     time.Time `json:"-"`
+	Site     string    `json:"site"`
+	KWh      float64   `json:"kwh"`
+	Cost     float64   `json:"cost"`
+	Currency string    `json:"-"`
+	// ContentID is Tesla's id for the invoice's PDF, and File the name it
+	// gives it. Both are empty when Tesla issued none.
+	ContentID string `json:"id"`
+	File      string `json:"-"`
 }
 
 // parseInvoices reads a page of Tesla's charging history. A session's cost
@@ -35,6 +41,10 @@ func parseInvoices(raw []byte) ([]invoice, error) {
 				Usage    float64 `json:"usageBase"`
 				Unit     string  `json:"uom"`
 			} `json:"fees"`
+			Invoices []struct {
+				File      string `json:"fileName"`
+				ContentID string `json:"contentId"`
+			} `json:"invoices"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &page); err != nil {
@@ -43,6 +53,9 @@ func parseInvoices(raw []byte) ([]invoice, error) {
 	var out []invoice
 	for _, d := range page.Data {
 		inv := invoice{ID: d.ID, Start: d.Start, Stop: d.Stop, Site: d.Site}
+		if len(d.Invoices) > 0 {
+			inv.ContentID, inv.File = d.Invoices[0].ContentID, d.Invoices[0].File
+		}
 		for _, f := range d.Fees {
 			inv.Cost += f.Due
 			if f.Type == "CHARGING" && f.Unit == "kwh" {
@@ -70,6 +83,7 @@ const (
 
 // pullInvoices asks the sender for Tesla's charging history, newest first,
 // and keeps what is new. It stops at the first page that holds nothing new.
+// A PDF Tesla issues after the charge was first recorded counts as new.
 func (a *api) pullInvoices(ctx context.Context) {
 	if a.sender == "" {
 		return
@@ -104,8 +118,9 @@ func (a *api) pullInvoices(ctx context.Context) {
 		}
 		added := int64(0)
 		for _, inv := range found {
-			tag, err := a.pool.Exec(ctx, `INSERT INTO invoices (id, vin, start, stop, site, kwh, cost, currency) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO NOTHING`,
-				inv.ID, a.vin, inv.Start, inv.Stop, inv.Site, inv.KWh, inv.Cost, inv.Currency)
+			tag, err := a.pool.Exec(ctx, `INSERT INTO invoices (id, vin, start, stop, site, kwh, cost, currency, content_id, file_name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+				ON CONFLICT (id) DO UPDATE SET content_id = EXCLUDED.content_id, file_name = EXCLUDED.file_name WHERE invoices.content_id = '' AND EXCLUDED.content_id <> ''`,
+				inv.ID, a.vin, inv.Start, inv.Stop, inv.Site, inv.KWh, inv.Cost, inv.Currency, inv.ContentID, inv.File)
 			if err != nil {
 				slog.Error("invoices", "err", err)
 				return
@@ -124,7 +139,7 @@ func (a *api) invoices(ctx context.Context, from, to time.Time) []invoice {
 	if last := a.invoicesAsked.Load(); time.Now().Unix()-last > int64(invoiceEvery.Seconds()) && a.invoicesAsked.CompareAndSwap(last, time.Now().Unix()) {
 		a.pullInvoices(ctx)
 	}
-	rows, err := a.pool.Query(ctx, `SELECT id, start, stop, site, kwh, cost, currency FROM invoices WHERE vin = $1 AND stop >= $2 AND start <= $3 ORDER BY start`, a.vin, from.Add(-invoiceSlack), to.Add(invoiceSlack))
+	rows, err := a.pool.Query(ctx, `SELECT id, start, stop, site, kwh, cost, currency, content_id, file_name FROM invoices WHERE vin = $1 AND stop >= $2 AND start <= $3 ORDER BY start`, a.vin, from.Add(-invoiceSlack), to.Add(invoiceSlack))
 	if err != nil {
 		return nil
 	}
@@ -132,7 +147,7 @@ func (a *api) invoices(ctx context.Context, from, to time.Time) []invoice {
 	var out []invoice
 	for rows.Next() {
 		var inv invoice
-		if rows.Scan(&inv.ID, &inv.Start, &inv.Stop, &inv.Site, &inv.KWh, &inv.Cost, &inv.Currency) == nil {
+		if rows.Scan(&inv.ID, &inv.Start, &inv.Stop, &inv.Site, &inv.KWh, &inv.Cost, &inv.Currency, &inv.ContentID, &inv.File) == nil {
 			out = append(out, inv)
 		}
 	}

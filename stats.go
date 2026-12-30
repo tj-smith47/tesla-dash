@@ -216,7 +216,11 @@ type Car struct {
 	DrainPerDay *float64 `json:"drainPerDay"`
 }
 
-var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel", "SentryMode", "ChargeCurrentRequest", "ChargeCurrentRequestMax", "SoftwareUpdateVersion", "SoftwareUpdateDownloadPercentComplete", "SoftwareUpdateInstallationPercentComplete", "SoftwareUpdateScheduledStartTime", "SoftwareUpdateExpectedDurationMinutes", "VehicleName", "ScheduledChargingMode", "ScheduledChargingStartTime", "Locked"}
+var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel", "SentryMode", "ChargeCurrentRequest", "ChargeCurrentRequestMax", "SoftwareUpdateVersion", "SoftwareUpdateDownloadPercentComplete", "SoftwareUpdateInstallationPercentComplete", "SoftwareUpdateScheduledStartTime", "SoftwareUpdateExpectedDurationMinutes", "VehicleName",
+	"DoorState", "FdWindow", "FpWindow", "RdWindow", "RpWindow", "DriverSeatBelt", "PassengerSeatBelt", "DriverSeatOccupied",
+	"ChargeAmps", "ChargerVoltage", "LifetimeEnergyUsed", "ModuleTempMax", "ModuleTempMin", "DiStatorTempR", "BatteryHeaterOn",
+	"MediaNowPlayingTitle", "MediaNowPlayingArtist", "MediaPlaybackStatus", "MediaAudioVolume",
+	"ValetModeEnabled", "SpeedLimitMode", "PinToDriveEnabled", "GuestModeEnabled", "HomelinkNearby", "ServiceMode"}
 
 // handleCar serves GET /api/car.
 func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +241,9 @@ func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {
 		)
 		if rows.Scan(&field, &ts, &raw) != nil {
 			continue
+		}
+		if field == "DoorState" {
+			raw, _ = json.Marshal(doors(raw))
 		}
 		car.Readings[field] = raw
 		if car.At == nil || ts.After(*car.At) {

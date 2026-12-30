@@ -7,12 +7,12 @@ import (
 
 func TestInvoices(t *testing.T) {
 	found, err := parseInvoices([]byte(`{"data":[{"sessionId":7,"siteLocationName":"Springfield, OR","chargeStartDateTime":"2026-03-02T10:15:00-08:00","chargeStopDateTime":"2026-03-02T10:36:00-08:00",
-		"fees":[{"feeType":"CHARGING","currencyCode":"USD","usageBase":29.25,"totalDue":14.34,"uom":"kwh"},{"feeType":"CONGESTION","currencyCode":"USD","usageBase":3,"totalDue":1.5,"uom":"min"}]}]}`))
+		"fees":[{"feeType":"CHARGING","currencyCode":"USD","usageBase":29.25,"totalDue":14.34,"uom":"kwh"},{"feeType":"CONGESTION","currencyCode":"USD","usageBase":3,"totalDue":1.5,"uom":"min"}],"invoices":[{"fileName":"INV0001_EN-US.pdf","contentId":"a1b2c3d4","invoiceType":"IMMEDIATE"}]}]}`))
 	if err != nil || len(found) != 1 {
 		t.Fatalf("%v %v", found, err)
 	}
 	inv := found[0]
-	if inv.ID != 7 || inv.Cost != 15.84 || inv.KWh != 29.25 || inv.Currency != "USD" || inv.Site != "Springfield, OR" {
+	if inv.ID != 7 || inv.Cost != 15.84 || inv.KWh != 29.25 || inv.Currency != "USD" || inv.Site != "Springfield, OR" || inv.ContentID != "a1b2c3d4" || inv.File != "INV0001_EN-US.pdf" {
 		t.Errorf("invoice: %+v", inv)
 	}
 	f := func(v float64) *float64 { return &v }

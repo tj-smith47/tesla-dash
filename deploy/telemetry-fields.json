@@ -174,10 +174,79 @@
   "VehicleName": {
     "interval_seconds": 300
   },
-  "ScheduledChargingMode": {
+  "DoorState": {
+    "interval_seconds": 1
+  },
+  "DriverSeatBelt": {
+    "interval_seconds": 1
+  },
+  "PassengerSeatBelt": {
+    "interval_seconds": 1
+  },
+  "DriverSeatOccupied": {
+    "interval_seconds": 1
+  },
+  "FdWindow": {
+    "interval_seconds": 10
+  },
+  "FpWindow": {
+    "interval_seconds": 10
+  },
+  "RdWindow": {
+    "interval_seconds": 10
+  },
+  "RpWindow": {
+    "interval_seconds": 10
+  },
+  "MediaNowPlayingTitle": {
+    "interval_seconds": 10
+  },
+  "MediaNowPlayingArtist": {
+    "interval_seconds": 10
+  },
+  "MediaPlaybackStatus": {
+    "interval_seconds": 10
+  },
+  "MediaAudioVolume": {
+    "interval_seconds": 10
+  },
+  "HomelinkNearby": {
+    "interval_seconds": 10
+  },
+  "ValetModeEnabled": {
+    "interval_seconds": 30
+  },
+  "SpeedLimitMode": {
+    "interval_seconds": 30
+  },
+  "PinToDriveEnabled": {
+    "interval_seconds": 30
+  },
+  "GuestModeEnabled": {
+    "interval_seconds": 30
+  },
+  "ServiceMode": {
+    "interval_seconds": 30
+  },
+  "ChargeAmps": {
     "interval_seconds": 60
   },
-  "ScheduledChargingStartTime": {
+  "ChargerVoltage": {
     "interval_seconds": 60
+  },
+  "ModuleTempMax": {
+    "interval_seconds": 60
+  },
+  "ModuleTempMin": {
+    "interval_seconds": 60
+  },
+  "DiStatorTempR": {
+    "interval_seconds": 60
+  },
+  "BatteryHeaterOn": {
+    "interval_seconds": 60
+  },
+  "LifetimeEnergyUsed": {
+    "interval_seconds": 300
   }
 }
