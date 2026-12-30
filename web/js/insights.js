@@ -1,9 +1,9 @@
-import { $, getJSON, state, sum } from "./core.js";
+import { $, getJSON, reason, state, sum } from "./core.js";
 import { t } from "./lang.js";
 import { openPlace } from "./place.js";
 import { T } from "./theme.js";
-import { el, empty, heading, row, sparkline, stat, stats } from "./ui.js";
-import { date, dayLabel, dayTime, dayWords, far, fast, figure, kwh, percent, perDistance, roadMiles, temperature, time } from "./units.js";
+import { chart, el, empty, heading, more, row, sparkline, stat, stats } from "./ui.js";
+import { date, dayLabel, dayTime, dayWords, dots, far, fast, figure, kwh, percent, perDistance, roadMiles, temperature, time } from "./units.js";
 
 // What the history says about the car: the battery's size over time, energy
 // use by weather and speed, how it spent the week, what sentry saw.
@@ -15,7 +15,24 @@ export async function renderInsights() {
   if (state.tab !== "insights") return;
   $("totals").textContent = t("insights.from");
   $("list").replaceChildren(...health(d.health), ...energy(d), ...week(d.states), ...sentry(d.sentry),
-    ...list(t("insights.versions"), d.versions.map((v) => row(v.version, t("insights.since", { when: dayWords(v.since) }))), t("insights.noVersions")));
+    ...list(t("insights.versions"), d.versions.map((v) => row(v.version, t("insights.since", { when: dayWords(v.since) }))), t("insights.noVersions")), notes);
+  if (!noted) showNotes();
+}
+
+// What is new in the software the car runs. Tesla is asked once a visit.
+const notes = el(`<div class="needs-sender release"></div>`);
+let noted = false;
+async function showNotes() {
+  noted = true;
+  notes.replaceChildren(heading(t("notes.title")), empty(t("common.loading")));
+  let rows;
+  try {
+    rows = (await getJSON("api/notes")).map((n) => more(dots(n.title, n.version), el(`<p class="notes"></p>`, n.text)));
+  } catch (err) {
+    noted = false;
+    return notes.replaceChildren(heading(t("notes.title")), empty(reason(err)));
+  }
+  notes.replaceChildren(...list(t("notes.title"), rows, t("notes.none")));
 }
 
 // A heading over its rows, or over a line saying why there are none.
@@ -33,7 +50,7 @@ function health(all) {
     if (ranges.length > 2) {
       const lo = Math.min(...ranges), hi = Math.max(...ranges), span = Math.max(hi - lo, 1);
       const line = sparkline(ranges.map((v, i) => [i / (ranges.length - 1), (v - lo) / span]), T.accent, t("insights.rangeGraph", { first: far(ranges[0]), last: far(ranges[ranges.length - 1]) }));
-      grid.append(el(`<div class="stat wide"></div>`, el(`<span class="mono dim"></span>`, t("insights.byDay")), line, el(`<span class="dim"></span>`, far(lo) + " – " + far(hi))));
+      grid.append(chart(t("insights.byDay"), line, far(lo) + " – " + far(hi)));
     }
     out.push(grid);
     if (days.length < 14) out.push(empty(t("insights.estimate")));

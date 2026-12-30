@@ -168,6 +168,8 @@
   "receipts.title": "Tesla receipts",
   "receipts.none": "Tesla has not billed any charging yet.",
   "receipts.pdf": "PDF",
+  "notes.title": "Release notes",
+  "notes.none": "Tesla lists no notes for this version.",
   "charging.limit": "Charge limit",
   "charging.limitSet": "Limit set to {limit}",
   "charging.start": "Start charging",

@@ -168,6 +168,8 @@
   "receipts.title": "Tesla-facturen",
   "receipts.none": "Tesla heeft nog geen laadbeurten in rekening gebracht.",
   "receipts.pdf": "PDF",
+  "notes.title": "Release-opmerkingen",
+  "notes.none": "Tesla vermeldt geen opmerkingen bij deze versie.",
   "charging.limit": "Laadlimiet",
   "charging.limitSet": "Limiet ingesteld op {limit}",
   "charging.start": "Laden starten",

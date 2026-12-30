@@ -162,6 +162,8 @@
   "receipts.title": "Tesla 账单",
   "receipts.none": "Tesla 尚未产生充电账单。",
   "receipts.pdf": "PDF",
+  "notes.title": "版本说明",
+  "notes.none": "Tesla 未提供此版本的说明。",
   "charging.limit": "充电上限",
   "charging.limitSet": "上限已设为 {limit}",
   "charging.start": "开始充电",

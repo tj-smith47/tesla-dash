@@ -168,6 +168,8 @@
   "receipts.title": "Tesla-Rechnungen",
   "receipts.none": "Tesla hat noch keine Ladevorgänge berechnet.",
   "receipts.pdf": "PDF",
+  "notes.title": "Versionshinweise",
+  "notes.none": "Tesla nennt keine Hinweise zu dieser Version.",
   "charging.limit": "Ladelimit",
   "charging.limitSet": "Limit auf {limit} gesetzt",
   "charging.start": "Laden starten",

@@ -168,6 +168,8 @@
   "receipts.title": "Factures Tesla",
   "receipts.none": "Tesla n'a encore facturé aucune recharge.",
   "receipts.pdf": "PDF",
+  "notes.title": "Notes de version",
+  "notes.none": "Tesla ne publie pas de notes pour cette version.",
   "charging.limit": "Limite de charge",
   "charging.limitSet": "Limite réglée sur {limit}",
   "charging.start": "Lancer la charge",
