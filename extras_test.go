@@ -153,7 +153,7 @@ func TestParseAlerts(t *testing.T) {
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if a := got[0]; a.Title != "Some clips not saved - USB too slow for Dashcam" || a.Advice != "Use device with write speed over 4MB/s." || a.At == nil || a.At.UTC().Hour() != 14 {
+	if a := got[0]; a.Title != "Some clips not saved - USB too slow for Dashcam" || a.Advice != "Use device with write speed over 4MB/s." || a.At == nil || a.At.UTC().Hour() != 9 {
 		t.Errorf("newest: %+v", a)
 	}
 	if a := got[1]; a.Title != "Just a headline" || a.Advice != "" || a.At == nil {
