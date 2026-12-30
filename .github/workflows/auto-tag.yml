@@ -1,0 +1,34 @@
+name: AutoTag
+
+# Tags each push to master, from the commit message:
+#   #major - 1.0.0 -> 2.0.0
+#   #minor - 1.0.0 -> 1.1.0
+#   #patch - 1.0.0 -> 1.0.1 (the default)
+#   #none  - no tag, so no release
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: write
+
+jobs:
+  auto-tag:
+    runs-on: ubuntu-latest
+    if: ${{ !contains(github.event.head_commit.message, '#none') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: anothrNick/github-tag-action@1.75.0
+        env:
+          DEFAULT_BUMP: patch
+          GITHUB_TOKEN: ${{ github.token }}
+          INITIAL_VERSION: 0.1.0
+          RELEASE_BRANCHES: master
+          # "branch" orders tags by committer date, which an annotated tag
+          # lacks; "repo" orders all tags by version.
+          TAG_CONTEXT: repo
+          WITH_V: true

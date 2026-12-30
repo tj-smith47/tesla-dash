@@ -1,12 +1,33 @@
 name: release
 on:
+  # A tag pushed by a workflow starts no other workflow, so the release
+  # follows AutoTag instead of the tag.
+  workflow_run:
+    workflows: ["AutoTag"]
+    branches: [master]
+    types: [completed]
   push:
     tags: ["v*"]
 permissions:
-  contents: read
+  contents: write
   packages: write
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'push' || github.event.workflow_run.conclusion == 'success' }}
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+      - id: tag
+        # Empty when AutoTag skipped the commit, which skips the release.
+        run: echo "tag=$(git tag --points-at HEAD --sort=-version:refname 'v*' | head -1)" >> "$GITHUB_OUTPUT"
   images:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.tag != '' }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -16,6 +37,8 @@ jobs:
           - { name: tesla-dash-photon, context: photon }
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -28,8 +51,8 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/${{ matrix.name }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ needs.prepare.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.prepare.outputs.tag }}
             type=raw,value=latest
       - uses: docker/build-push-action@v6
         with:
@@ -38,3 +61,11 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+  notes:
+    needs: [prepare, images]
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}

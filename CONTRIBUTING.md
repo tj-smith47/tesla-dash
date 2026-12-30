@@ -67,3 +67,15 @@ mosquitto_pub -t telemetry/<VIN>/v/Location -m '{"latitude":47.6,"longitude":-12
   tokens or home coordinates in code, tests or examples.
 - **Comments:** explain why, not what.
 - **Tests:** logic with a branch, a parser, or a money or security path gets a test.
+
+## Releases
+
+Every push to `master` is tagged and released by the `AutoTag` and `release`
+workflows. The commit message picks the version:
+
+| In the message | Result |
+|---|---|
+| nothing | patch, `1.0.0` to `1.0.1` |
+| `#minor` | `1.0.0` to `1.1.0` |
+| `#major` | `1.0.0` to `2.0.0` |
+| `#none` | no tag and no release |
