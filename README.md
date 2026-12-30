@@ -20,13 +20,17 @@ with it from any browser.
 | Trips | None | Drives grouped into home-to-home trips, with totals by day, week, month or any range |
 | Places | Home, Work, favorites | Any place named, every visit to it listed, arrival and departure alerts to your own webhook |
 | Charging history | Recent sessions | Every session with energy, power and where it happened |
+| Charging curve | Only while it charges | Power against battery level for every recorded session |
 | Parked drain | None | Percent lost per day while parked |
 | Battery health | None | The range and energy a full pack holds, day by day |
 | Energy use | A per-trip figure in the car | Energy per mile by outside temperature and by speed, over every drive |
-| Charging cost | Supercharger receipts | Every session costed: Tesla's billed amount where it billed one, else an estimate (marked ~) at your price, with a price of its own for any place |
+| Charging cost | Supercharger receipts | Every session costed: Tesla's billed amount where it billed one, else an estimate (marked ~) at your price, with a price of its own for any place, and Tesla's PDF receipts to download |
 | How the week went | None | Hours driving, charging, awake and asleep |
 | Sentry | A notification | A list of every time Sentry noticed something or the alarm went off, and where |
-| Software | The current version | Every version the car has run, with dates |
+| Software | The current version | Every version the car has run, with dates, and the release notes of the current one |
+| Alerts | On the car's screen | The car's recent alerts with Tesla's advice |
+| Doors, windows, belts | Open or closed | Each door, window and belt by itself, kept with the other readings |
+| Temperatures and energy | Cabin and outside | Battery pack and motor temperatures, and the energy used over the car's life |
 | Notifications | Fixed set | Your pick, to your own webhook: alarm, left unlocked away from home, not plugged in at home by evening, update ready, low tire, arrivals and departures per place |
 | Trip planning | One route at a time | Multi-stop plans saved for reuse, charging stops added when a leg outruns the range, each stop sent as the car parks at the one before |
 | Leaving on time | Scheduled departure in the car | A departure time on a plan: the cabin starts 30 minutes ahead and the first stop is on the screen |
@@ -41,13 +45,14 @@ with it from any browser.
 
 The everyday controls are here too, so a second app is not needed: climate, seats,
 defrost, sentry, locks, trunks, windows, lights and horn, charge limit, current and
-schedule, software update install, sending a destination. Each control shows only when the Tesla login in use is allowed to do it:
+schedules, media, car name, valet and guest mode, speed limit, software update install,
+sending a destination. Each control shows only when the Tesla login in use is allowed to do it:
 
 | Granted scope | Controls shown |
 |---|---|
 | `vehicle_cmds` | Send to car, trip sending |
-| `vehicle_cmds` with the command proxy | Climate, seats, defrost, sentry, locks, trunks, windows, software updates |
-| `vehicle_charging_cmds` or `vehicle_cmds`, with the command proxy | Charge limit, current, schedule, start and stop |
+| `vehicle_cmds` with the command proxy | Climate and its schedules, seats, defrost, sentry, locks, trunks, windows, media, car name, valet, guest and PIN modes, speed limit, HomeLink, remote start, software updates |
+| `vehicle_charging_cmds` or `vehicle_cmds`, with the command proxy | Charge limit, current, schedules, start and stop |
 | none, or no sender | A read-only site |
 
 ## How it fits together
@@ -81,7 +86,9 @@ the sender the site is read-only.
 - [Tesla fleet-telemetry](https://github.com/teslamotors/fleet-telemetry) running at a
   public hostname and publishing to an MQTT broker. Setting this up is most of the
   work, and Tesla's guide covers it. `deploy/telemetry-fields.json` lists the fields
-  tesla-dash reads, to use in your telemetry configuration.
+  tesla-dash reads, to use in your telemetry configuration. A car that was set up with
+  an earlier list needs the new one sent to it before doors, windows, belts, media and
+  pack and motor temperatures show.
 - Postgres 13 or newer. tesla-dash creates its own tables.
 - For sending and controls: the scopes `vehicle_cmds` and `vehicle_charging_cmds` on top
   of `vehicle_device_data` and `vehicle_location`, and the car paired with your app's
