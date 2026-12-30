@@ -97,6 +97,9 @@ header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
 .list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .day { padding: 12px 8px 4px; }
 .stop, .leg { display: flex; align-items: center; gap: 12px; width: 100%; padding: 4px 8px; text-align: left; border: 0; border-radius: 8px; background: transparent; }
+/* The list scrolls, so a row keeps its own height: a row that wraps to a
+   third line was squeezed to its minimum and drawn over by the next one. */
+.list > * { flex-shrink: 0; }
 .stop { min-height: 44px; }
 .stop:hover, .leg:hover { background: color-mix(in srgb, var(--row) 60%, var(--panel)); }
 .leg[aria-current="true"] { background: var(--row); }
