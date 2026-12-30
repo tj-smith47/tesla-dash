@@ -1,8 +1,9 @@
-import { $, getJSON, state } from "./core.js";
+import { $, getJSON, page, state } from "./core.js";
 import { command, commandSwitch } from "./command.js";
 import { t } from "./lang.js";
-import { chip, chipRow, el, fieldLabel, more, pick, segments, sliderRow, stat, stats, statusLine, switchRow } from "./ui.js";
-import { U, dayTime, dots, duration, far, percent, pressure, temperature } from "./units.js";
+import { schedules } from "./schedules.js";
+import { chip, chipRow, el, empty, fieldLabel, heading, inputRow, more, moreFrom, pick, row, say, segments, sliderRow, stat, stats, statusLine, switchRow } from "./ui.js";
+import { U, dayTime, dots, duration, far, fast, km, kwh, percent, pressure, temperature } from "./units.js";
 import { number } from "./vitals.js";
 
 const control = (...nodes) => el(`<div class="charge-control"></div>`, ...nodes);
@@ -33,6 +34,7 @@ function climateControl() {
       toggle(t("climate.defrost"), running("DefrostMode"), (on) => ({ action: "defrost", on })),
       toggle(t("climate.overheat"), running("CabinOverheatProtectionMode"), (on) => ({ action: "overheat", on })),
       keep),
+    schedules("precondition", t("schedule.climate")),
     status);
   box.classList.add("needs-commands");
   return box;
@@ -106,10 +108,61 @@ function bodyControl() {
     [t("body.honk"), { action: "honk" }, t("body.honked")],
   ].map(([label, body, done, ask]) => chip(label, () => { if (!ask || confirm(ask)) command(status, body, done); }));
   const r = state.car || {};
+  buttons.push(chip(t("remote.start"), () => { if (confirm(t("remote.ask"))) command(status, { action: "remote_start" }, t("remote.started")); }));
+  if (r.HomelinkNearby === true) {
+    buttons.push(chip(t("homelink.trigger"), () => {
+      const { lat, lon } = state.now || {};
+      if (confirm(t("homelink.ask"))) command(status, { action: "homelink", lat, lon }, t("homelink.done"));
+    }));
+  }
   const sentry = commandSwitch(status, t("sentry.mode"), r.SentryMode && r.SentryMode !== "SentryModeStateOff", (on) => ({ action: "sentry", on }));
-  const box = control(lock, sentry, more(t("body.title"), chipRow(buttons)), status);
+  const box = control(lock, sentry, more(t("body.title"), chipRow(buttons), media(r, status),
+    commandSwitch(status, t("guest.title"), r.GuestModeEnabled === true, (on) => ({ action: "guest", on })),
+    // The car does not stream whether this one runs, so it starts as off.
+    commandSwitch(status, t("bioweapon.title"), false, (on) => ({ action: "bioweapon", on })),
+    nameControl(status), more(t("pin.title"), ...pinControls(r, status))), status);
   box.classList.add("needs-commands");
   return box;
+}
+
+function media(r, status) {
+  const volume = number(r, "MediaAudioVolume");
+  const playing = dots(r.MediaNowPlayingTitle, r.MediaNowPlayingArtist, volume != null && t("media.volume", { level: Math.round(volume * 10) / 10 }));
+  const buttons = [["previous", t("media.previous")], ["toggle", r.MediaPlaybackStatus === "MediaStatusPlaying" ? t("player.pause") : t("common.play")], ["next", t("media.next")], ["down", t("media.quieter")], ["up", t("media.louder")]]
+    .map(([which, label]) => chip(label, () => command(status, { action: "media", which }, label)));
+  return el(`<div></div>`, fieldLabel(dots(t("media.title"), playing)), chipRow(buttons));
+}
+
+function nameControl(status) {
+  const input = Object.assign(el(`<input id="car-name" maxlength="50" autocomplete="off">`), { value: (state.now && state.now.car) || "" });
+  const set = async () => {
+    const name = input.value.trim();
+    if (!name) return input.focus();
+    if (await command(status, { name }, t("name.set", { name }), "api/name")) page.refreshNow();
+  };
+  return el(`<div class="plan-leave"></div>`, fieldLabel(t("name.title"), "car-name"), input, chip(t("common.set"), set));
+}
+
+// What limits driving. Each takes its PIN along, typed once above them.
+function pinControls(r, status) {
+  const typed = inputRow(t("pin.label"), { id: "car-pin", type: "password", inputMode: "numeric", maxLength: 4, autocomplete: "off" }, async () => {}), input = typed.querySelector("input");
+  const withPin = (action, on) => {
+    if (/^[0-9]{4}$/.test(input.value)) return { action, on, pin: input.value };
+    say(status, t("pin.missing"), true);
+    input.focus();
+  };
+  // Tesla takes the limit in miles an hour, from 50 to 90.
+  const metric = km(), scale = metric ? { min: 81, max: 144, value: 113, format: (v) => fast(v / 1.609344) } : { min: 50, max: 90, value: 70, format: fast };
+  return [
+    empty(t("pin.note")), typed,
+    commandSwitch(status, t("valet.title"), r.ValetModeEnabled === true, (on) => (on ? withPin("valet", on) : { action: "valet", on })),
+    commandSwitch(status, t("pin.drive"), r.PinToDriveEnabled === true, (on) => {
+      const body = withPin("pin_to_drive", on);
+      if (body && (on || confirm(t("pin.askOff")))) return body;
+    }),
+    commandSwitch(status, t("speed.title"), r.SpeedLimitMode === true, (on) => withPin("speed_limit", on)),
+    sliderRow(t("speed.limit"), scale, (v) => command(status, { action: "speed_limit_set", mph: metric ? Math.round(v / 1.609344 * 100) / 100 : v }, t("speed.set", { speed: scale.format(v) }))),
+  ];
 }
 
 // A downloaded update waits for the owner to say when to install it.
@@ -159,6 +212,72 @@ function readings(car) {
   );
 }
 
+// Readings that come and go. Only the ones the car has given are shown, and
+// an odd one out takes the whole width.
+function extraReadings(r) {
+  const cards = [], n = (k) => number(r, k);
+  const add = (label, value, note) => cards.push(stat(label, value, note));
+  const low = n("ModuleTempMin"), high = n("ModuleTempMax");
+  if (low != null && high != null) {
+    const from = temperature(low), to = temperature(high);
+    add(t("readings.pack"), from === to ? to : from.replace(/°.$/, "") + "–" + to, r.BatteryHeaterOn === true ? t("readings.heater") : "");
+  }
+  if (n("DiStatorTempR") != null) add(t("readings.motor"), temperature(r.DiStatorTempR));
+  if (n("LifetimeEnergyUsed") != null) add(t("readings.lifetime"), kwh(r.LifetimeEnergyUsed));
+  if (state.now && state.now.driving && state.now.dest && state.now.delay != null) add(t("readings.traffic"), duration(state.now.delay * 60));
+  if (r.DetailedChargeState === "DetailedChargeStateCharging" && n("ChargerVoltage") != null && n("ChargeAmps") != null) add(t("readings.charger"), Math.round(r.ChargerVoltage) + " V · " + Math.round(r.ChargeAmps) + " A");
+  if (cards.length % 2) cards[cards.length - 1].classList.add("wide");
+  return cards.length ? stats(...cards) : null;
+}
+
+// Which doors and windows are open and who is buckled in, as short pairs.
+function openings(r) {
+  const block = (title, pairs) => el(`<div class="stat wide"></div>`, el(`<span class="mono dim"></span>`, title), el(`<div class="tires"></div>`, ...pairs.map(([label, value, open]) =>
+    el(`<span></span>`, el(`<span class="dim"></span>`, label), el(`<span${open ? ` class="low"` : ""}></span>`, value || "–")))));
+  const sides = [t("openings.driver"), t("openings.passenger"), t("openings.rearDriver"), t("openings.rearPassenger")];
+  const doors = ["DriverFront", "PassengerFront", "DriverRear", "PassengerRear", "TrunkFront", "TrunkRear"], windows = ["FdWindow", "FpWindow", "RdWindow", "RpWindow"];
+  const window = { WindowStateClosed: t("openings.closed"), WindowStatePartiallyOpen: t("openings.partly"), WindowStateOpened: t("openings.open") };
+  const belt = { BuckleStatusLatched: t("belts.on"), BuckleStatusUnlatched: t("belts.off"), BuckleStatusFaulted: t("belts.fault") };
+  const blocks = [];
+  if (r.DoorState) blocks.push(block(t("vitals.doors"), [...sides, t("openings.frunk"), t("openings.trunk")].map((label, i) => [label, r.DoorState[doors[i]] ? t("openings.open") : t("openings.closed"), r.DoorState[doors[i]]])));
+  if (windows.some((k) => r[k])) blocks.push(block(t("openings.windows"), sides.map((label, i) => [label, window[r[windows[i]]], r[windows[i]] === "WindowStateOpened" || r[windows[i]] === "WindowStatePartiallyOpen"])));
+  if (r.DriverSeatBelt || r.PassengerSeatBelt || r.DriverSeatOccupied != null) {
+    blocks.push(block(t("openings.seats"), [
+      [t("belts.driver"), belt[r.DriverSeatBelt]], [t("belts.passenger"), belt[r.PassengerSeatBelt]],
+      [t("seat.driver"), typeof r.DriverSeatOccupied === "boolean" && (r.DriverSeatOccupied ? t("openings.occupied") : t("openings.empty"))]]));
+  }
+  return blocks.length ? [heading(t("openings.title")), stats(...blocks)] : [];
+}
+
+// Text that Tesla wrote, over as many lines as it needs.
+const said = (title, ...notes) => el(`<div class="visit"></div>`, el(`<b></b>`, title), ...notes.filter(Boolean).map((n) => el(`<span></span>`, n)));
+const orNone = (rows, none) => (rows.length ? rows : [empty(none)]);
+
+// What Tesla keeps about the car, asked for when it is opened.
+function records() {
+  const box = control(
+    moreFrom(t("alerts.title"), async () => orNone((await getJSON("api/alerts")).map((a) => said(a.title, a.advice, a.at && dayTime(a.at))), t("alerts.none"))),
+    moreFrom(t("drivers.title"), async () => orNone((await getJSON("api/drivers")).map((name) => row(name)), t("drivers.none"))));
+  box.classList.add("needs-sender");
+  return box;
+}
+
+// Whether the car is in for service. Tesla charges for each answer, so one
+// stands for ten minutes.
+let service = null, serviceAsked = 0;
+async function showService(r) {
+  if (Date.now() - serviceAsked > 600000) {
+    serviceAsked = Date.now();
+    service = getJSON("api/service").catch(() => ({ in: false, details: [] }));
+  }
+  const s = await service;
+  if (state.tab === "car" && (s.in || r.ServiceMode === true) && !document.querySelector(".in-service")) {
+    const line = said(t("service.in"), ...s.details);
+    line.classList.add("in-service");
+    $("list").prepend(line);
+  }
+}
+
 export async function renderCar() {
   $("count").textContent = t("tabs.car");
   $("totals").textContent = t("common.loading");
@@ -166,5 +285,7 @@ export async function renderCar() {
   try { car = await getJSON("api/car"); } catch (err) { $("totals").textContent = t("common.loadFailed"); return; }
   if (state.tab !== "car") return;
   $("totals").textContent = car.at ? t("readings.asOf", { when: dayTime(car.at) }) : t("readings.none");
-  $("list").replaceChildren(...[climateControl(), bodyControl(), updateControl(car.readings), readings(car)].filter(Boolean));
+  const r = state.car = car.readings;
+  $("list").replaceChildren(...[climateControl(), bodyControl(), updateControl(r), readings(car), extraReadings(r), ...openings(r), records()].filter(Boolean));
+  showService(r);
 }
