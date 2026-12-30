@@ -232,6 +232,7 @@ func runSender() {
 	mux.HandleFunc("GET /name", s.handleName)
 	mux.HandleFunc("GET /model", s.handleModel)
 	mux.HandleFunc("GET /can", s.handleCan)
+	mux.HandleFunc("GET /invoices", s.handleInvoices)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	log.Print("sender listening on :8081")
 	log.Fatal((&http.Server{Addr: ":8081", Handler: s.forCar(mux), ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
@@ -410,6 +411,25 @@ func scopes(token string) []string {
 	}
 	json.Unmarshal(raw, &claims)
 	return claims.Scopes
+}
+
+// handleInvoices serves GET /invoices?from=&to=&page=: one page of Tesla's
+// own record of paid charging for the car, passed on as Tesla gives it.
+func (s *sender) handleInvoices(w http.ResponseWriter, r *http.Request) {
+	q := url.Values{"vin": {s.car(r.Context())}, "pageSize": {"25"}, "pageNo": {cmp.Or(r.URL.Query().Get("page"), "1")}, "sortBy": {"chargeStartDateTime"}, "sortOrder": {"DESC"}}
+	for from, to := range map[string]string{"from": "startTime", "to": "endTime"} {
+		if v := r.URL.Query().Get(from); v != "" {
+			q.Set(to, v)
+		}
+	}
+	status, text, err := s.request(r.Context(), http.MethodGet, "/api/1/dx/charging/history?"+q.Encode(), nil)
+	if err != nil {
+		http.Error(w, "Could not reach Tesla", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(text)
 }
 
 // handleCan serves GET /can: what the login allows.
