@@ -381,6 +381,23 @@ func subscribe(ctx context.Context, g garage, maps *tiles, url, user, password s
 		SetConnectRetry(true).
 		SetConnectRetryInterval(10 * time.Second).
 		SetOnConnectHandler(func(c mqtt.Client) {
+			// Home Assistant finds the cars by MQTT discovery, when asked
+			// to (HASS_DISCOVERY). The messages are retained, so sending
+			// them again on each connection only refreshes the names.
+			if os.Getenv("HASS_DISCOVERY") != "" {
+				for _, a := range g {
+					var name, model string
+					if n := a.name.Load(); n != nil {
+						name = *n
+					}
+					if m := a.model.Load(); m != nil {
+						model = *m
+					}
+					for topic, payload := range hassDiscovery(a.vin, name, model) {
+						c.Publish(topic, 1, true, payload)
+					}
+				}
+			}
 			for prefix, handler := range handlers {
 				if t := c.Subscribe(prefix+"+", 1, handler); t.Wait() && t.Error() != nil {
 					slog.Error("subscribe", "err", t.Error())

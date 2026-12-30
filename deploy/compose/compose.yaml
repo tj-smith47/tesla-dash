@@ -1,0 +1,99 @@
+# tesla-dash with Docker Compose: the site, its database, the MQTT broker
+# and Tesla's telemetry server. Copy .env.example to .env and fill it in.
+#
+#   docker compose up -d                      # site, database, broker, telemetry
+#   docker compose --profile controls up -d   # also the sender, for commands
+#
+# The site has no login of its own: publish port 8080 only to a reverse proxy
+# that asks for one.
+services:
+  site:
+    image: ${IMAGE:-ghcr.io/tj-smith47/tesla-dash:latest}
+    build: ../..
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      broker: { condition: service_started }
+    environment:
+      VIN: ${VIN:?set VIN in .env}
+      DATABASE_URL: postgres://dash:${DB_PASSWORD:?set DB_PASSWORD in .env}@db:5432/dash
+      MQTT_URL: tcp://broker:1883
+      MQTT_USER: site
+      MQTT_PASSWORD: unused
+      TILES_DIR: /tiles
+      TZ: ${TZ:-UTC}
+      SENDER_URL: ${SENDER_URL:-}
+      GEOCODER_URL: ${GEOCODER_URL:-}
+      ROUTER_URL: ${ROUTER_URL:-}
+      ALERT_URL: ${ALERT_URL:-}
+      HASS_DISCOVERY: ${HASS_DISCOVERY:-}
+    volumes:
+      - tiles:/tiles
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dash
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: dash
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dash"]
+      interval: 5s
+      retries: 12
+
+  # Reachable only by the other containers, so it takes any client.
+  broker:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  # Tesla's server the car streams to. It needs a certificate for the public
+  # name the car was told to connect to; see the README for that setup.
+  telemetry:
+    image: tesla/fleet-telemetry:v0.9.5
+    restart: unless-stopped
+    depends_on: [broker]
+    command: ["-config", "/etc/fleet-telemetry/config.json"]
+    volumes:
+      - ./telemetry.json:/etc/fleet-telemetry/config.json:ro
+      - ${TELEMETRY_CERTS:-./certs}:/certs:ro
+    ports:
+      - "${TELEMETRY_PORT:-443}:443"
+
+  sender:
+    profiles: [controls]
+    image: ${IMAGE:-ghcr.io/tj-smith47/tesla-dash:latest}
+    build: ../..
+    restart: unless-stopped
+    command: [sender]
+    environment:
+      VIN: ${VIN}
+      TESLA_CLIENT_ID: ${TESLA_CLIENT_ID:-}
+      TESLA_REFRESH_TOKEN: ${TESLA_REFRESH_TOKEN:-}
+      STATE_DIR: /state
+      COMMAND_API: https://signer:4443
+      COMMAND_CA: /signing/tls-cert.pem
+    volumes:
+      - sender:/state
+      - ${SIGNING_DIR:-./signing}:/signing:ro
+
+  # Tesla's proxy that signs commands with your key. Its certificate must
+  # name "signer".
+  signer:
+    profiles: [controls]
+    image: tesla/vehicle-command:0.4.1
+    restart: unless-stopped
+    command: ["-tls-key", "/signing/tls-key.pem", "-cert", "/signing/tls-cert.pem", "-key-file", "/signing/private-key.pem", "-host", "0.0.0.0", "-port", "4443"]
+    volumes:
+      - ${SIGNING_DIR:-./signing}:/signing:ro
+
+volumes:
+  db:
+  tiles:
+  sender:

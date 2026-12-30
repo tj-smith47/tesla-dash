@@ -21,23 +21,33 @@ with it from any browser.
 | Places | Home, Work, favorites | Any place named, every visit to it listed, arrival and departure alerts to your own webhook |
 | Charging history | Recent sessions | Every session with energy, power and where it happened |
 | Parked drain | None | Percent lost per day while parked |
+| Battery health | None | The range and energy a full pack holds, day by day |
+| Energy use | A per-trip figure in the car | Energy per mile by outside temperature and by speed, over every drive |
+| Charging cost | Supercharger receipts | Every session costed at your price, with a price of its own for any place |
+| How the week went | None | Hours driving, charging, awake and asleep |
+| Sentry | A notification | A list of every time Sentry noticed something or the alarm went off, and where |
+| Software | The current version | Every version the car has run, with dates |
+| Notifications | Fixed set | Your pick, to your own webhook: alarm, left unlocked away from home, not plugged in at home by evening, update ready, low tire, arrivals and departures per place |
 | Trip planning | One route at a time | Multi-stop plans saved for reuse, charging stops added when a leg outruns the range, each stop sent as the car parks at the one before |
 | Leaving on time | Scheduled departure in the car | A departure time on a plan: the cabin starts 30 minutes ahead and the first stop is on the screen |
 | Automatic navigation | Replaces what you sent | A destination the car swaps out as you get in is sent once more |
 | Sharing | Live trip sharing | A link to chosen past drives, good for seven days, no login |
-| Export | None | Any drive as GPX |
+| Export | None | Any drive as GPX, and everything as one backup file that restores into a new installation |
+| History from elsewhere | None | Brings in a TeslaFi export or TeslaMate's positions table |
+| Home Assistant | Not connected | Each car appears as a device, through MQTT discovery |
+| Several cars | One at a time | One site, a chooser beside the name, each car with its own history and plan |
 | Search | Tesla's servers | Answered at home from OpenStreetMap and Overture Maps |
 | Where the data lives | Tesla | Your database |
 
 The everyday controls are here too, so a second app is not needed: climate, seats,
-defrost, sentry, charge limit and current, software update install, sending a
-destination. Each control shows only when the Tesla login in use is allowed to do it:
+defrost, sentry, locks, trunks, windows, lights and horn, charge limit, current and
+schedule, software update install, sending a destination. Each control shows only when the Tesla login in use is allowed to do it:
 
 | Granted scope | Controls shown |
 |---|---|
 | `vehicle_cmds` | Send to car, trip sending |
-| `vehicle_cmds` with the command proxy | Climate, seats, defrost, sentry, software updates |
-| `vehicle_charging_cmds` or `vehicle_cmds`, with the command proxy | Charge limit, current, start and stop |
+| `vehicle_cmds` with the command proxy | Climate, seats, defrost, sentry, locks, trunks, windows, software updates |
+| `vehicle_charging_cmds` or `vehicle_cmds`, with the command proxy | Charge limit, current, schedule, start and stop |
 | none, or no sender | A read-only site |
 
 ## How it fits together
@@ -84,7 +94,7 @@ The site and recorder (`tesla-dash`):
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `VIN` | yes | The car's VIN, which names its MQTT topics |
+| `VIN` | yes | The car's VIN, which names its MQTT topics. Several cars: VINs separated by commas, the first being the one shown by default |
 | `DATABASE_URL` | yes | Postgres connection string |
 | `MQTT_URL`, `MQTT_USER`, `MQTT_PASSWORD` | yes | The broker fleet-telemetry publishes to |
 | `TILES_DIR` | yes | Where downloaded map tiles are kept |
@@ -94,6 +104,9 @@ The site and recorder (`tesla-dash`):
 | `ROUTER_URL` | no | An OSRM server |
 | `SENDER_URL` | no | The sender, to enable sending and controls |
 | `ALERT_URL` | no | A webhook that receives alerts as `{"message": "..."}` |
+| `HASS_DISCOVERY` | no | Any value makes each car appear in Home Assistant through MQTT discovery. The broker user needs to write to `homeassistant/#`, and Home Assistant must use the same broker |
+| `PLUG_REMINDER_HOUR` | no | The hour, 0 to 23, after which a car at home and unplugged is worth a notification. Default `21` |
+| `TZ` | no | The time zone for that hour and for daily figures |
 | `CAR_MODEL`, `CAR_COLOR` | no | Override the model label and the `#rrggbb` the car is drawn in. Default: read from the car |
 | `THEME` | no | The default theme: `midnight`, `graphite`, `ember`, `forest` or `daylight`. Each device can pick its own from the layers button |
 | `THEME_ACCENT` | no | A `#rrggbb` that replaces the theme's accent color |
@@ -102,7 +115,7 @@ The sender (`tesla-dash sender`):
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `VIN` | yes | The car's VIN |
+| `VIN` | yes | The same VIN, or list of VINs, as the site |
 | `TESLA_CLIENT_ID` | yes | Your Fleet API app's client id |
 | `TESLA_REFRESH_TOKEN` | yes | From one sign-in. Renewed and kept in `STATE_DIR` from then on |
 | `STATE_DIR` | yes | A directory that survives restarts |
@@ -118,11 +131,15 @@ The businesses loader (`places/`):
 | `PLACES_BOXES` | yes | Areas to load as `west,south,east,north`, separated by `;`. Boxes must not overlap |
 | `PLACES_MIN_CONFIDENCE` | no | Overture's confidence below which a place is left out. Default `0.5` |
 
+Units, the currency and price of a kWh, the theme and which notifications are sent are
+set on the site itself, under the settings button. A new installation is walked through
+them once.
+
 ## Themes and car drawings
 
-Five presets ship, and the map is recolored to match whichever is in use. A preset is
-ten colors in the `THEMES` table at the top of `web/app.js`; add an entry there to make
-your own.
+Five presets ship, and the map is recolored to match whichever is in use. Settings has
+a color editor that saves a sixth, your own, for every device. A preset is ten colors
+in the `THEMES` table in `web/js/theme.js`; add an entry there to ship another.
 
 ```js
 ember: { name: "Ember", bg: "#120b09", panel: "#1b110e", row: "#2a1a15", line: "#43291f",
@@ -132,6 +149,23 @@ ember: { name: "Ember", bg: "#120b09", panel: "#1b110e", row: "#2a1a15", line: "
 The car is drawn in its own shape for Model S, 3, X, Y and Cybertruck, chosen from the
 model the car reports, in the paint color it reports. The shapes are the `CARS` table in
 the same file.
+
+## Running it with Docker Compose
+
+`deploy/compose/` runs the site, Postgres, the MQTT broker and Tesla's telemetry
+server, with the sender and command proxy behind a profile.
+
+```bash
+cd deploy/compose
+cp .env.example .env        # VIN, a database password, your time zone
+docker compose up -d        # the site is on 127.0.0.1:8080
+docker compose --profile controls up -d   # with commands
+```
+
+The telemetry server needs the certificate for the public name your car connects to,
+as `certs/tls.crt` and `certs/tls.key`; Tesla's fleet-telemetry guide covers issuing it
+and pointing the car at it. Photon and OSRM are optional and are given by address in
+`.env`.
 
 ## Running it on Kubernetes
 
@@ -170,10 +204,11 @@ Things to change for your cluster:
 
 ## Access and privacy
 
-**tesla-dash has no login of its own.** Anyone who can reach it can see where the car is
-and, with the sender configured, send it destinations, change its charging, run its
-climate and switch Sentry mode. Put it behind your own authentication (a reverse
-proxy with single sign-on, a VPN, or a private network) and do not expose it bare.
+**tesla-dash has no login of its own, on purpose.** Anyone who can reach it can see
+where the car is and, with the sender configured, unlock it, send it destinations and
+change its charging. Sign-in belongs to the proxy in front of it: Authentik, Authelia,
+oauth2-proxy, Tailscale or a VPN all work, and each does the job better than a password
+form here would. Do not expose it bare.
 
 The one exception by design is `/s/`: share links, which show a fixed range of past
 drives to anyone holding the 48-character link until it expires. If you front the site
@@ -194,8 +229,10 @@ Searches, address lookups and routes are all answered at home.
 
 ## Limits
 
-- One car per installation.
-- US units only: miles, °F and psi.
+- Asleep time is inferred from silence, since Tesla's stream has no dependable signal
+  for it.
+- A TeslaFi or TeslaMate import brings positions, drives, battery, range and
+  temperatures. Charging sessions are not rebuilt from them.
 - Routing covers the regions you build. Charging stops are Tesla Superchargers found in
   OpenStreetMap data.
 - Tesla offers no live camera view, no access to saved favorites, and no way to read a
