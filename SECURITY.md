@@ -34,7 +34,7 @@ Include:
 ## Running it safely
 
 - Do not put the site on the internet without a login. Set `PASSWORD`, or put it behind
-  your own sign-in. See "Access and privacy" in the README.
+  your own sign-in. See docs/access.md.
 - Share links under `/s/` work without a login by design. Each shows a fixed range of
   past drives until it expires. Revoke links you no longer need.
 - Keep the sender reachable only from the site. The Kubernetes example has a network

@@ -2,7 +2,7 @@ blank_issues_enabled: true
 contact_links:
   - name: Documentation
     url: https://github.com/tj-smith47/tesla-dash#readme
-    about: Setup, settings and limits are covered in the README
+    about: Setup, settings and limits are covered in the README and docs/
   - name: Report a security problem
     url: https://github.com/tj-smith47/tesla-dash/security/advisories/new
     about: Please report vulnerabilities privately, not in a public issue

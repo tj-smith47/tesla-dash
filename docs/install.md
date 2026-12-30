@@ -1,0 +1,97 @@
+# Installing
+
+## How it fits together
+
+```
+ car ──► Tesla fleet-telemetry ──► MQTT ──► tesla-dash ──► Postgres
+                                              │
+              browser ◄───────────────────────┤
+                                              ├──► Photon        addresses, towns        (OpenStreetMap)
+                                              ├──► OSRM          routes, drive times     (OpenStreetMap)
+                                              ├──► businesses    table in Postgres       (Overture Maps)
+                                              └──► tesla-dash sender ──► Tesla Fleet API ──► car
+                                                        └── vehicle-command proxy signs commands
+```
+
+One binary runs in two modes:
+
+```bash
+tesla-dash          # the site and the recorder, on :8080
+tesla-dash sender   # holds the Tesla login; sends destinations and commands, on :8081
+```
+
+The sender is separate so that the pod serving the site holds no Tesla credentials.
+Everything except Postgres, MQTT and the recorder is optional: without the geocoder
+stops show as coordinates, without the router there are no drive times, and without
+the sender the site is read-only.
+
+## What you need
+
+- A Tesla on a recent software version, and a Tesla developer account with a Fleet API app.
+- [Tesla fleet-telemetry](https://github.com/teslamotors/fleet-telemetry) running at a
+  public hostname and publishing to an MQTT broker. This is most of the setup work, and
+  Tesla's guide covers it. Use the fields in `deploy/telemetry-fields.json` in your
+  telemetry configuration. If the car was configured from an older copy of that file,
+  send it the new one, or doors, windows, belts, media and the pack and motor
+  temperatures will not show.
+- Postgres 13 or newer. tesla-dash creates its own tables.
+- For sending and controls: the scopes `vehicle_cmds` and `vehicle_charging_cmds` in
+  addition to `vehicle_device_data` and `vehicle_location`, and the car paired with your
+  app's virtual key.
+- Docker Compose or Kubernetes. Examples for both are in `deploy/`.
+
+## Docker Compose
+
+`deploy/compose/` runs the site, Postgres, the MQTT broker and Tesla's telemetry
+server. The sender and command proxy are in a separate profile, `controls`. Images are
+published to `ghcr.io/tj-smith47/tesla-dash` on each release.
+
+```bash
+cd deploy/compose
+cp .env.example .env        # VIN, a database password, your time zone
+docker compose up -d        # the site is on 127.0.0.1:8080
+docker compose --profile controls up -d   # with commands
+```
+
+The telemetry server needs the certificate for the public name your car connects to,
+as `certs/tls.crt` and `certs/tls.key`; Tesla's fleet-telemetry guide covers issuing it
+and pointing the car at it. Photon and OSRM are optional. Give their addresses in `.env` if you
+run them.
+
+## Kubernetes
+
+`deploy/kubernetes/` is a working example to adapt: the site, the sender, Photon, OSRM
+and the monthly businesses load, each with a network policy.
+
+```bash
+# 1. Build and push the three images to your registry, or skip this and use the
+#    released ones: ghcr.io/tj-smith47/tesla-dash, tesla-dash-places, tesla-dash-photon.
+echo "REGISTRY=registry.example.com" > .env
+task image          # prints REGISTRY/tesla-dash:TAG
+task places-image   # prints REGISTRY/tesla-dash-places:TAG
+docker build -t registry.example.com/tesla-dash-photon:1.3.0 photon && docker push registry.example.com/tesla-dash-photon:1.3.0
+
+# 2. Put those image names in deploy/kubernetes/*.yaml in place of REGISTRY/...:TAG.
+
+# 3. Fill in the secrets.
+cp deploy/kubernetes/secrets.example.yaml deploy/kubernetes/secrets.yaml
+
+# 4. Apply.
+kubectl apply -k deploy/kubernetes
+
+# 5. Give the router its roads (needs docker and about 9 GB of memory, once).
+deploy/router-data.sh us/washington us/oregon
+
+# 6. Load businesses now instead of waiting for the monthly run.
+kubectl -n tesla-dash create job --from=cronjob/tesla-dash-places tesla-dash-places-now
+```
+
+Things to change for your cluster:
+
+- The network policies select Postgres by `app: postgres` and the broker by `app: mqtt`.
+- `PLACES_BOXES` in `places.yaml` and `TILES_COVER` in `deployment.yaml` hold example areas.
+- Photon downloads a North America index (about 16 GB) on first start. Set `INDEX_URL`
+  for another region.
+- There is no Ingress in the example. See [Access and privacy](access.md) before adding one.
+
+[Back to the README](../README.md)

@@ -22,7 +22,7 @@ with the problem, your proposed solution and any alternatives.
 
 ### Translations
 
-Each language is one file in `web/lang/`. The README's Languages section explains how to
+Each language is one file in `web/lang/`. [Languages and themes](docs/customizing.md) explains how to
 add one or correct an existing one. `task test` reports missing keys.
 
 ### Pull Requests

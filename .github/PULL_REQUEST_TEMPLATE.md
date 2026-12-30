@@ -22,7 +22,7 @@
 - [ ] `task lint` passes
 - [ ] New text on the page or in notifications is in every file under `web/lang/`
 - [ ] New controls carry the scope class that hides them when the login lacks the scope
-- [ ] README updated (if the change is visible to someone running the site)
+- [ ] README or docs/ updated (if the change is visible to someone running the site)
 - [ ] No VINs, tokens, addresses or coordinates of a real home in code, tests or screenshots
 
 ## Testing Done
