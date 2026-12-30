@@ -551,12 +551,15 @@ type Setup struct {
 	Router     bool `json:"router"`
 	Businesses bool `json:"businesses"`
 	Alerts     bool `json:"alerts"`
+	// PublicURL is whether the site knows its own address, which a link
+	// in a message needs.
+	PublicURL bool `json:"publicURL"`
 }
 
 // handleSetup serves GET /api/setup.
 func (a *api) handleSetup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	out := Setup{Sender: a.sender != "", Geocoder: a.geo != nil, Router: a.router != "", Alerts: a.alertURL != ""}
+	out := Setup{Sender: a.sender != "", Geocoder: a.geo != nil, Router: a.router != "", Alerts: a.alertURL != "", PublicURL: os.Getenv("PUBLIC_URL") != ""}
 	a.db.QueryRow(ctx, `SELECT max(ts) FROM readings`).Scan(&out.LastReading)
 	a.db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM places WHERE home)`).Scan(&out.Home)
 	a.db.QueryRow(ctx, `SELECT to_regclass('businesses') IS NOT NULL`).Scan(&out.Businesses)

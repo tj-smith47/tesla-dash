@@ -26,7 +26,6 @@ function climateControl() {
   const box = control(
     cabin,
     toggle("Climate", state.climateOn, (on) => ({ action: on ? "climate_on" : "climate_off" })),
-    toggle("Sentry mode", running("SentryMode"), (on) => ({ action: "sentry", on })),
     more("Seats and cabin",
       seatControl(r, status),
       toggle("Steering wheel heat", number(r, "HvacSteeringWheelHeatLevel") > 0, (on) => ({ action: "wheel_heat", on })),
@@ -86,7 +85,7 @@ function seatControl(r, status) {
   return cabin;
 }
 
-// Locks, trunks, windows, lights and horn. The ones that open the car ask
+// Locks, sentry, trunks, windows, lights and horn. The ones that open the car ask
 // first.
 function bodyControl() {
   const status = statusLine();
@@ -104,7 +103,9 @@ function bodyControl() {
     ["Flash lights", { action: "flash" }, "Lights flashed"],
     ["Honk", { action: "honk" }, "Honked"],
   ].map(([label, body, done, ask]) => chip(label, () => { if (!ask || confirm(ask)) command(status, body, done); }));
-  const box = control(lock, more("Trunks, windows and more", chipRow(buttons)), status);
+  const r = state.car || {};
+  const sentry = commandSwitch(status, "Sentry mode", r.SentryMode && r.SentryMode !== "SentryModeStateOff", (on) => ({ action: "sentry", on }));
+  const box = control(lock, sentry, more("Controls", chipRow(buttons)), status);
   box.classList.add("needs-commands");
   return box;
 }

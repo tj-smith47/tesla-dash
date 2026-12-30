@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -61,40 +62,39 @@ func (w *watcher) parked(places []Place) string {
 	return ""
 }
 
-// alertBody is what the notification webhook receives. One shape serves the
+// post sends a message to a notification address. One body serves the
 // common receivers: Home Assistant and automation tools read message, the
 // Apprise API reads title and body, and ntfy reads topic, title and message.
-func alertBody(message string) []byte {
+func post(ctx context.Context, url, topic, message string) error {
 	out := map[string]string{"message": message, "body": message, "title": "Tesla Dash"}
-	if topic := os.Getenv("ALERT_TOPIC"); topic != "" {
+	if topic != "" {
 		out["topic"] = topic
 	}
 	body, _ := json.Marshal(out)
-	return body
-}
-
-// notify posts an alert to the notification webhook.
-func notify(ctx context.Context, url, message string) {
-	body := alertBody(message)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		slog.Error("alert", "err", err)
-		return
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		slog.Error("alert", "err", err)
-		return
+		slog.Error("message not sent", "err", err)
+		return errors.New("it could not be reached")
 	}
 	res.Body.Close()
 	if res.StatusCode >= 300 {
-		slog.Error("alert refused", "status", res.StatusCode)
-		return
+		slog.Error("message refused", "status", res.StatusCode)
+		return fmt.Errorf("it answered %d", res.StatusCode)
 	}
-	slog.Info("alert sent", "status", res.StatusCode)
+	slog.Info("message sent", "status", res.StatusCode)
+	return nil
+}
+
+// notify posts an alert to the notification webhook.
+func notify(ctx context.Context, url, message string) {
+	post(ctx, url, os.Getenv("ALERT_TOPIC"), message)
 }
 
 // handleLabel serves POST /api/labels: {"start": "<drive start>", "label":

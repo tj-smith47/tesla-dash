@@ -26,7 +26,7 @@ function vital(name, value, note = "", { warn, tab, hint } = {}) {
   return c;
 }
 
-const CHARGE = { DetailedChargeStateCharging: "Charging", DetailedChargeStateStarting: "Starting", DetailedChargeStateComplete: "Charged", DetailedChargeStateStopped: "Plugged in", DetailedChargeStateNoPower: "No power", DetailedChargeStateDisconnected: "Unplugged" };
+const CHARGE = { DetailedChargeStateCharging: "Charging", DetailedChargeStateStarting: "Starting", DetailedChargeStateComplete: "Charged", DetailedChargeStateStopped: "Plugged in", DetailedChargeStateNoPower: "No power", DetailedChargeStateDisconnected: "Idle" };
 const CLIMATE = { HvacPowerStateOn: "climate on", HvacPowerStatePrecondition: "preconditioning", HvacPowerStateOverheatProtect: "overheat protection", HvacPowerStateOff: "climate off" };
 
 // A reading that is a number, else null.

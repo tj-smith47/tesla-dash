@@ -100,6 +100,54 @@ function notifications(setup, on) {
   ];
 }
 
+// Messages to a person when a drive begins: leaving one place, headed to
+// another, or both.
+function headsUps(setup) {
+  const list = el(`<div></div>`), status = statusLine();
+  const places = [["", "Anywhere"], ...(state.places || []).map((p) => [String(p.id), p.name])];
+  const placeName = (id) => (places.find(([v]) => v === String(id)) || [])[1];
+  const when = (h) => [h.from != null && "leaving " + placeName(h.from), h.to != null && "headed to " + placeName(h.to)].filter(Boolean).join(", ");
+  const draw = async () => {
+    const rules = await getJSON("api/headsup").catch(() => []);
+    list.replaceChildren(...rules.map((h) => rowButton(() => form(h), h.name, when(h))));
+  };
+  const form = (h = { name: "", url: "", topic: "", from: null, to: null, message: "On my way to {to}.", link: false }) => {
+    const draft = { ...h }, id = (v) => v === "" ? null : Number(v);
+    const field = (label, key, attrs) => inputRow(label, { value: draft[key], id: "hu-" + key, ...attrs }, async (v) => { draft[key] = v; });
+    const say = (text) => { status.textContent = text; };
+    const save = async () => {
+      const res = await call("api/headsup", json("POST", draft));
+      if (!res.ok) { say(await res.text()); return null; }
+      return res.json();
+    };
+    const box = el(`<div class="charge-control"></div>`,
+      field("For", "name", { placeholder: "Sam" }),
+      selectRow("When leaving", places, draft.from == null ? "" : String(draft.from), (v) => { draft.from = id(v); }, "hu-from"),
+      selectRow("And headed to", places, draft.to == null ? "" : String(draft.to), (v) => { draft.to = id(v); }, "hu-to"),
+      field("Message", "message", { maxLength: 500 }),
+      field("Send to", "url", { type: "url", placeholder: "https://ntfy.sh/" }),
+      field("Topic (ntfy only)", "topic", {}),
+      setup.publicURL && switchRow("Add a link to the drive on this site", draft.link, async (want) => (draft.link = want)),
+      chipRow([
+        chip("Save", async () => { if (await save()) { say("Saved"); box.remove(); draw(); } }, "primary"),
+        chip("Save and send a test", async () => {
+          const saved = await save();
+          if (!saved) return;
+          draft.id = saved.id;
+          const res = await call("api/headsup/" + saved.id + "/test", { method: "POST" });
+          say(res.ok ? "Test sent" : await res.text());
+          draw();
+        }),
+        h.id && chip("Delete", async () => { await call("api/headsup/" + h.id, { method: "DELETE" }); box.remove(); draw(); }),
+        chip("Cancel", () => box.remove()),
+      ].filter(Boolean)));
+    list.after(box);
+  };
+  draw();
+  return [list, chipRow([chip("Add a message", () => form())]), status,
+    empty("Sent once when a drive starts that fits. The expected arrival is added when the car has one. {from} and {to} in the message stand for the places. The address takes the same receivers as notifications: ntfy, Apprise, Home Assistant or any webhook.")];
+}
+
 function backup(wizard) {
   const status = statusLine(), pickFile = el(`<input type="file" class="sr" accept=".gz,.ndjson,.csv">`);
   pickFile.addEventListener("change", async () => {
@@ -133,6 +181,7 @@ export async function openSettings(wizard) {
     section("Units and prices", units(state.prefs || {})),
     section("Theme", theme()),
     section("Notify me when", notifications(setup, switches)),
+    !wizard && !SHARED && section("Tell someone I am on my way", headsUps(setup)),
     !SHARED && section(wizard ? "History from elsewhere" : "Your data", [backup(wizard)]),
   ].filter(Boolean);
 

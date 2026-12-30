@@ -105,6 +105,7 @@ The site and recorder (`tesla-dash`):
 | `SENDER_URL` | no | The sender, to enable sending and controls |
 | `ALERT_URL` | no | Where notifications are posted. See Notifications |
 | `ALERT_TOPIC` | no | The ntfy topic, when `ALERT_URL` is an ntfy server |
+| `PUBLIC_URL` | no | The site's own address, for links in on-my-way messages |
 | `PASSWORD` | no | Makes the site ask for this password. Unset, the site has no login and must sit behind your own |
 | `HASS_DISCOVERY` | no | Any value makes each car appear in Home Assistant through MQTT discovery. The broker user needs to write to `homeassistant/#`, and Home Assistant must use the same broker |
 | `PLUG_REMINDER_HOUR` | no | The hour, 0 to 23, after which a car at home and unplugged is worth a notification. Default `21` |
@@ -155,6 +156,14 @@ That one shape is read by the usual receivers without glue in between:
 | Apprise API | `http://apprise:8000/notify/<key>` | Fans out to Pushover, Telegram, Discord, Slack, email and a hundred more |
 | Home Assistant | `https://ha.example.com/api/webhook/<id>` | An automation with a webhook trigger; the text is `trigger.json.message` |
 | n8n, Node-RED, anything else | Its webhook address | Reads `message` |
+
+### On my way
+
+Settings also holds messages for other people: "when the car leaves Work headed Home,
+tell Sam". Each has its own address, in the same form as `ALERT_URL`, so each person can
+have their own ntfy topic or Apprise key. The message is sent once, at the start of the
+drive, with the car's expected arrival. With `PUBLIC_URL` set to the site's address, a
+message can carry a link that shows the drive live until an hour after the car is due.
 
 ## Themes and car drawings
 

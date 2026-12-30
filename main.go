@@ -83,6 +83,16 @@ CREATE TABLE IF NOT EXISTS invoices (
 	cost     double precision NOT NULL,
 	currency text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS heads_up (
+	id         bigserial PRIMARY KEY,
+	name       text NOT NULL,
+	url        text NOT NULL,
+	topic      text NOT NULL DEFAULT '',
+	from_place bigint REFERENCES places (id) ON DELETE CASCADE,
+	to_place   bigint REFERENCES places (id) ON DELETE CASCADE,
+	message    text NOT NULL,
+	link       boolean NOT NULL DEFAULT false
+);
 CREATE TABLE IF NOT EXISTS labels (
 	start timestamptz PRIMARY KEY,
 	label text NOT NULL
@@ -207,6 +217,10 @@ func main() {
 	}))
 	mux.HandleFunc("PUT /api/places/{id}/price", g.each((*api).handlePlacePrice))
 	mux.HandleFunc("GET /api/setup", g.each((*api).handleSetup))
+	mux.HandleFunc("GET /api/headsup", g.each((*api).handleHeadsUps))
+	mux.HandleFunc("POST /api/headsup", g.each((*api).handleSaveHeadsUp))
+	mux.HandleFunc("DELETE /api/headsup/{id}", g.each((*api).handleDropHeadsUp))
+	mux.HandleFunc("POST /api/headsup/{id}/test", g.each((*api).handleTryHeadsUp))
 	mux.HandleFunc("GET /api/backup", g.each((*api).handleBackup))
 	mux.HandleFunc("POST /api/backup", g.each((*api).handleRestore))
 	mux.HandleFunc("GET /api/insights", g.each((*api).handleInsights))
@@ -260,7 +274,7 @@ func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandl
 	// The broker client delivers messages one at a time, in order, so the
 	// watcher needs no lock.
 	alertURL, watch := a.alertURL, &watcher{}
-	car := &carState{}
+	car, out := &carState{}, &leaving{}
 	tell := func(al *alert) {
 		if al != nil && alertURL != "" && a.setting(ctx, al.key) {
 			go notify(ctx, alertURL, a.named(al.message))
@@ -332,6 +346,12 @@ func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandl
 			}
 		}
 		tell(car.reading(field, m.Payload(), time.Now()))
+		switch field {
+		case "Gear", "DestinationLocation", "DestinationName", "MinutesToArrival", "Location":
+			if places, err := a.places(ctx); err == nil && out.reading(field, m.Payload(), watch.prev, places, time.Now()) {
+				a.announce(ctx, out, places, time.Now())
+			}
+		}
 		// The car naming a destination, or dropping the one it had, is when
 		// one sent earlier may have been replaced.
 		if p, ok := parsePosition(m.Payload()); field == "DestinationLocation" && ok {
