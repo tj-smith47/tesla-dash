@@ -13,6 +13,7 @@ jobs:
         include:
           - { name: tesla-dash, context: . }
           - { name: tesla-dash-places, context: places }
+          - { name: tesla-dash-photon, context: photon }
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3

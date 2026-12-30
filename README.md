@@ -150,7 +150,8 @@ run them.
 and the monthly businesses load, each with a network policy.
 
 ```bash
-# 1. Build and push the three images to your registry.
+# 1. Build and push the three images to your registry, or skip this and use the
+#    released ones: ghcr.io/tj-smith47/tesla-dash, tesla-dash-places, tesla-dash-photon.
 echo "REGISTRY=registry.example.com" > .env
 task image          # prints REGISTRY/tesla-dash:TAG
 task places-image   # prints REGISTRY/tesla-dash-places:TAG
