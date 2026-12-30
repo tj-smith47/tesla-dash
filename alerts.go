@@ -61,9 +61,21 @@ func (w *watcher) parked(places []Place) string {
 	return ""
 }
 
+// alertBody is what the notification webhook receives. One shape serves the
+// common receivers: Home Assistant and automation tools read message, the
+// Apprise API reads title and body, and ntfy reads topic, title and message.
+func alertBody(message string) []byte {
+	out := map[string]string{"message": message, "body": message, "title": "Tesla Dash"}
+	if topic := os.Getenv("ALERT_TOPIC"); topic != "" {
+		out["topic"] = topic
+	}
+	body, _ := json.Marshal(out)
+	return body
+}
+
 // notify posts an alert to the notification webhook.
 func notify(ctx context.Context, url, message string) {
-	body, _ := json.Marshal(map[string]string{"message": message})
+	body := alertBody(message)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
@@ -78,6 +90,10 @@ func notify(ctx context.Context, url, message string) {
 		return
 	}
 	res.Body.Close()
+	if res.StatusCode >= 300 {
+		slog.Error("alert refused", "status", res.StatusCode)
+		return
+	}
 	slog.Info("alert sent", "status", res.StatusCode)
 }
 

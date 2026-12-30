@@ -112,11 +112,11 @@ function renderFeed() {
       into = tripBox(drives, stops, !closed && last === newest);
       // Between two trips the car sat at home.
       const later = trips[n - 1];
-      if (later && closed && isHome(later[0].from)) list.append(el(`<div class="between mono dim"></div>`, "At home " + duration((new Date(later[0].start) - new Date(last.end)) / 1000)));
+      if (later && closed && isHome(later[0].from)) list.append(el(`<div class="between mono dim"></div>`, "At home " + duration((new Date(later[0].start) - new Date(last.end)) / 1000), ...gained(last, later[0])));
       list.append(into);
     }
     let lastDay = "";
-    const stop = (end, when, at, here, battery) => {
+    const stop = (end, when, at, here, battery, gain = []) => {
       const day = dayLabel(at);
       if (day !== lastDay) into.append(el(`<div class="day mono dim"></div>`, day));
       lastDay = day;
@@ -124,6 +124,7 @@ function renderFeed() {
       if (here) row.classList.add("here");
       // The battery the car had at this stop.
       if (battery != null) row.append(el(`<span class="stop-battery mono${battery < 20 ? " low" : ""}"></span>`, percent(battery)));
+      row.append(...gain);
       into.append(row);
     };
     for (let i = drives.length - 1; i >= 0; i--) {
@@ -135,12 +136,19 @@ function renderFeed() {
         const eta = now.minutes != null ? "Arriving about " + time(Date.now() + now.minutes * 60000) : "On the way now";
         stop(now.dest, eta + (now.miles != null ? " · " + roadMiles(now.miles) + " to go" : ""), new Date(), false, now.arrive);
       } else if (x === newest && now && now.driving) stop(x.to, "On the way now", x.end);
-      else if (after) stop(x.to, arrive + " – " + time(after.start) + " · " + duration((new Date(after.start) - new Date(x.end)) / 1000), x.end, false, x.batteryEnd);
+      else if (after) stop(x.to, arrive + " – " + time(after.start) + " · " + duration((new Date(after.start) - new Date(x.end)) / 1000), x.end, false, x.batteryEnd, gained(x, after));
       else stop(x.to, "Arrived " + arrive + (here ? " · here now" : ""), x.end, here, x.batteryEnd);
       into.append(legRow(x));
     }
     stop(first.from, "Left " + time(first.start), first.start, false, first.batteryStart);
   });
+}
+
+// What the battery gained while the car sat between two drives, as a green
+// "+42%". Nothing when it did not charge.
+function gained(before, after) {
+  const up = before.batteryEnd != null && after.batteryStart != null ? Math.round(after.batteryStart - before.batteryEnd) : 0;
+  return up > 1 ? [el(`<span class="gain mono"></span>`, "+" + up + "%")] : [];
 }
 
 // The frame around one trip, with its figures and a play button on top.

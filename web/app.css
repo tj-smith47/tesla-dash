@@ -361,3 +361,4 @@ div.stop { display: flex; padding: 8px; }
 .stop.link { cursor: pointer; }
 .car-pick { width: 22px; height: 28px; padding: 0; border: 0; background: none; color: var(--dim); font: inherit; cursor: pointer; }
 .car-pick option { background: var(--panel); color: var(--text); }
+.gain { flex: none; margin-left: 8px; color: var(--ok); font-size: 12px; }

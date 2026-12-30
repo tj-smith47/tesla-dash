@@ -100,7 +100,7 @@ function notifications(setup, on) {
   ];
 }
 
-function backup() {
+function backup(wizard) {
   const status = statusLine(), pickFile = el(`<input type="file" class="sr" accept=".gz,.ndjson,.csv">`);
   pickFile.addEventListener("change", async () => {
     const file = pickFile.files[0];
@@ -113,9 +113,12 @@ function backup() {
     } catch (err) { status.textContent = "Could not bring it in"; }
     pickFile.value = "";
   });
+  const bring = el(`<label class="chip export">Bring in a file</label>`, pickFile);
+  // A new installation has nothing to download yet, only history to bring.
+  if (wizard) return el(`<div></div>`, empty("Coming from another installation, TeslaFi or TeslaMate? Bring that history in: a backup made by this site, a TeslaFi export, or TeslaMate's positions table as CSV. Otherwise skip this; it stays available in Settings."), chipRow([bring]), status);
   return el(`<div></div>`,
-    chipRow([el(`<a class="chip export" href="api/backup" download>Download everything</a>`), el(`<label class="chip export">Bring in a file</label>`, pickFile)]), status,
-    empty("The download holds every reading, place and setting, and goes back in here. A CSV export from TeslaFi, or of TeslaMate's positions table, can be brought in as well."));
+    chipRow([el(`<a class="chip export" href="api/backup" download>Download a backup</a>`), bring]), status,
+    empty("The backup holds every reading, place and setting, and restores into this or a new installation. A CSV export from TeslaFi, or of TeslaMate's positions table, can be brought in as well."));
 }
 
 // The settings, and the same sections one at a time for a new installation.
@@ -130,7 +133,7 @@ export async function openSettings(wizard) {
     section("Units and prices", units(state.prefs || {})),
     section("Theme", theme()),
     section("Notify me when", notifications(setup, switches)),
-    !SHARED && section("Your data", [backup()]),
+    !SHARED && section(wizard ? "History from elsewhere" : "Your data", [backup(wizard)]),
   ].filter(Boolean);
 
   let at = 0;
@@ -144,6 +147,7 @@ export async function openSettings(wizard) {
     body.scrollTop = 0;
   };
   $("settings-title").textContent = wizard ? "Welcome" : "Settings";
+  $("settings-note").hidden = !wizard;
   $("settings-back").onclick = () => { at = Math.max(0, at - 1); show(); };
   $("settings-next").onclick = () => { if (at === last) dlg.close(); else { at++; show(); } };
   $("settings-close").onclick = () => dlg.close();

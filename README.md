@@ -103,7 +103,8 @@ The site and recorder (`tesla-dash`):
 | `GEOCODER_URL` | no | A Photon server |
 | `ROUTER_URL` | no | An OSRM server |
 | `SENDER_URL` | no | The sender, to enable sending and controls |
-| `ALERT_URL` | no | A webhook that receives alerts as `{"message": "..."}` |
+| `ALERT_URL` | no | Where notifications are posted. See Notifications |
+| `ALERT_TOPIC` | no | The ntfy topic, when `ALERT_URL` is an ntfy server |
 | `PASSWORD` | no | Makes the site ask for this password. Unset, the site has no login and must sit behind your own |
 | `HASS_DISCOVERY` | no | Any value makes each car appear in Home Assistant through MQTT discovery. The broker user needs to write to `homeassistant/#`, and Home Assistant must use the same broker |
 | `PLUG_REMINDER_HOUR` | no | The hour, 0 to 23, after which a car at home and unplugged is worth a notification. Default `21` |
@@ -135,6 +136,25 @@ The businesses loader (`places/`):
 Units, the currency and price of a kWh, the theme and which notifications are sent are
 set on the site itself, under the settings button. A new installation is walked through
 them once.
+
+## Notifications
+
+Which notifications are sent is chosen in Settings, and arrivals and departures are
+switched on per place. Where they go is one address, `ALERT_URL`. The site posts this to
+it:
+
+```json
+{"title": "Tesla Dash", "message": "Rosie has been unlocked for 10 minutes, away from home.", "body": "(the same text)", "topic": "(ALERT_TOPIC, when set)"}
+```
+
+That one shape is read by the usual receivers without glue in between:
+
+| Receiver | `ALERT_URL` | Notes |
+|---|---|---|
+| ntfy | `https://ntfy.example.com/` | Set `ALERT_TOPIC`. Phone apps for iOS and Android |
+| Apprise API | `http://apprise:8000/notify/<key>` | Fans out to Pushover, Telegram, Discord, Slack, email and a hundred more |
+| Home Assistant | `https://ha.example.com/api/webhook/<id>` | An automation with a webhook trigger; the text is `trigger.json.message` |
+| n8n, Node-RED, anything else | Its webhook address | Reads `message` |
 
 ## Themes and car drawings
 
