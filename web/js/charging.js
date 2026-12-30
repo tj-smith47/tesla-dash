@@ -46,7 +46,7 @@ export function renderCharges() {
     if (dayLabel(x.start) !== lastDay) list.append(el(`<div class="day mono dim"></div>`, lastDay = dayLabel(x.start)));
     list.append(spotRow(x.place.lat ? () => openPlace(x.place) : null, x.place.lat ? title(x.place) : "Unknown place",
       time(x.start) + (x.end ? " – " + time(x.end) + " · " + duration((new Date(x.end) - new Date(x.start)) / 1000) : " · charging now"),
-      dots("+" + kwh(x.added), x.batteryStart != null && x.batteryEnd != null && percent(x.batteryStart) + " → " + percent(x.batteryEnd), x.power && (x.fast ? "fast · " : "") + Math.round(x.power) + " kW", x.cost != null && money(x.cost))));
+      dots("+" + kwh(x.added), x.batteryStart != null && x.batteryEnd != null && percent(x.batteryStart) + " → " + percent(x.batteryEnd), x.power && (x.fast ? "fast · " : "") + Math.round(x.power) + " kW", x.cost != null && (x.billed ? "" : "~") + money(x.cost))));
   }
   if (!c.length) list.append(empty("Charging sessions appear here from the car's next charge on."));
 }

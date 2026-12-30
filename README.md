@@ -23,7 +23,7 @@ with it from any browser.
 | Parked drain | None | Percent lost per day while parked |
 | Battery health | None | The range and energy a full pack holds, day by day |
 | Energy use | A per-trip figure in the car | Energy per mile by outside temperature and by speed, over every drive |
-| Charging cost | Supercharger receipts | Every session costed at your price, with a price of its own for any place |
+| Charging cost | Supercharger receipts | Every session costed: Tesla's billed amount where it billed one, else an estimate (marked ~) at your price, with a price of its own for any place |
 | How the week went | None | Hours driving, charging, awake and asleep |
 | Sentry | A notification | A list of every time Sentry noticed something or the alarm went off, and where |
 | Software | The current version | Every version the car has run, with dates |

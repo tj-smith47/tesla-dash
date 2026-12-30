@@ -73,6 +73,16 @@ CREATE TABLE IF NOT EXISTS plan_stops (
 );
 ALTER TABLE plan_stops ADD COLUMN IF NOT EXISTS charge boolean NOT NULL DEFAULT false;
 ALTER TABLE plan_stops ADD COLUMN IF NOT EXISTS vin text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS invoices (
+	id       bigint PRIMARY KEY,
+	vin      text NOT NULL,
+	start    timestamptz NOT NULL,
+	stop     timestamptz NOT NULL,
+	site     text NOT NULL,
+	kwh      double precision NOT NULL,
+	cost     double precision NOT NULL,
+	currency text NOT NULL
+);
 CREATE TABLE IF NOT EXISTS labels (
 	start timestamptz PRIMARY KEY,
 	label text NOT NULL

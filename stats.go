@@ -89,8 +89,10 @@ type Charge struct {
 	Fast         bool     `json:"fast"`
 	BatteryStart *float64 `json:"batteryStart,omitempty"`
 	BatteryEnd   *float64 `json:"batteryEnd,omitempty"`
-	// Cost is what the session cost at the price that applies to it.
-	Cost *float64 `json:"cost,omitempty"`
+	// Cost is what the session cost: Tesla's own figure when Billed, else
+	// an estimate at the price that applies to it.
+	Cost   *float64 `json:"cost,omitempty"`
+	Billed bool     `json:"billed,omitempty"`
 }
 
 // stateChange is a change of the car's charging state.
@@ -198,6 +200,7 @@ func (a *api) handleCharges(w http.ResponseWriter, r *http.Request) {
 	}
 	places, _ := a.places(r.Context())
 	price(out, places, a.prefsNow(r.Context()))
+	bill(out, a.invoices(r.Context(), from, to))
 	writeJSON(w, out)
 }
 

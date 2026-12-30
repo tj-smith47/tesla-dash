@@ -29,6 +29,8 @@ type api struct {
 	// nameAsked and modelAsked are when Tesla was last asked for each, in
 	// Unix seconds.
 	nameAsked, modelAsked atomic.Int64
+	// invoicesAsked is when Tesla's charging record was last pulled.
+	invoicesAsked atomic.Int64
 	// geo is nil when no geocoder is configured: stops then show without
 	// addresses and address search finds nothing.
 	geo *geocoder
