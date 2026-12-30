@@ -9,20 +9,36 @@ looked up.
 The site takes its title from the name you gave the car, and shows the car's model and
 paint color as the car reports them.
 
-## What it does
+## What it adds to the Tesla app
 
-| Area | What you get |
+The Tesla app shows the car as it is now. This keeps what happened and lets you work
+with it from any browser.
+
+| | In the Tesla app | Here |
+|---|---|---|
+| Drive history | None | Every drive on the map, replayable, with speed and battery graphs and the share driven by Full Self-Driving |
+| Trips | None | Drives grouped into home-to-home trips, with totals by day, week, month or any range |
+| Places | Home, Work, favorites | Any place named, every visit to it listed, arrival and departure alerts to your own webhook |
+| Charging history | Recent sessions | Every session with energy, power and where it happened |
+| Parked drain | None | Percent lost per day while parked |
+| Trip planning | One route at a time | Multi-stop plans saved for reuse, charging stops added when a leg outruns the range, each stop sent as the car parks at the one before |
+| Leaving on time | Scheduled departure in the car | A departure time on a plan: the cabin starts 30 minutes ahead and the first stop is on the screen |
+| Automatic navigation | Replaces what you sent | A destination the car swaps out as you get in is sent once more |
+| Sharing | Live trip sharing | A link to chosen past drives, good for seven days, no login |
+| Export | None | Any drive as GPX |
+| Search | Tesla's servers | Answered at home from OpenStreetMap and Overture Maps |
+| Where the data lives | Tesla | Your database |
+
+The everyday controls are here too, so a second app is not needed: climate, seats,
+defrost, sentry, charge limit and current, software update install, sending a
+destination. Each control shows only when the Tesla login in use is allowed to do it:
+
+| Granted scope | Controls shown |
 |---|---|
-| Map | Live position, the current trip with its destination, past drives you can replay |
-| Activity | Drives grouped into home-to-home trips, stops named by address, business or your own labels |
-| Places | Save and name places, see every visit to one, arrival and departure alerts |
-| Search | Addresses, towns and businesses, nearest and in-view first; long-press the map to drop a pin |
-| Sending | Send a place to the car's navigation; plan a multi-stop trip that feeds the car one stop at a time |
-| Trip planning | Drive times, battery on arrival, charging stops added when the trip is longer than the range, a departure time that warms the cabin 30 minutes ahead |
-| Charging | Sessions with energy and power, charge limit and current, start and stop |
-| Car | Battery, range, tires, climate, seats, defrost, sentry, software updates |
-| Overlays | Chargers and nearby businesses, each switched on or off |
-| Sharing | A link that shows a chosen range of drives for seven days, without a login |
+| `vehicle_cmds` | Send to car, trip sending |
+| `vehicle_cmds` with the command proxy | Climate, seats, defrost, sentry, software updates |
+| `vehicle_charging_cmds` or `vehicle_cmds`, with the command proxy | Charge limit, current, start and stop |
+| none, or no sender | A read-only site |
 
 ## How it fits together
 
