@@ -59,25 +59,25 @@ func TestWatcherAnnouncesArrivalsAndDepartures(t *testing.T) {
 	if got := w.moved(at(47.6000, -122.3299), places); len(got) != 0 {
 		t.Errorf("first position alerted: %v", got)
 	}
-	if got := w.parked(places); got != "Arrived at Home" {
+	if got := w.parked(places); got == nil || got.Error() != "Arrived at Home" {
 		t.Errorf("parked at home = %q", got)
 	}
-	if got := w.parked(places); got != "" {
+	if got := w.parked(places); got != nil {
 		t.Errorf("parking again without leaving = %q", got)
 	}
 	// 200 m away is still the same street.
 	if got := w.moved(at(47.6018, -122.3299), places); len(got) != 0 {
 		t.Errorf("nearby move alerted: %v", got)
 	}
-	if got := w.moved(at(47.6130, -122.3299), places); len(got) != 1 || got[0] != "Left Home" {
+	if got := w.moved(at(47.6130, -122.3299), places); len(got) != 1 || got[0].Error() != "Left Home" {
 		t.Errorf("leaving home = %v", got)
 	}
 	w.moved(at(47.2000, -122.3000), places)
-	if got := w.parked(places); got != "" {
+	if got := w.parked(places); got != nil {
 		t.Errorf("a place without alerts announced: %q", got)
 	}
 	w.moved(at(47.6000, -122.3299), places)
-	if got := w.parked(places); got != "Arrived at Home" {
+	if got := w.parked(places); got == nil || got.Error() != "Arrived at Home" {
 		t.Errorf("coming back home = %q", got)
 	}
 }
@@ -105,11 +105,11 @@ func TestNextPlanStop(t *testing.T) {
 func TestLowTires(t *testing.T) {
 	v := func(f float64) *float64 { return &f }
 	fine := map[string]*float64{"TpmsPressureFl": v(2.6), "TpmsPressureFr": v(2.6), "TpmsPressureRl": v(2.6), "TpmsPressureRr": v(2.6), "TpmsRecommendedFront": v(2.9), "TpmsRecommendedRear": v(2.9)}
-	if got := lowTires(fine); got != "" {
+	if got := lowTires(fine); len(got) != 0 {
 		t.Errorf("10%% under alerted: %q", got)
 	}
 	fine["TpmsPressureRl"] = v(2.3)
-	if got := lowTires(fine); got != "Low tire pressure: rear left" {
+	if got := lowTires(fine); len(got) != 1 || got[0] != "tires.rearLeft" {
 		t.Errorf("got %q", got)
 	}
 }

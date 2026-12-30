@@ -47,7 +47,10 @@ type carState struct {
 }
 
 // alert is a message and the switch that has to be on for it to be sent.
-type alert struct{ key, message string }
+type alert struct {
+	key     string
+	message *words
+}
 
 // reading takes one reading and returns the alert it calls for at once, if
 // any: the alarm going off, or a software update becoming ready.
@@ -81,14 +84,14 @@ func (c *carState) reading(field string, payload []byte, now time.Time) *alert {
 		c.limit = number
 	case "SentryMode":
 		if text == "SentryModeStatePanic" {
-			return &alert{alertSentry, "The car's alarm is going off."}
+			return &alert{alertSentry, say("alert.alarm")}
 		}
 	case "SoftwareUpdateVersion":
 		was := c.update
 		c.update = text
 		// The car reports a blank or a lone space when nothing is waiting.
 		if len(text) > 1 && text != was {
-			return &alert{alertUpdate, "Software update " + text + " is ready to install."}
+			return &alert{alertUpdate, say("alert.update", "version", text)}
 		}
 	}
 	return nil
@@ -105,7 +108,7 @@ func (c *carState) due(now time.Time) *alert {
 	}
 	if c.unlocked && !c.home && !c.toldUnlocked && now.Sub(c.unlockedAt) >= unlockedFor {
 		c.toldUnlocked = true
-		return &alert{alertUnlocked, fmt.Sprintf("The car has been unlocked for %d minutes, away from home.", int(now.Sub(c.unlockedAt).Minutes()))}
+		return &alert{alertUnlocked, say("alert.unlocked", "minutes", strconv.Itoa(int(now.Sub(c.unlockedAt).Minutes())))}
 	}
 	// With room to charge: a car already at its limit needs no cable.
 	limit := c.limit
@@ -115,7 +118,7 @@ func (c *carState) due(now time.Time) *alert {
 	day := now.Format("2006-01-02")
 	if c.home && !c.plugged && c.battery > 0 && c.battery < limit-5 && now.Hour() >= plugHour() && c.toldUnplugged != day {
 		c.toldUnplugged = day
-		return &alert{alertUnplugged, fmt.Sprintf("The car is at home at %.0f%% and not plugged in.", c.battery)}
+		return &alert{alertUnplugged, say("alert.unplugged", "battery", fmt.Sprintf("%.0f", c.battery))}
 	}
 	return nil
 }

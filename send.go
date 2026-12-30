@@ -40,11 +40,11 @@ func (r SendRequest) valid() bool {
 }
 
 // errNoSender means sending destinations is not configured.
-var errNoSender = errors.New("Sending to the car is not set up")
+var errNoSender = say("sender.notSetUp")
 
 // sendToCar passes a destination to the sender, which is the only part of
 // the system holding the car's login. A failure the sender explained comes
-// back as a reply.
+// back as words.
 func (a *api) sendToCar(ctx context.Context, req SendRequest) error {
 	err := a.toSender(ctx, "/send", req)
 	if err == nil {
@@ -73,23 +73,22 @@ func (a *api) toSender(ctx context.Context, path string, req any) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 300 {
-		text, _ := io.ReadAll(io.LimitReader(res.Body, 512))
-		return reply(strings.TrimSpace(string(text)))
+		return refusal(res)
 	}
 	return nil
 }
 
 // sendFailed answers a request whose destination did not reach the car.
-func sendFailed(w http.ResponseWriter, err error) {
-	var said reply
+func (a *api) sendFailed(w http.ResponseWriter, r *http.Request, err error) {
+	var said *words
 	switch {
 	case errors.Is(err, errNoSender):
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		a.refuse(w, r, http.StatusServiceUnavailable, errNoSender)
 	case errors.As(err, &said):
-		http.Error(w, string(said), http.StatusBadGateway)
+		a.refuse(w, r, http.StatusBadGateway, said)
 	default:
 		log.Printf("send: %v", err)
-		http.Error(w, "Could not reach the car", http.StatusBadGateway)
+		a.refuse(w, r, http.StatusBadGateway, say("sender.unreachable"))
 	}
 }
 
@@ -97,23 +96,27 @@ func sendFailed(w http.ResponseWriter, err error) {
 func (a *api) pass(method, path string, timeout time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.sender == "" {
-			http.Error(w, errNoSender.Error(), http.StatusServiceUnavailable)
+			a.refuse(w, r, http.StatusServiceUnavailable, errNoSender)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, method, a.sender+path, http.MaxBytesReader(w, r.Body, 4096))
 		if err != nil {
-			http.Error(w, "Could not reach the car", http.StatusBadGateway)
+			a.refuse(w, r, http.StatusBadGateway, say("sender.unreachable"))
 			return
 		}
 		req.Header.Set("X-Vin", a.vin)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
-			http.Error(w, "Could not reach the car", http.StatusBadGateway)
+			a.refuse(w, r, http.StatusBadGateway, say("sender.unreachable"))
 			return
 		}
 		defer res.Body.Close()
+		if res.StatusCode >= 300 {
+			a.refuse(w, r, res.StatusCode, refusal(res))
+			return
+		}
 		if t := res.Header.Get("Content-Type"); t != "" {
 			w.Header().Set("Content-Type", t)
 		}
@@ -126,11 +129,11 @@ func (a *api) pass(method, path string, timeout time.Duration) http.HandlerFunc 
 func (a *api) handleSend(w http.ResponseWriter, r *http.Request) {
 	var req SendRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || !req.valid() {
-		http.Error(w, "Not a valid destination", http.StatusBadRequest)
+		a.refuse(w, r, http.StatusBadRequest, say("sender.badDestination"))
 		return
 	}
 	if err := a.sendToCar(r.Context(), req); err != nil {
-		sendFailed(w, err)
+		a.sendFailed(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -187,7 +190,7 @@ func (s *sender) forCar(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		vin := cmp.Or(r.Header.Get("X-Vin"), s.vins[0])
 		if !slices.Contains(s.vins, vin) {
-			http.Error(w, "Not a car this sender knows", http.StatusBadRequest)
+			senderRefuse(w, http.StatusBadRequest, say("sender.unknownCar"))
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), vinKey{}, vin)))
@@ -241,19 +244,16 @@ func runSender() {
 func (s *sender) handle(w http.ResponseWriter, r *http.Request) {
 	var req SendRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || !req.valid() {
-		http.Error(w, "Not a valid destination", http.StatusBadRequest)
+		senderRefuse(w, http.StatusBadRequest, say("sender.badDestination"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 70*time.Second)
 	defer cancel()
 	if err := s.send(ctx, req); err != nil {
 		log.Printf("send: %v", err)
-		var said reply
-		if errors.As(err, &said) {
-			http.Error(w, string(said), http.StatusBadGateway)
-			return
-		}
-		http.Error(w, "Could not reach the car", http.StatusBadGateway)
+		said := say("sender.unreachable")
+		errors.As(err, &said)
+		senderRefuse(w, http.StatusBadGateway, said)
 		return
 	}
 	log.Printf("sent a destination to the car")
@@ -262,11 +262,6 @@ func (s *sender) handle(w http.ResponseWriter, r *http.Request) {
 
 // wakePause is how long to give a woken car before asking again.
 var wakePause = 5 * time.Second
-
-// reply is a failure worth showing to the person who pressed the button.
-type reply string
-
-func (r reply) Error() string { return string(r) }
 
 func (s *sender) send(ctx context.Context, req SendRequest) error {
 	command, body := "navigation_gps_request", map[string]any{"lat": req.Lat, "lon": req.Lon, "order": max(req.Order, 1)}
@@ -303,7 +298,7 @@ func (s *sender) command(ctx context.Context, base, command string, body any) er
 				} `json:"response"`
 			}
 			if json.Unmarshal(text, &out); !out.Response.Result {
-				return reply("The car refused: " + out.Response.Reason)
+				return say("sender.refused", "reason", out.Response.Reason)
 			}
 			return nil
 		case status == http.StatusRequestTimeout:
@@ -312,11 +307,11 @@ func (s *sender) command(ctx context.Context, base, command string, body any) er
 			}
 			select {
 			case <-ctx.Done():
-				return reply("The car is asleep and did not wake up in time. Try again in a minute.")
+				return say("sender.asleep")
 			case <-time.After(wakePause):
 			}
 		case status == http.StatusUnauthorized || status == http.StatusForbidden:
-			return reply("Tesla refused the login. Sign in again with setup.sh.")
+			return say("sender.login")
 		default:
 			return fmt.Errorf("tesla answered %d: %.200s", status, text)
 		}
@@ -548,7 +543,7 @@ func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
 		} `json:"response"`
 	}
 	if err != nil || status != http.StatusOK || json.Unmarshal(text, &out) != nil {
-		http.Error(w, "The car did not wake up in time. Try again in a minute.", http.StatusServiceUnavailable)
+		senderRefuse(w, http.StatusServiceUnavailable, say("sender.asleep"))
 		return
 	}
 	sites := []Site{}
@@ -653,23 +648,20 @@ func (s *sender) handleCommand(w http.ResponseWriter, r *http.Request) {
 	case req.Action == "overheat":
 		command, body = "set_cabin_overheat_protection", map[string]any{"on": req.On, "fan_only": false}
 	default:
-		http.Error(w, "Not a valid request", http.StatusBadRequest)
+		senderRefuse(w, http.StatusBadRequest, say("error.request"))
 		return
 	}
 	if s.signed == "" {
-		http.Error(w, "Controlling the car is not set up", http.StatusServiceUnavailable)
+		senderRefuse(w, http.StatusServiceUnavailable, say("sender.noControls"))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 70*time.Second)
 	defer cancel()
 	if err := s.command(ctx, s.signed, command, body); err != nil {
 		log.Printf("command %s: %v", command, err)
-		var said reply
-		if errors.As(err, &said) {
-			http.Error(w, string(said), http.StatusBadGateway)
-			return
-		}
-		http.Error(w, "Could not reach the car", http.StatusBadGateway)
+		said := say("sender.unreachable")
+		errors.As(err, &said)
+		senderRefuse(w, http.StatusBadGateway, said)
 		return
 	}
 	log.Printf("command %s accepted", command)
@@ -736,7 +728,7 @@ func (s *sender) token(ctx context.Context) (string, error) {
 		Expires int    `json:"expires_in"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&out); err != nil || out.Access == "" || out.Refresh == "" {
-		return "", reply("Tesla refused the login. Sign in again with setup.sh.")
+		return "", say("sender.login")
 	}
 	saved.Refresh = out.Refresh
 	raw, _ := json.Marshal(saved)

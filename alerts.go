@@ -6,13 +6,12 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
-	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -32,12 +31,12 @@ const leftMeters = 2 * placeRadiusMeters
 
 // moved takes a new position and returns the alerts for places the car has
 // just left.
-func (w *watcher) moved(p position, places []Place) []string {
-	var out []string
+func (w *watcher) moved(p position, places []Place) []*words {
+	var out []*words
 	if w.prev != nil {
 		for _, pl := range places {
 			if pl.Alert && meters(w.prev.Lat, w.prev.Lon, pl.Lat, pl.Lon) <= leftMeters && meters(p.Lat, p.Lon, pl.Lat, pl.Lon) > leftMeters {
-				out = append(out, "Left "+pl.Name)
+				out = append(out, say("alert.left", "place", pl.Name))
 				if w.announced == pl.ID {
 					w.announced = 0
 				}
@@ -49,23 +48,23 @@ func (w *watcher) moved(p position, places []Place) []string {
 }
 
 // parked returns the alert for the place the car has just parked at, if any.
-func (w *watcher) parked(places []Place) string {
+func (w *watcher) parked(places []Place) *words {
 	if w.prev == nil {
-		return ""
+		return nil
 	}
 	for _, pl := range places {
 		if pl.Alert && pl.ID != w.announced && meters(w.prev.Lat, w.prev.Lon, pl.Lat, pl.Lon) <= placeRadiusMeters {
 			w.announced = pl.ID
-			return "Arrived at " + pl.Name
+			return say("alert.arrived", "place", pl.Name)
 		}
 	}
-	return ""
+	return nil
 }
 
 // post sends a message to a notification address. One body serves the
 // common receivers: Home Assistant and automation tools read message, the
 // Apprise API reads title and body, and ntfy reads topic, title and message.
-func post(ctx context.Context, url, topic, message string) error {
+func post(ctx context.Context, url, topic, message string) *words {
 	out := map[string]string{"message": message, "body": message, "title": "Tesla Dash"}
 	if topic != "" {
 		out["topic"] = topic
@@ -75,26 +74,31 @@ func post(ctx context.Context, url, topic, message string) error {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return say("headsup.unreachable")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		slog.Error("message not sent", "err", err)
-		return errors.New("it could not be reached")
+		return say("headsup.unreachable")
 	}
 	res.Body.Close()
 	if res.StatusCode >= 300 {
 		slog.Error("message refused", "status", res.StatusCode)
-		return fmt.Errorf("it answered %d", res.StatusCode)
+		return say("headsup.answered", "status", strconv.Itoa(res.StatusCode))
 	}
 	slog.Info("message sent", "status", res.StatusCode)
 	return nil
 }
 
-// notify posts an alert to the notification webhook.
-func notify(ctx context.Context, url, message string) {
-	post(ctx, url, os.Getenv("ALERT_TOPIC"), message)
+// notify posts an alert to the notification webhook, when there is one, in
+// the owner's language and with the car's name.
+func (a *api) notify(ctx context.Context, message ...*words) {
+	if a.alertURL == "" {
+		return
+	}
+	lang := a.lang(ctx)
+	post(ctx, a.alertURL, os.Getenv("ALERT_TOPIC"), a.named(lang, sentences(lang, message)))
 }
 
 // handleLabel serves POST /api/labels: {"start": "<drive start>", "label":
@@ -256,15 +260,13 @@ func (a *api) handleSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-var theCar = regexp.MustCompile(`\b[Tt]he car\b`)
-
-// named puts the car's name where a message says "the car".
-func (a *api) named(message string) string {
+// named puts the car's name where a message in lang says "the car".
+func (a *api) named(lang, message string) string {
 	name := a.name.Load()
 	if name == nil || *name == "" {
 		return message
 	}
-	return theCar.ReplaceAllLiteralString(message, *name)
+	return catalogs[lang].car.ReplaceAllLiteralString(message, *name)
 }
 
 // setName takes the name from a VehicleName reading.

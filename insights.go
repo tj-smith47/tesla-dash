@@ -27,6 +27,7 @@ var prefs = map[string]*regexp.Regexp{
 	// The owner's own theme: ten colors, as the page's presets have.
 	"themeCustom": regexp.MustCompile(`^\{("[a-z]{1,12}":"#[0-9a-f]{6}",?){1,12}\}$`),
 	"setup":       regexp.MustCompile(`^done$`),
+	"lang":        langCodes(),
 }
 
 // prefsNow returns every setting that has been given a value.

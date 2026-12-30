@@ -25,7 +25,7 @@ func TestHeadsUp(t *testing.T) {
 	if !ok || to != "Home" {
 		t.Fatalf("due: %v %q", ok, to)
 	}
-	text := headsUpText(rule, l.from.Name, to, l.minutes, at.Add(20*time.Second), "https://x/s/t/")
+	text := headsUpText("en", rule, l.from.Name, to, l.minutes, at.Add(20*time.Second), "https://x/s/t/")
 	if text != "Leaving Work, on my way Home. Arriving about 5:42 PM, in 42 min. https://x/s/t/" {
 		t.Errorf("text: %q", text)
 	}

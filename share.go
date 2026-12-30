@@ -108,12 +108,13 @@ func (g garage) shared(pages fs.FS, maps *tiles) http.Handler {
 	})
 	inner.HandleFunc("GET /api/", http.NotFound)
 	inner.HandleFunc("GET /tiles/{z}/{x}/{y}", maps.handle)
+	inner.HandleFunc("GET /lang/index.json", handleLanguages)
 	inner.Handle("GET /", http.FileServerFS(pages))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, rest, found := strings.Cut(strings.TrimPrefix(r.URL.Path, "/s/"), "/")
 		var s Share
 		if len(token) != 48 || g[0].pool.QueryRow(r.Context(), `SELECT token, from_ts, to_ts, expires, vin FROM shares WHERE token = $1 AND expires > now()`, token).Scan(&s.Token, &s.From, &s.To, &s.Expires, &s.vin) != nil {
-			http.Error(w, "This link has expired or does not exist.", http.StatusNotFound)
+			g[0].refuse(w, r, http.StatusNotFound, say("share.gone"))
 			return
 		}
 		if !found {

@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -121,10 +120,11 @@ func (l *leaving) due(h HeadsUp, places []Place, now time.Time) (to string, ok b
 
 // headsUpText is the message as sent: the owner's words, then the arrival
 // when it is known, then the link when there is one.
-func headsUpText(h HeadsUp, from, to string, minutes *float64, now time.Time, link string) string {
-	text := strings.NewReplacer("{from}", cmp.Or(from, "where I was"), "{to}", cmp.Or(to, "my destination")).Replace(h.Message)
+func headsUpText(lang string, h HeadsUp, from, to string, minutes *float64, now time.Time, link string) string {
+	text := strings.NewReplacer("{from}", cmp.Or(from, say("headsup.somewhere").in(lang)), "{to}", cmp.Or(to, say("headsup.destination").in(lang))).Replace(h.Message)
 	if minutes != nil {
-		text += fmt.Sprintf(" Arriving about %s, in %d min.", now.Add(time.Duration(*minutes*float64(time.Minute))).Format("3:04 PM"), int(*minutes+0.5))
+		at := now.Add(time.Duration(*minutes * float64(time.Minute))).Format(say("clock.layout").in(lang))
+		text += " " + say("headsup.arriving", "time", at, "minutes", strconv.Itoa(int(*minutes+0.5))).in(lang)
 	}
 	if link != "" {
 		text += " " + link
@@ -171,7 +171,7 @@ func (a *api) announce(ctx context.Context, l *leaving, places []Place, now time
 		if h.Link {
 			link = a.liveLink(ctx, l.started, l.minutes, now)
 		}
-		go post(context.WithoutCancel(ctx), h.URL, h.Topic, headsUpText(h, from, to, l.minutes, now, link))
+		go post(context.WithoutCancel(ctx), h.URL, h.Topic, headsUpText(a.lang(ctx), h, from, to, l.minutes, now, link))
 	}
 }
 
@@ -212,22 +212,22 @@ func (a *api) handleHeadsUps(w http.ResponseWriter, r *http.Request) {
 func (a *api) handleSaveHeadsUp(w http.ResponseWriter, r *http.Request) {
 	var h HeadsUp
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&h); err != nil {
-		http.Error(w, "body must be JSON", http.StatusBadRequest)
+		a.refuse(w, r, http.StatusBadRequest, say("error.request"))
 		return
 	}
 	h.Name, h.URL, h.Topic, h.Message = strings.TrimSpace(h.Name), strings.TrimSpace(h.URL), strings.TrimSpace(h.Topic), strings.TrimSpace(h.Message)
 	to, err := url.Parse(h.URL)
 	switch {
 	case h.Name == "" || len(h.Name) > 80:
-		http.Error(w, "Say who the message is for", http.StatusBadRequest)
+		a.refuse(w, r, http.StatusBadRequest, say("headsup.noName"))
 	case err != nil || (to.Scheme != "http" && to.Scheme != "https") || to.Host == "" || len(h.URL) > 2000:
-		http.Error(w, "The address must start with http:// or https://", http.StatusBadRequest)
+		a.refuse(w, r, http.StatusBadRequest, say("headsup.badURL"))
 	case h.Message == "" || len(h.Message) > 500:
-		http.Error(w, "Write the message, up to 500 characters", http.StatusBadRequest)
+		a.refuse(w, r, http.StatusBadRequest, say("headsup.badMessage"))
 	case h.From == nil && h.To == nil:
-		http.Error(w, "Pick where the drive leaves from, where it is headed, or both", http.StatusBadRequest)
+		a.refuse(w, r, http.StatusBadRequest, say("headsup.noPlace"))
 	case len(h.Topic) > 100:
-		http.Error(w, "The topic is too long", http.StatusBadRequest)
+		a.refuse(w, r, http.StatusBadRequest, say("headsup.longTopic"))
 	default:
 		if h.ID != 0 {
 			_, err = a.pool.Exec(r.Context(), `UPDATE heads_up SET name = $1, url = $2, topic = $3, from_place = $4, to_place = $5, message = $6, link = $7 WHERE id = $8`, h.Name, h.URL, h.Topic, h.From, h.To, h.Message, h.Link, h.ID)
@@ -235,7 +235,7 @@ func (a *api) handleSaveHeadsUp(w http.ResponseWriter, r *http.Request) {
 			err = a.pool.QueryRow(r.Context(), `INSERT INTO heads_up (name, url, topic, from_place, to_place, message, link) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, h.Name, h.URL, h.Topic, h.From, h.To, h.Message, h.Link).Scan(&h.ID)
 		}
 		if err != nil {
-			http.Error(w, "Could not save: one of the places no longer exists", http.StatusBadRequest)
+			a.refuse(w, r, http.StatusBadRequest, say("headsup.placeGone"))
 			return
 		}
 		writeJSON(w, h)
@@ -270,9 +270,9 @@ func (a *api) handleTryHeadsUp(w http.ResponseWriter, r *http.Request) {
 		if h.ID != id {
 			continue
 		}
-		minutes := 25.0
-		if err := post(r.Context(), h.URL, h.Topic, "(Test) "+headsUpText(h, name(h.From), name(h.To), &minutes, time.Now(), "")); err != nil {
-			http.Error(w, "The address did not take it: "+err.Error(), http.StatusBadGateway)
+		minutes, lang := 25.0, a.lang(r.Context())
+		if err := post(r.Context(), h.URL, h.Topic, say("headsup.testMark").in(lang)+" "+headsUpText(lang, h, name(h.From), name(h.To), &minutes, time.Now(), "")); err != nil {
+			a.refuse(w, r, http.StatusBadGateway, say("headsup.notTaken", "reason", err.in(lang)))
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

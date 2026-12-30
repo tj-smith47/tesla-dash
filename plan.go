@@ -57,7 +57,7 @@ func (a *api) plan(ctx context.Context) ([]PlanStop, error) {
 func (a *api) handlePlan(w http.ResponseWriter, r *http.Request) {
 	stops, err := a.plan(r.Context())
 	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 		return
 	}
 	writeJSON(w, stops)
@@ -129,7 +129,7 @@ func (a *api) sendStop(ctx context.Context, s *PlanStop) error {
 func (a *api) handleSendNext(w http.ResponseWriter, r *http.Request) {
 	stops, err := a.plan(r.Context())
 	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 		return
 	}
 	// Nothing sent yet means the trip is starting: its charging stops are
@@ -137,17 +137,17 @@ func (a *api) handleSendNext(w http.ResponseWriter, r *http.Request) {
 	if !slices.ContainsFunc(stops, func(s PlanStop) bool { return s.SentAt != nil }) {
 		a.addCharging(r.Context())
 		if stops, err = a.plan(r.Context()); err != nil {
-			http.Error(w, "database error", http.StatusInternalServerError)
+			a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 			return
 		}
 	}
 	s := next(stops)
 	if s == nil {
-		http.Error(w, "The trip has no stops left", http.StatusConflict)
+		a.refuse(w, r, http.StatusConflict, say("plan.noneLeft"))
 		return
 	}
 	if err := a.sendStop(r.Context(), s); err != nil {
-		sendFailed(w, err)
+		a.sendFailed(w, r, err)
 		return
 	}
 	a.handlePlan(w, r)
@@ -163,7 +163,7 @@ func (a *api) handleSendAll(w http.ResponseWriter, r *http.Request) {
 	a.addCharging(ctx)
 	stops, err := a.plan(ctx)
 	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 		return
 	}
 	order := 0
@@ -175,18 +175,18 @@ func (a *api) handleSendAll(w http.ResponseWriter, r *http.Request) {
 		// Tesla's order is 1 to replace the route and 3 to add a stop to
 		// its end, so the first stop starts a new route and the rest follow.
 		if err := a.sendToCar(ctx, SendRequest{Lat: stops[i].Lat, Lon: stops[i].Lon, Order: min(2*order-1, 3)}); err != nil {
-			sendFailed(w, err)
+			a.sendFailed(w, r, err)
 			return
 		}
 		if order == 1 {
 			if _, err := a.db.Exec(ctx, `UPDATE plan_stops SET sent_at = now() WHERE id = $1`, stops[i].ID); err != nil {
-				http.Error(w, "database error", http.StatusInternalServerError)
+				a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 				return
 			}
 		}
 	}
 	if order == 0 {
-		http.Error(w, "The trip has no stops left", http.StatusConflict)
+		a.refuse(w, r, http.StatusConflict, say("plan.noneLeft"))
 		return
 	}
 	a.handlePlan(w, r)
@@ -194,7 +194,7 @@ func (a *api) handleSendAll(w http.ResponseWriter, r *http.Request) {
 
 // advancePlan runs when the car parks. If it parked at the stop it was sent
 // to, the stop is marked reached and the next one goes to the car.
-func (a *api) advancePlan(ctx context.Context, at position, alertURL string) {
+func (a *api) advancePlan(ctx context.Context, at position) {
 	stops, err := a.plan(ctx)
 	if err != nil {
 		slog.Error("plan", "err", err)
@@ -214,14 +214,12 @@ func (a *api) advancePlan(ctx context.Context, at position, alertURL string) {
 	if following == nil {
 		return
 	}
-	message := "Next stop sent to the car: " + following.Name
+	message := say("plan.nextSent", "stop", following.Name)
 	if err := a.sendStop(ctx, following); err != nil {
 		slog.Error("plan: sending the next stop", "err", err)
-		message = "Could not send the next stop, " + following.Name + ". Send it from the Plan tab."
+		message = say("plan.nextFailed", "stop", following.Name)
 	}
-	if alertURL != "" {
-		notify(ctx, alertURL, a.named(message))
-	}
+	a.notify(ctx, message)
 }
 
 // handleChargers serves GET /api/chargers?bbox=west,south,east,north: the

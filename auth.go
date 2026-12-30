@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -20,6 +21,8 @@ const sessionLife = 30 * 24 * time.Hour
 // health check stay open: a shared link is its own secret.
 type login struct {
 	password string
+	// lang is the language to ask in.
+	lang func(context.Context) string
 	// tries makes failed attempts take their turn, one a second, which is
 	// all the defence a guessed password needs.
 	tries sync.Mutex
@@ -40,20 +43,24 @@ func (l *login) valid(cookie string, now time.Time) bool {
 	return err == nil && at > now.Unix() && hmac.Equal([]byte(cookie), []byte(l.sign(at)))
 }
 
-const loginPage = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in</title>
+const loginPage = `<!doctype html><html lang="%LANG%"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>%SIGNIN%</title>
 <style>body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#070d18;color:#e6f0fb;font:16px system-ui,sans-serif}form{display:flex;flex-direction:column;gap:12px;width:min(320px,calc(100vw - 48px))}input,button{height:44px;padding:0 12px;border-radius:8px;border:1px solid #1d3350;background:#0b1422;color:inherit;font:inherit}button{background:#4da3ff;border-color:#4da3ff;color:#041020;font-weight:600}p{margin:0;color:#ffb454}</style>
-<form method="post" action="/login"><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" autofocus required><input type="hidden" name="next" value="%NEXT%"><button>Sign in</button>%NOTE%</form></html>`
+<form method="post" action="/login"><label for="p">%PASSWORD%</label><input id="p" name="password" type="password" autocomplete="current-password" autofocus required><input type="hidden" name="next" value="%NEXT%"><button>%SIGNIN%</button>%NOTE%</form></html>`
 
 // guard wraps the site. With no password set it changes nothing.
 func (l *login) guard(next http.Handler) http.Handler {
 	if l.password == "" {
 		return next
 	}
-	page := func(w http.ResponseWriter, status int, to, note string) {
+	page := func(w http.ResponseWriter, r *http.Request, status int, to, note string) {
+		lang := l.lang(r.Context())
+		if note != "" {
+			note = "<p>" + say(note).in(lang) + "</p>"
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(status)
-		w.Write([]byte(strings.NewReplacer("%NEXT%", html.EscapeString(to), "%NOTE%", note).Replace(loginPage)))
+		w.Write([]byte(strings.NewReplacer("%LANG%", lang, "%SIGNIN%", say("login.title").in(lang), "%PASSWORD%", say("login.password").in(lang), "%NEXT%", html.EscapeString(to), "%NOTE%", note).Replace(loginPage)))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
@@ -63,7 +70,7 @@ func (l *login) guard(next http.Handler) http.Handler {
 		}
 		if path == "/login" {
 			if r.Method != http.MethodPost {
-				page(w, http.StatusOK, r.URL.Query().Get("next"), "")
+				page(w, r, http.StatusOK, r.URL.Query().Get("next"), "")
 				return
 			}
 			to := r.PostFormValue("next")
@@ -75,7 +82,7 @@ func (l *login) guard(next http.Handler) http.Handler {
 				l.tries.Lock()
 				time.Sleep(time.Second)
 				l.tries.Unlock()
-				page(w, http.StatusUnauthorized, to, "<p>That is not the password.</p>")
+				page(w, r, http.StatusUnauthorized, to, "login.wrong")
 				return
 			}
 			expiry := time.Now().Add(sessionLife)
@@ -88,7 +95,7 @@ func (l *login) guard(next http.Handler) http.Handler {
 			return
 		}
 		if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/tiles/") {
-			http.Error(w, "Sign in first", http.StatusUnauthorized)
+			http.Error(w, say("login.first").in(l.lang(r.Context())), http.StatusUnauthorized)
 			return
 		}
 		http.Redirect(w, r, "/login?next="+path, http.StatusSeeOther)

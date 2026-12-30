@@ -290,29 +290,30 @@ func (a *api) tires(ctx context.Context) {
 			a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, to_jsonb($2::float8))`, field, *v)
 		}
 	}
-	if low := lowTires(values); low != "" && a.alertURL != "" && a.setting(ctx, "alertLowTire") {
+	if low := lowTires(values); len(low) > 0 && a.alertURL != "" && a.setting(ctx, "alertLowTire") {
 		// At most one tire alert a day.
 		tag, err := a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($2, $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value WHERE settings.value <> EXCLUDED.value`, time.Now().Format(time.DateOnly), a.key("lastTireAlert"))
 		if err == nil && tag.RowsAffected() == 1 {
-			go notify(context.WithoutCancel(ctx), a.alertURL, a.named(low))
+			lang := a.lang(ctx)
+			for i, tire := range low {
+				low[i] = say(tire).in(lang)
+			}
+			go a.notify(context.WithoutCancel(ctx), say("alert.tires", "tires", strings.Join(low, ", ")))
 		}
 	}
 }
 
 // lowTires names the tires more than 15 percent under the pressure the car
-// recommends, or returns "" when all are fine.
-func lowTires(values map[string]*float64) string {
+// recommends, by their keys in the catalogs.
+func lowTires(values map[string]*float64) []string {
 	var low []string
-	for _, tire := range [][3]string{{"TpmsPressureFl", "TpmsRecommendedFront", "front left"}, {"TpmsPressureFr", "TpmsRecommendedFront", "front right"}, {"TpmsPressureRl", "TpmsRecommendedRear", "rear left"}, {"TpmsPressureRr", "TpmsRecommendedRear", "rear right"}} {
+	for _, tire := range [][3]string{{"TpmsPressureFl", "TpmsRecommendedFront", "tires.frontLeft"}, {"TpmsPressureFr", "TpmsRecommendedFront", "tires.frontRight"}, {"TpmsPressureRl", "TpmsRecommendedRear", "tires.rearLeft"}, {"TpmsPressureRr", "TpmsRecommendedRear", "tires.rearRight"}} {
 		have, want := values[tire[0]], values[tire[1]]
 		if have != nil && want != nil && *have < *want*0.85 {
 			low = append(low, tire[2])
 		}
 	}
-	if len(low) == 0 {
-		return ""
-	}
-	return "Low tire pressure: " + strings.Join(low, ", ")
+	return low
 }
 
 // drain is the battery lost per day across the stretches the car sat parked

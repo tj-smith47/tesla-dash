@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,7 +11,7 @@ import (
 )
 
 func TestLogin(t *testing.T) {
-	l := &login{password: "open sesame"}
+	l := &login{password: "open sesame", lang: func(context.Context) string { return "en" }}
 	site := l.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("inside")) }))
 	get := func(path, cookie string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

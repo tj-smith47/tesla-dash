@@ -71,7 +71,7 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 	if magic, _ := in.Peek(2); bytes.Equal(magic, []byte{0x1f, 0x8b}) {
 		zip, err := gzip.NewReader(in)
 		if err != nil {
-			http.Error(w, "the file is not a readable gzip", http.StatusBadRequest)
+			a.refuse(w, r, http.StatusBadRequest, say("backup.badGzip"))
 			return
 		}
 		body = zip
@@ -82,12 +82,12 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 	// The whole database: a backup carries every car's readings.
 	tx, err := a.pool.Begin(ctx)
 	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 		return
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE incoming (vin text, ts timestamptz, field text, value jsonb) ON COMMIT DROP`); err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 		return
 	}
 	// Rows for the small tables wait until the readings are in: the
@@ -99,23 +99,23 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 	} else {
 		next = csvReadings(text)
 	}
-	var failed error
+	var failed *words
 	_, err = tx.CopyFrom(ctx, pgx.Identifier{"incoming"}, []string{"vin", "ts", "field", "value"}, pgx.CopyFromFunc(func() ([]any, error) {
 		rd, err := next()
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				failed = err
+			if !errors.Is(err, io.EOF) && !errors.As(err, &failed) {
+				failed = say("backup.unreadable")
 			}
 			return nil, nil
 		}
 		return []any{cmp.Or(rd.VIN, a.vin), rd.TS, rd.Field, []byte(rd.Value)}, nil
 	}))
 	if failed != nil {
-		http.Error(w, failed.Error(), http.StatusBadRequest)
+		a.refuse(w, r, http.StatusBadRequest, failed)
 		return
 	}
 	if err != nil {
-		http.Error(w, "the file could not be read", http.StatusBadRequest)
+		a.refuse(w, r, http.StatusBadRequest, say("backup.unreadable"))
 		return
 	}
 	other := 0
@@ -123,7 +123,7 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 		// The table name comes from the fixed list, never from the file.
 		tag, err := tx.Exec(ctx, `INSERT INTO `+row.Table+` SELECT * FROM jsonb_populate_record(NULL::`+row.Table+`, $1) ON CONFLICT DO NOTHING`, []byte(row.Row))
 		if err != nil {
-			http.Error(w, "the backup holds a row that does not fit: "+row.Table, http.StatusBadRequest)
+			a.refuse(w, r, http.StatusBadRequest, say("backup.badRow", "table", row.Table))
 			return
 		}
 		other += int(tag.RowsAffected())
@@ -138,13 +138,14 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 		err = tx.Commit(ctx)
 	}
 	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 		return
 	}
-	fmt.Fprintf(w, "Brought in %d readings", added.RowsAffected())
+	done := say("backup.done", "readings", fmt.Sprint(added.RowsAffected()))
 	if other > 0 {
-		fmt.Fprintf(w, " and %d places and settings", other)
+		done = say("backup.doneAlso", "readings", fmt.Sprint(added.RowsAffected()), "other", fmt.Sprint(other))
 	}
+	fmt.Fprint(w, done.in(a.lang(ctx)))
 }
 
 // tableRow is one row of a small table, as a backup carries it.
@@ -164,12 +165,12 @@ func backupReadings(in *bufio.Reader, rest *[]tableRow) func() (reading, error) 
 				if errors.Is(err, io.EOF) {
 					return reading{}, io.EOF
 				}
-				return reading{}, errors.New("the file is not a backup made by this site")
+				return reading{}, say("backup.notBackup")
 			}
 			if line.Table == "readings" {
 				var rd reading
 				if json.Unmarshal(line.Row, &rd) != nil || rd.Field == "" || rd.TS.IsZero() || len(rd.Value) == 0 {
-					return reading{}, errors.New("the backup holds a reading that cannot be read")
+					return reading{}, say("backup.badReading")
 				}
 				return rd, nil
 			}
@@ -204,7 +205,7 @@ func csvReadings(in io.Reader) func() (reading, error) {
 	last := map[string]string{}
 	return func() (reading, error) {
 		if err != nil || (!teslafi && !teslamate) || col["latitude"] == 0 && col["longitude"] == 0 {
-			return reading{}, errors.New("not a file this site knows: it takes its own backups, TeslaFi exports, and TeslaMate's positions table as CSV")
+			return reading{}, say("backup.unknown")
 		}
 		for len(queue) == 0 {
 			row, err := rows.Read()
@@ -212,7 +213,7 @@ func csvReadings(in io.Reader) func() (reading, error) {
 				if errors.Is(err, io.EOF) {
 					return reading{}, io.EOF
 				}
-				return reading{}, errors.New("the CSV has a row that cannot be read")
+				return reading{}, say("backup.badCSV")
 			}
 			get := func(name string) string {
 				if i, ok := col[name]; ok && i < len(row) {

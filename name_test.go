@@ -4,7 +4,7 @@ import "testing"
 
 func TestNamedPutsTheCarsNameInMessages(t *testing.T) {
 	a := &api{}
-	if got := a.named("The car is asleep"); got != "The car is asleep" {
+	if got := a.named("en", "The car is asleep"); got != "The car is asleep" {
 		t.Errorf("with no name known: %q", got)
 	}
 	a.setName([]byte(`"Rosie"`))
@@ -14,7 +14,7 @@ func TestNamedPutsTheCarsNameInMessages(t *testing.T) {
 		"Portland is on the car's screen": "Portland is on Rosie's screen",
 		"the carpet":                      "the carpet",
 	} {
-		if got := a.named(in); got != want {
+		if got := a.named("en", in); got != want {
 			t.Errorf("named(%q) = %q, want %q", in, got, want)
 		}
 	}

@@ -84,7 +84,7 @@ func (a *api) saveSent(ctx context.Context, rec *sentRecord) {
 // hold reacts to the car reporting where it is headed, or that it is headed
 // nowhere: a destination sent earlier that the car has replaced goes to the
 // car once more.
-func (a *api) hold(ctx context.Context, to, car *position, alertURL string) {
+func (a *api) hold(ctx context.Context, to, car *position) {
 	holdMu.Lock()
 	defer holdMu.Unlock()
 	var text string
@@ -103,8 +103,8 @@ func (a *api) hold(ctx context.Context, to, car *position, alertURL string) {
 		a.saveSent(ctx, &rec)
 		err := a.toSender(ctx, "/send", rec.Req)
 		slog.Info("sent a replaced destination again", "err", err)
-		if err == nil && alertURL != "" {
-			notify(ctx, alertURL, a.named("The car changed the destination you sent. It has been sent again."))
+		if err == nil {
+			a.notify(ctx, say("alert.resent"))
 		}
 	}
 }

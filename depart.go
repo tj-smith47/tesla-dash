@@ -86,33 +86,31 @@ func (a *api) watchDeparture(ctx context.Context) {
 			continue
 		}
 		message := a.makeReady(ctx, *at)
-		slog.Info("departure", "message", message)
-		if a.alertURL != "" {
-			notify(ctx, a.alertURL, a.named(message))
-		}
+		slog.Info("departure", "message", sentences("en", message))
+		a.notify(ctx, message...)
 	}
 }
 
 // makeReady turns the climate on and puts the trip's first stop on the
 // car's screen, and says what happened.
-func (a *api) makeReady(ctx context.Context, at time.Time) string {
-	message := "Leaving in " + fmt.Sprint(int(time.Until(at).Minutes()+0.5)) + " minutes" + ". "
+func (a *api) makeReady(ctx context.Context, at time.Time) []*words {
+	message := []*words{say("depart.leaving", "minutes", fmt.Sprint(int(time.Until(at).Minutes()+0.5)))}
 	if err := a.toSender(ctx, "/command", CommandRequest{Action: "climate_on"}); err != nil {
-		message += "Climate could not be turned on. "
+		message = append(message, say("depart.noClimate"))
 	} else {
-		message += "Climate is on. "
+		message = append(message, say("climate.isOn"))
 	}
 	a.addCharging(ctx)
 	stops, err := a.plan(ctx)
 	if err != nil {
-		return message + "The trip could not be read."
+		return append(message, say("depart.noPlan"))
 	}
 	first := next(stops)
 	if first == nil {
-		return message + "The trip has no stops."
+		return append(message, say("depart.noStops"))
 	}
 	if err := a.sendStop(ctx, first); err != nil {
-		return message + "Could not send " + first.Name + " to the car. Send it from the Plan tab."
+		return append(message, say("depart.notSent", "stop", first.Name))
 	}
-	return message + first.Name + " is on the car's screen."
+	return append(message, say("depart.sent", "stop", first.Name))
 }

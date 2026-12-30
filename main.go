@@ -242,6 +242,7 @@ func main() {
 	mux.HandleFunc("POST /api/shares", g.each((*api).handleShare))
 	mux.HandleFunc("DELETE /api/shares/{token}", g.each((*api).handleRevoke))
 	mux.Handle("GET /s/", g.shared(pages, maps))
+	mux.HandleFunc("GET /lang/index.json", handleLanguages)
 	mux.Handle("GET /", http.FileServerFS(pages))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		// Only the database decides readiness: the broker client reconnects by
@@ -252,7 +253,7 @@ func main() {
 		}
 		w.Write([]byte("ok\n"))
 	})
-	srv := &http.Server{Addr: ":8080", Handler: (&login{password: os.Getenv("PASSWORD")}).guard(http.NewCrossOriginProtection().Handler(mux)), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":8080", Handler: (&login{password: os.Getenv("PASSWORD"), lang: g[0].lang}).guard(http.NewCrossOriginProtection().Handler(mux)), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -273,11 +274,11 @@ func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandl
 	prefix := "telemetry/" + a.vin + "/v/"
 	// The broker client delivers messages one at a time, in order, so the
 	// watcher needs no lock.
-	alertURL, watch := a.alertURL, &watcher{}
+	watch := &watcher{}
 	car, out := &carState{}, &leaving{}
 	tell := func(al *alert) {
-		if al != nil && alertURL != "" && a.setting(ctx, al.key) {
-			go notify(ctx, alertURL, a.named(al.message))
+		if al != nil && a.alertURL != "" && a.setting(ctx, al.key) {
+			go a.notify(ctx, al.message)
 		}
 	}
 	// What the car last said, so alerts work from the start and not only
@@ -355,9 +356,9 @@ func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandl
 		// The car naming a destination, or dropping the one it had, is when
 		// one sent earlier may have been replaced.
 		if p, ok := parsePosition(m.Payload()); field == "DestinationLocation" && ok {
-			go a.hold(ctx, &p, watch.prev, alertURL)
+			go a.hold(ctx, &p, watch.prev)
 		} else if field == "DestinationName" && string(m.Payload()) == "null" {
-			go a.hold(ctx, nil, watch.prev, alertURL)
+			go a.hold(ctx, nil, watch.prev)
 		}
 		if field != "Location" && field != "Gear" {
 			return
@@ -366,25 +367,23 @@ func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandl
 		if field == "Gear" && parked && watch.prev != nil {
 			// Sending can wait on a sleeping car, and must not hold up the
 			// readings behind it.
-			go a.advancePlan(ctx, *watch.prev, alertURL)
+			go a.advancePlan(ctx, *watch.prev)
 		}
 		places, err := a.places(ctx)
 		if err != nil {
 			slog.Error("alert places", "err", err)
 			return
 		}
-		var alerts []string
+		var alerts []*words
 		if p, ok := parsePosition(m.Payload()); field == "Location" && ok {
 			alerts = watch.moved(p, places)
 		} else if parked {
-			if msg := watch.parked(places); msg != "" {
-				alerts = []string{msg}
+			if msg := watch.parked(places); msg != nil {
+				alerts = []*words{msg}
 			}
 		}
 		for _, msg := range alerts {
-			if alertURL != "" {
-				go notify(ctx, alertURL, a.named(msg))
-			}
+			go a.notify(ctx, msg)
 		}
 	}
 	return prefix, handler
