@@ -364,3 +364,5 @@ dialog p { margin: 8px 0 16px; }
 .asleep { background: var(--line); }
 div.stop { display: flex; padding: 8px; }
 .stop.link { cursor: pointer; }
+.car-pick { width: 22px; height: 28px; padding: 0; border: 0; background: none; color: var(--dim); font: inherit; cursor: pointer; }
+.car-pick option { background: var(--panel); color: var(--text); }

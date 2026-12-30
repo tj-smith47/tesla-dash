@@ -220,7 +220,7 @@ func (a *api) advancePlan(ctx context.Context, at position, alertURL string) {
 		message = "Could not send the next stop, " + following.Name + ". Send it from the Plan tab."
 	}
 	if alertURL != "" {
-		notify(ctx, alertURL, message)
+		notify(ctx, alertURL, a.named(message))
 	}
 }
 

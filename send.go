@@ -66,6 +66,7 @@ func (a *api) toSender(ctx context.Context, path string, req any) error {
 	if err != nil {
 		return err
 	}
+	out.Header.Set("X-Vin", a.vin)
 	res, err := http.DefaultClient.Do(out)
 	if err != nil {
 		return err
@@ -106,6 +107,7 @@ func (a *api) pass(method, path string, timeout time.Duration) http.HandlerFunc 
 			http.Error(w, "Could not reach the car", http.StatusBadGateway)
 			return
 		}
+		req.Header.Set("X-Vin", a.vin)
 		res, err := http.DefaultClient.Do(req)
 		if err != nil {
 			http.Error(w, "Could not reach the car", http.StatusBadGateway)
@@ -140,8 +142,10 @@ func (a *api) handleSend(w http.ResponseWriter, r *http.Request) {
 // new one is written to stateDir before it is relied on.
 type sender struct {
 	clientID string
-	vin      string
-	api      string
+	// vins are the cars this sender may reach; the first is the one a
+	// request means when it names none.
+	vins []string
+	api  string
 	// signed is the address of the signing proxy; empty when there is none.
 	signed   string
 	tokenURL string
@@ -161,10 +165,47 @@ type savedToken struct {
 	Refresh string `json:"refresh"`
 }
 
+// vins reads VIN, which names one car or several separated by commas.
+func vins() []string {
+	var out []string
+	for _, v := range strings.Split(env("VIN"), ",") {
+		if v = strings.TrimSpace(v); validVIN.MatchString(v) && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	if len(out) == 0 {
+		log.Fatal("VIN must be a VIN, or several separated by commas")
+	}
+	return out
+}
+
+type vinKey struct{}
+
+// forCar notes which car a request is about, from its X-Vin header. A VIN
+// this sender was not given is refused.
+func (s *sender) forCar(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		vin := cmp.Or(r.Header.Get("X-Vin"), s.vins[0])
+		if !slices.Contains(s.vins, vin) {
+			http.Error(w, "Not a car this sender knows", http.StatusBadRequest)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), vinKey{}, vin)))
+	})
+}
+
+// car is the VIN a request is about.
+func (s *sender) car(ctx context.Context) string {
+	if vin, ok := ctx.Value(vinKey{}).(string); ok {
+		return vin
+	}
+	return s.vins[0]
+}
+
 func runSender() {
 	s := &sender{
 		clientID: env("TESLA_CLIENT_ID"),
-		vin:      env("VIN"),
+		vins:     vins(),
 		api:      cmp.Or(os.Getenv("TESLA_API"), "https://fleet-api.prd.na.vn.cloud.tesla.com"),
 		tokenURL: cmp.Or(os.Getenv("TESLA_TOKEN_URL"), "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token"),
 		state:    filepath.Join(env("STATE_DIR"), "token.json"),
@@ -193,7 +234,7 @@ func runSender() {
 	mux.HandleFunc("GET /can", s.handleCan)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	log.Print("sender listening on :8081")
-	log.Fatal((&http.Server{Addr: ":8081", Handler: mux, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
+	log.Fatal((&http.Server{Addr: ":8081", Handler: s.forCar(mux), ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }
 
 func (s *sender) handle(w http.ResponseWriter, r *http.Request) {
@@ -244,7 +285,7 @@ func (s *sender) send(ctx context.Context, req SendRequest) error {
 // Tesla's API for the commands it takes as they are, and the signing proxy
 // for those the car only accepts signed.
 func (s *sender) command(ctx context.Context, base, command string, body any) error {
-	path := "/api/1/vehicles/" + s.vin + "/command/" + command
+	path := "/api/1/vehicles/" + s.car(ctx) + "/command/" + command
 	// A sleeping car answers 408 until it has been woken, which takes up to
 	// about half a minute.
 	for {
@@ -265,7 +306,7 @@ func (s *sender) command(ctx context.Context, base, command string, body any) er
 			}
 			return nil
 		case status == http.StatusRequestTimeout:
-			if _, _, err := s.call(ctx, "/api/1/vehicles/"+s.vin+"/wake_up", nil); err != nil {
+			if _, _, err := s.call(ctx, "/api/1/vehicles/"+s.car(ctx)+"/wake_up", nil); err != nil {
 				return err
 			}
 			select {
@@ -288,7 +329,7 @@ func (s *sender) command(ctx context.Context, base, command string, body any) er
 func (s *sender) handleTires(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.vin+"/vehicle_data?endpoints=vehicle_state", nil)
+	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.car(ctx)+"/vehicle_data?endpoints=vehicle_state", nil)
 	if err != nil || status != http.StatusOK {
 		http.Error(w, "The car did not answer", http.StatusServiceUnavailable)
 		return
@@ -319,7 +360,7 @@ func (s *sender) handleTires(w http.ResponseWriter, r *http.Request) {
 func (s *sender) handleName(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.vin, nil)
+	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.car(ctx), nil)
 	var out struct {
 		Response struct {
 			Name string `json:"display_name"`
@@ -417,7 +458,7 @@ func paint(name string) string {
 func (s *sender) handleModel(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.vin+"/vehicle_data?endpoints=vehicle_config", nil)
+	status, text, err := s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.car(ctx)+"/vehicle_data?endpoints=vehicle_config", nil)
 	var out struct {
 		Response struct {
 			Config struct {
@@ -456,11 +497,11 @@ func (s *sender) handleNearby(w http.ResponseWriter, r *http.Request) {
 	var text []byte
 	var err error
 	for {
-		status, text, err = s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.vin+"/nearby_charging_sites", nil)
+		status, text, err = s.request(ctx, http.MethodGet, "/api/1/vehicles/"+s.car(ctx)+"/nearby_charging_sites", nil)
 		if err != nil || status != http.StatusRequestTimeout {
 			break
 		}
-		if _, _, err = s.call(ctx, "/api/1/vehicles/"+s.vin+"/wake_up", nil); err != nil {
+		if _, _, err = s.call(ctx, "/api/1/vehicles/"+s.car(ctx)+"/wake_up", nil); err != nil {
 			break
 		}
 		select {

@@ -3,18 +3,18 @@ package main
 import "testing"
 
 func TestNamedPutsTheCarsNameInMessages(t *testing.T) {
-	if got := named("The car is asleep"); got != "The car is asleep" {
+	a := &api{}
+	if got := a.named("The car is asleep"); got != "The car is asleep" {
 		t.Errorf("with no name known: %q", got)
 	}
-	setVehicleName([]byte(`"Rosie"`))
-	defer vehicleName.Store(nil)
+	a.setName([]byte(`"Rosie"`))
 	for in, want := range map[string]string{
 		"Next stop sent to the car: Home": "Next stop sent to Rosie: Home",
 		"The car refused":                 "Rosie refused",
 		"Portland is on the car's screen": "Portland is on Rosie's screen",
 		"the carpet":                      "the carpet",
 	} {
-		if got := named(in); got != want {
+		if got := a.named(in); got != want {
 			t.Errorf("named(%q) = %q, want %q", in, got, want)
 		}
 	}

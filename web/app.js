@@ -273,8 +273,14 @@ function selfShare(drives) {
   return m ? { share: Math.round((known.reduce((s, d) => s + d.selfDrivenMeters, 0) / m) * 100), meters: known.reduce((s, d) => s + d.selfDrivenMeters, 0) } : { share: 0, meters: 0 };
 }
 
+// With several cars on one site, every request names the one this device is
+// looking at, by its number in the list the site gives.
+const CAR = localStorage.getItem("car") || "";
+function call(url, options = {}) {
+  return fetch(url, CAR ? { ...options, headers: { ...(options.headers || {}), "X-Car": CAR } } : options);
+}
 async function getJSON(url, options) {
-  const res = await fetch(url, options);
+  const res = await call(url, options);
   if (!res.ok) throw new Error(res.status);
   return res.status === 204 ? null : res.json();
 }
@@ -299,6 +305,18 @@ async function refreshNow() {
   sitePrefs(prefs);
   siteTheme(prefs.theme || now.theme, now.accent);
   state.can = now.can || {};
+  // More than one car: a chooser beside the name. A change starts the page
+  // again as the other car.
+  const pick = $("car-pick");
+  if ((now.cars || []).length > 1 && !pick.options.length) {
+    now.cars.forEach((c, i) => pick.append(new Option(c.name || c.model || "Car " + (i + 1), i, false, String(i) === (CAR || "0"))));
+    pick.hidden = false;
+    pick.addEventListener("change", () => {
+      localStorage.setItem("car", pick.value);
+      for (const k of ["car.name", "car.model", "car.color"]) localStorage.removeItem(k);
+      location.reload();
+    });
+  }
   // A new installation is walked through its settings once.
   if (!SHARED && !prefs.setup && !state.asked) { state.asked = true; openSettings(true); }
   if (!now.at) {
@@ -466,7 +484,7 @@ function drawPlan(message, bad) {
   stalls.addEventListener("click", async () => {
     drawStatus("Asking Tesla. A sleeping car is woken first, which can take half a minute.");
     try {
-      const res = await fetch("api/nearby");
+      const res = await call("api/nearby");
       if (!res.ok) throw new Error((await res.text()).trim() || res.status);
       const sites = await res.json();
       document.querySelectorAll(".near").forEach((n) => n.remove());
@@ -491,7 +509,7 @@ function drawPlan(message, bad) {
     whole.disabled = true;
     drawStatus("Sending " + left.length + " stops to the car");
     try {
-      const res = await fetch("api/plan/send-all", { method: "POST" });
+      const res = await call("api/plan/send-all", { method: "POST" });
       if (!res.ok) throw new Error((await res.text()).trim() || res.status);
       state.plan = await res.json();
       drawPlan("Sent all " + left.length + " stops. If the car shows only one, the rest still follow as it parks.");
@@ -504,7 +522,7 @@ function drawPlan(message, bad) {
     send.disabled = true;
     drawStatus("Sending to the car");
     try {
-      const res = await fetch("api/plan/send", { method: "POST" });
+      const res = await call("api/plan/send", { method: "POST" });
       if (!res.ok) throw new Error((await res.text()).trim() || res.status);
       state.plan = await res.json();
       drawPlan("Sent. Each next stop goes to the car when it parks at the one before.");
@@ -732,7 +750,7 @@ async function command(status, body, done) {
   status.className = "mono dim";
   status.textContent = "Sending to the car";
   try {
-    const res = await fetch("api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const res = await call("api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!res.ok) throw new Error((await res.text()).trim() || res.status);
     status.textContent = done;
     setTimeout(refreshVitals, 5000);
@@ -1002,7 +1020,7 @@ function renderTotals() {
   }
   const [from, to] = bounds();
   const file = el(`<a class="chip export" download="drives.csv">Export these drives</a>`);
-  file.href = "api/export?" + new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+  file.href = "api/export?" + new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), ...(CAR ? { car: CAR } : {}) });
   // Sharing: a link that shows these drives to anyone who has it.
   const sharing = el(`<div class="sharing"><div class="section mono dim">Share</div><div class="plan-actions"><button class="chip">Share these drives for 7 days</button></div><div class="links"></div></div>`);
   const drawLinks = (links) => sharing.querySelector(".links").replaceChildren(...links.map((s) => {
@@ -1011,7 +1029,7 @@ function renderTotals() {
     box.value = location.origin + "/s/" + s.token + "/";
     note.textContent = fmtShort.format(new Date(s.from)) + " – " + fmtShort.format(new Date(s.to)) + " · works until " + fmtShort.format(new Date(s.expires));
     copy.addEventListener("click", () => navigator.clipboard.writeText(box.value).then(() => { copy.textContent = "Copied"; }, () => box.select()));
-    revoke.addEventListener("click", () => fetch("api/shares/" + s.token, { method: "DELETE" }).then(() => getJSON("api/shares")).then(drawLinks).catch(() => {}));
+    revoke.addEventListener("click", () => call("api/shares/" + s.token, { method: "DELETE" }).then(() => getJSON("api/shares")).then(drawLinks).catch(() => {}));
     return row;
   }));
   sharing.querySelector(".chip").disabled = !d.length;
@@ -1496,7 +1514,7 @@ $("home").addEventListener("click", async () => {
 $("forget").addEventListener("click", async () => {
   const p = state.place;
   try {
-    const res = await fetch("api/places/" + p.id, { method: "DELETE" });
+    const res = await call("api/places/" + p.id, { method: "DELETE" });
     if (!res.ok) throw new Error(res.status);
   } catch (err) {
     $("send-status").className = "mono bad";
@@ -1542,7 +1560,7 @@ $("send").addEventListener("click", async () => {
   status.className = "mono dim";
   status.textContent = "Sending to the car";
   try {
-    const res = await fetch("api/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat: p.lat, lon: p.lon, address: /^\d/.test(p.address || "") ? p.address : "" }) });
+    const res = await call("api/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat: p.lat, lon: p.lon, address: /^\d/.test(p.address || "") ? p.address : "" }) });
     if (!res.ok) throw new Error((await res.text()).trim() || res.status);
     status.textContent = "Sent. It will show on the car's screen.";
     offerClimate(status, status.textContent);
@@ -1768,7 +1786,7 @@ $("label-form").addEventListener("submit", (e) => { e.preventDefault(); $("label
 $("label").addEventListener("change", async () => {
   const d = state.playSet[0], label = $("label").value.trim();
   try {
-    const res = await fetch("api/labels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ start: d.start, label }) });
+    const res = await call("api/labels", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ start: d.start, label }) });
     if (!res.ok) throw new Error(res.status);
   } catch (err) {
     $("label-status").textContent = "Could not save";
@@ -2299,7 +2317,7 @@ async function openSettings(wizard) {
     if (!file) return;
     said.textContent = "Bringing in " + file.name;
     try {
-      const res = await fetch("api/backup", { method: "POST", body: file });
+      const res = await call("api/backup", { method: "POST", body: file });
       const text = await res.text();
       said.textContent = res.ok ? text : "Could not bring it in: " + text;
       dirty = dirty || res.ok;

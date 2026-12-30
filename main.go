@@ -28,7 +28,9 @@ CREATE TABLE IF NOT EXISTS readings (
 	field text NOT NULL,
 	value jsonb NOT NULL
 );
-CREATE INDEX IF NOT EXISTS readings_field_ts ON readings (field, ts);
+ALTER TABLE readings ADD COLUMN IF NOT EXISTS vin text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS readings_vin_field_ts ON readings (vin, field, ts);
+DROP INDEX IF EXISTS readings_field_ts;
 CREATE TABLE IF NOT EXISTS addresses (
 	lat_e4 integer NOT NULL,
 	lon_e4 integer NOT NULL,
@@ -58,6 +60,7 @@ CREATE TABLE IF NOT EXISTS shares (
 	to_ts   timestamptz NOT NULL,
 	expires timestamptz NOT NULL
 );
+ALTER TABLE shares ADD COLUMN IF NOT EXISTS vin text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS plan_stops (
 	id         bigserial PRIMARY KEY,
 	position   integer NOT NULL,
@@ -69,6 +72,7 @@ CREATE TABLE IF NOT EXISTS plan_stops (
 	arrived_at timestamptz
 );
 ALTER TABLE plan_stops ADD COLUMN IF NOT EXISTS charge boolean NOT NULL DEFAULT false;
+ALTER TABLE plan_stops ADD COLUMN IF NOT EXISTS vin text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS labels (
 	start timestamptz PRIMARY KEY,
 	label text NOT NULL
@@ -127,76 +131,93 @@ func main() {
 		go maps.coverBox(box)
 	}
 
-	a := &api{db: db, maps: maps, sender: os.Getenv("SENDER_URL"), alertURL: os.Getenv("ALERT_URL"), router: strings.TrimRight(os.Getenv("ROUTER_URL"), "/")}
+	fleet := vins()
+	if err := carViews(ctx, db, fleet); err != nil {
+		slog.Error("database views", "err", err)
+		os.Exit(1)
+	}
+	var geo *geocoder
 	if base := os.Getenv("GEOCODER_URL"); base != "" {
-		a.geo = newGeocoder(base, db)
+		geo = newGeocoder(base, db)
 	}
-	go a.watchDeparture(ctx)
-	var name []byte
-	if db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'VehicleName' AND jsonb_typeof(value) = 'string' ORDER BY ts DESC LIMIT 1`).Scan(&name) == nil {
-		setVehicleName(name)
+	var g garage
+	for _, vin := range fleet {
+		g = append(g, &api{vin: vin, db: carDB{db, vin}, pool: db, geo: geo, maps: maps, sender: os.Getenv("SENDER_URL"), alertURL: os.Getenv("ALERT_URL"), router: strings.TrimRight(os.Getenv("ROUTER_URL"), "/")})
 	}
-	go a.askName(ctx)
-	if db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'CarModel' AND jsonb_typeof(value) = 'string' ORDER BY ts DESC LIMIT 1`).Scan(&name) == nil {
-		var answer string
-		if json.Unmarshal(name, &answer) == nil {
-			setModel(answer)
+	for _, a := range g {
+		a.cars = g
+		go a.watchDeparture(ctx)
+		var name []byte
+		if a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'VehicleName' AND jsonb_typeof(value) = 'string' ORDER BY ts DESC LIMIT 1`).Scan(&name) == nil {
+			a.setName(name)
+		}
+		go a.askName(ctx)
+		if a.db.QueryRow(ctx, `SELECT value FROM readings WHERE field = 'CarModel' AND jsonb_typeof(value) = 'string' ORDER BY ts DESC LIMIT 1`).Scan(&name) == nil {
+			var answer string
+			if json.Unmarshal(name, &answer) == nil {
+				a.setModel(answer)
+			}
 		}
 	}
-	for key, into := range map[string]*atomic.Pointer[string]{"CAR_MODEL": &vehicleModel, "CAR_COLOR": &vehicleColor} {
+	// CAR_MODEL and CAR_COLOR describe the first car.
+	for key, into := range map[string]*atomic.Pointer[string]{"CAR_MODEL": &g[0].model, "CAR_COLOR": &g[0].color} {
 		if v := os.Getenv(key); v != "" {
 			into.Store(&v)
 		}
 	}
-	client := subscribe(ctx, a, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"), env("VIN"))
+	client := subscribe(ctx, g, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"))
 	defer client.Disconnect(250)
 	pages, _ := fs.Sub(web, "web")
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/drives", a.handleDrives)
-	mux.HandleFunc("GET /api/now", a.handleNow)
-	mux.HandleFunc("GET /api/visits", a.handleVisits)
-	mux.HandleFunc("GET /api/charges", a.handleCharges)
-	mux.HandleFunc("GET /api/car", a.handleCar)
-	mux.HandleFunc("GET /api/search", a.handleSearch)
-	mux.HandleFunc("GET /api/reverse", a.handleReverse)
-	mux.HandleFunc("GET /api/places", a.handlePlaces)
-	mux.HandleFunc("POST /api/places", a.handleNamePlace)
-	mux.HandleFunc("DELETE /api/places/{id}", a.handleDeletePlace)
-	mux.HandleFunc("POST /api/send", a.handleSend)
-	mux.HandleFunc("POST /api/labels", a.handleLabel)
-	mux.HandleFunc("GET /api/plan", a.handlePlan)
-	mux.HandleFunc("GET /api/plan/legs", a.handlePlanLegs)
-	mux.HandleFunc("PUT /api/plan", a.handleSavePlan)
-	mux.HandleFunc("POST /api/plan/send", a.handleSendNext)
-	mux.HandleFunc("POST /api/plan/send-all", a.handleSendAll)
-	mux.HandleFunc("GET /api/plan/depart", a.handleDepart)
-	mux.HandleFunc("PUT /api/plan/depart", a.handleDepart)
-	mux.HandleFunc("GET /api/chargers", a.handleChargers)
-	mux.HandleFunc("GET /api/businesses", a.handleBusinesses)
+	mux.HandleFunc("GET /api/drives", g.each((*api).handleDrives))
+	mux.HandleFunc("GET /api/now", g.each((*api).handleNow))
+	mux.HandleFunc("GET /api/visits", g.each((*api).handleVisits))
+	mux.HandleFunc("GET /api/charges", g.each((*api).handleCharges))
+	mux.HandleFunc("GET /api/car", g.each((*api).handleCar))
+	mux.HandleFunc("GET /api/search", g.each((*api).handleSearch))
+	mux.HandleFunc("GET /api/reverse", g.each((*api).handleReverse))
+	mux.HandleFunc("GET /api/places", g.each((*api).handlePlaces))
+	mux.HandleFunc("POST /api/places", g.each((*api).handleNamePlace))
+	mux.HandleFunc("DELETE /api/places/{id}", g.each((*api).handleDeletePlace))
+	mux.HandleFunc("POST /api/send", g.each((*api).handleSend))
+	mux.HandleFunc("POST /api/labels", g.each((*api).handleLabel))
+	mux.HandleFunc("GET /api/plan", g.each((*api).handlePlan))
+	mux.HandleFunc("GET /api/plan/legs", g.each((*api).handlePlanLegs))
+	mux.HandleFunc("PUT /api/plan", g.each((*api).handleSavePlan))
+	mux.HandleFunc("POST /api/plan/send", g.each((*api).handleSendNext))
+	mux.HandleFunc("POST /api/plan/send-all", g.each((*api).handleSendAll))
+	mux.HandleFunc("GET /api/plan/depart", g.each((*api).handleDepart))
+	mux.HandleFunc("PUT /api/plan/depart", g.each((*api).handleDepart))
+	mux.HandleFunc("GET /api/chargers", g.each((*api).handleChargers))
+	mux.HandleFunc("GET /api/businesses", g.each((*api).handleBusinesses))
 	// Superchargers near the car with their free stalls, and charging and
 	// climate control, both through the sender.
-	mux.HandleFunc("GET /api/nearby", a.pass(http.MethodGet, "/nearby", 65*time.Second))
-	mux.HandleFunc("PUT /api/places/{id}/price", a.handlePlacePrice)
-	mux.HandleFunc("GET /api/setup", a.handleSetup)
-	mux.HandleFunc("GET /api/backup", a.handleBackup)
-	mux.HandleFunc("POST /api/backup", a.handleRestore)
-	mux.HandleFunc("GET /api/insights", a.handleInsights)
-	mux.HandleFunc("GET /api/prefs", a.handlePrefs)
-	mux.HandleFunc("PUT /api/prefs", a.handlePrefs)
-	mux.HandleFunc("POST /api/command", a.pass(http.MethodPost, "/command", 75*time.Second))
-	mux.HandleFunc("GET /api/plans", a.handleSavedPlans)
-	mux.HandleFunc("POST /api/plans", a.handleKeepPlan)
-	mux.HandleFunc("POST /api/plans/{name}/load", a.handleLoadPlan)
-	mux.HandleFunc("DELETE /api/plans/{name}", a.handleDropPlan)
-	mux.HandleFunc("GET /api/settings", a.handleSettings)
-	mux.HandleFunc("PUT /api/settings", a.handleSettings)
-	mux.HandleFunc("GET /api/series", a.handleSeries)
-	mux.HandleFunc("GET /api/export", a.handleExport)
+	mux.HandleFunc("GET /api/nearby", g.each(func(a *api, w http.ResponseWriter, r *http.Request) {
+		a.pass(http.MethodGet, "/nearby", 65*time.Second)(w, r)
+	}))
+	mux.HandleFunc("PUT /api/places/{id}/price", g.each((*api).handlePlacePrice))
+	mux.HandleFunc("GET /api/setup", g.each((*api).handleSetup))
+	mux.HandleFunc("GET /api/backup", g.each((*api).handleBackup))
+	mux.HandleFunc("POST /api/backup", g.each((*api).handleRestore))
+	mux.HandleFunc("GET /api/insights", g.each((*api).handleInsights))
+	mux.HandleFunc("GET /api/prefs", g.each((*api).handlePrefs))
+	mux.HandleFunc("PUT /api/prefs", g.each((*api).handlePrefs))
+	mux.HandleFunc("POST /api/command", g.each(func(a *api, w http.ResponseWriter, r *http.Request) {
+		a.pass(http.MethodPost, "/command", 75*time.Second)(w, r)
+	}))
+	mux.HandleFunc("GET /api/plans", g.each((*api).handleSavedPlans))
+	mux.HandleFunc("POST /api/plans", g.each((*api).handleKeepPlan))
+	mux.HandleFunc("POST /api/plans/{name}/load", g.each((*api).handleLoadPlan))
+	mux.HandleFunc("DELETE /api/plans/{name}", g.each((*api).handleDropPlan))
+	mux.HandleFunc("GET /api/settings", g.each((*api).handleSettings))
+	mux.HandleFunc("PUT /api/settings", g.each((*api).handleSettings))
+	mux.HandleFunc("GET /api/series", g.each((*api).handleSeries))
+	mux.HandleFunc("GET /api/export", g.each((*api).handleExport))
 	mux.HandleFunc("GET /tiles/{z}/{x}/{y}", maps.handle)
-	mux.HandleFunc("GET /api/shares", a.handleShares)
-	mux.HandleFunc("POST /api/shares", a.handleShare)
-	mux.HandleFunc("DELETE /api/shares/{token}", a.handleRevoke)
-	mux.Handle("GET /s/", a.shared(pages, maps))
+	mux.HandleFunc("GET /api/shares", g.each((*api).handleShares))
+	mux.HandleFunc("POST /api/shares", g.each((*api).handleShare))
+	mux.HandleFunc("DELETE /api/shares/{token}", g.each((*api).handleRevoke))
+	mux.Handle("GET /s/", g.shared(pages, maps))
 	mux.Handle("GET /", http.FileServerFS(pages))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		// Only the database decides readiness: the broker client reconnects by
@@ -207,7 +228,7 @@ func main() {
 		}
 		w.Write([]byte("ok\n"))
 	})
-	srv := &http.Server{Addr: ":8080", Handler: (&login{password: os.Getenv("PASSWORD")}).guard(http.NewCrossOriginProtection().Handler(mux)), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":8080", Handler: http.NewCrossOriginProtection().Handler(mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -221,16 +242,18 @@ func main() {
 	}
 }
 
-func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vin string) mqtt.Client {
+// watch sets up one car's alerts and returns the topic prefix its readings
+// arrive under and the handler that records them.
+func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandler) {
 	db := a.db
-	prefix := "telemetry/" + vin + "/v/"
+	prefix := "telemetry/" + a.vin + "/v/"
 	// The broker client delivers messages one at a time, in order, so the
 	// watcher needs no lock.
 	alertURL, watch := a.alertURL, &watcher{}
 	car := &carState{}
 	tell := func(al *alert) {
 		if al != nil && alertURL != "" && a.setting(ctx, al.key) {
-			go notify(ctx, alertURL, al.message)
+			go notify(ctx, alertURL, a.named(al.message))
 		}
 	}
 	// What the car last said, so alerts work from the start and not only
@@ -286,7 +309,7 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 			seen = now
 		}
 		if field == "VehicleName" {
-			setVehicleName(m.Payload())
+			a.setName(m.Payload())
 		}
 		if _, err := db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, $2)`, field, m.Payload()); err != nil {
 			slog.Error("store reading", "field", field, "err", err)
@@ -330,9 +353,20 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 		}
 		for _, msg := range alerts {
 			if alertURL != "" {
-				go notify(ctx, alertURL, msg)
+				go notify(ctx, alertURL, a.named(msg))
 			}
 		}
+	}
+	return prefix, handler
+}
+
+// subscribe connects to the broker and records every car's readings. The
+// client delivers messages one at a time, in order, across all the cars.
+func subscribe(ctx context.Context, g garage, maps *tiles, url, user, password string) mqtt.Client {
+	handlers := map[string]mqtt.MessageHandler{}
+	for _, a := range g {
+		prefix, handler := a.watch(ctx, maps)
+		handlers[prefix] = handler
 	}
 	opts := mqtt.NewClientOptions().
 		AddBroker(url).
@@ -347,11 +381,13 @@ func subscribe(ctx context.Context, a *api, maps *tiles, url, user, password, vi
 		SetConnectRetry(true).
 		SetConnectRetryInterval(10 * time.Second).
 		SetOnConnectHandler(func(c mqtt.Client) {
-			if t := c.Subscribe(prefix+"+", 1, handler); t.Wait() && t.Error() != nil {
-				slog.Error("subscribe", "err", t.Error())
-				return
+			for prefix, handler := range handlers {
+				if t := c.Subscribe(prefix+"+", 1, handler); t.Wait() && t.Error() != nil {
+					slog.Error("subscribe", "err", t.Error())
+					continue
+				}
+				slog.Info("subscribed", "topic", prefix+"+")
 			}
-			slog.Info("subscribed", "topic", prefix+"+")
 		}).
 		SetConnectionLostHandler(func(_ mqtt.Client, err error) {
 			slog.Warn("broker connection lost", "err", err)

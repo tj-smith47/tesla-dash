@@ -42,7 +42,7 @@ func TestSenderWakesTheCarAndKeepsItsLogin(t *testing.T) {
 	}))
 	defer tesla.Close()
 
-	s := &sender{clientID: "c", vin: "VIN", api: tesla.URL, tokenURL: tesla.URL + "/token", state: filepath.Join(t.TempDir(), "token.json"), seed: "seed", client: tesla.Client()}
+	s := &sender{clientID: "c", vins: []string{"VIN"}, api: tesla.URL, tokenURL: tesla.URL + "/token", state: filepath.Join(t.TempDir(), "token.json"), seed: "seed", client: tesla.Client()}
 	old := wakePause
 	wakePause = 0
 	defer func() { wakePause = old }()

@@ -7,13 +7,28 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type api struct {
-	db *pgxpool.Pool
+	// vin is the car this is about, and db the database as that car sees
+	// it. pool is the whole database, for what is not about one car.
+	vin  string
+	db   carDB
+	pool *pgxpool.Pool
+	// cars is every car the site follows, this one included.
+	cars garage
+	// name is what the owner called the car, once known: it stands in for
+	// "the car" wherever the site speaks to the owner. model is the model
+	// and trim, such as "Model 3 Performance", and color the paint the car
+	// is drawn in, as #rrggbb.
+	name, model, color atomic.Pointer[string]
+	// nameAsked and modelAsked are when Tesla was last asked for each, in
+	// Unix seconds.
+	nameAsked, modelAsked atomic.Int64
 	// geo is nil when no geocoder is configured: stops then show without
 	// addresses and address search finds nothing.
 	geo *geocoder
@@ -269,6 +284,9 @@ type Now struct {
 	// in; each is empty until known.
 	Model string `json:"model,omitempty"`
 	Color string `json:"color,omitempty"`
+	// Cars lists every car the site follows, in the order the page numbers
+	// them when it asks for one.
+	Cars []CarRef `json:"cars"`
 	// Prefs are the site's settings: units, prices, theme.
 	Prefs map[string]string `json:"prefs"`
 	// Can is which controls the Tesla login allows.
@@ -335,21 +353,31 @@ func (a *api) charging(ctx context.Context) *Charging {
 func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var now Now
-	if name := vehicleName.Load(); name != nil {
+	for _, car := range a.cars {
+		ref := CarRef{}
+		if name := car.name.Load(); name != nil {
+			ref.Name = *name
+		}
+		if model := car.model.Load(); model != nil {
+			ref.Model = *model
+		}
+		now.Cars = append(now.Cars, ref)
+	}
+	if name := a.name.Load(); name != nil {
 		now.Car = *name
-	} else if last := nameAsked.Load(); time.Now().Unix()-last > 60 && nameAsked.CompareAndSwap(last, time.Now().Unix()) {
+	} else if last := a.nameAsked.Load(); time.Now().Unix()-last > 60 && a.nameAsked.CompareAndSwap(last, time.Now().Unix()) {
 		// The sender may not have been up when the site started.
 		go a.askName(context.WithoutCancel(ctx))
 	}
 	now.Theme, now.Accent = os.Getenv("THEME"), os.Getenv("THEME_ACCENT")
 	now.Can = a.can(ctx)
 	now.Prefs = a.prefsNow(ctx)
-	if color := vehicleColor.Load(); color != nil {
+	if color := a.color.Load(); color != nil {
 		now.Color = *color
 	}
-	if model := vehicleModel.Load(); model != nil {
+	if model := a.model.Load(); model != nil {
 		now.Model = *model
-	} else if last := modelAsked.Load(); time.Now().Unix()-last > 900 && modelAsked.CompareAndSwap(last, time.Now().Unix()) {
+	} else if last := a.modelAsked.Load(); time.Now().Unix()-last > 900 && a.modelAsked.CompareAndSwap(last, time.Now().Unix()) {
 		// A sleeping car does not answer; asking again later costs little.
 		go a.askModel(context.WithoutCancel(ctx))
 	}

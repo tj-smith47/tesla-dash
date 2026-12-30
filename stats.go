@@ -267,6 +267,9 @@ func (a *api) tires(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.sender+"/tires", nil)
+	if err == nil {
+		req.Header.Set("X-Vin", a.vin)
+	}
 	if err != nil {
 		return
 	}
@@ -286,9 +289,9 @@ func (a *api) tires(ctx context.Context) {
 	}
 	if low := lowTires(values); low != "" && a.alertURL != "" && a.setting(ctx, "alertLowTire") {
 		// At most one tire alert a day.
-		tag, err := a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('lastTireAlert', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value WHERE settings.value <> EXCLUDED.value`, time.Now().Format(time.DateOnly))
+		tag, err := a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($2, $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value WHERE settings.value <> EXCLUDED.value`, time.Now().Format(time.DateOnly), a.key("lastTireAlert"))
 		if err == nil && tag.RowsAffected() == 1 {
-			go notify(context.WithoutCancel(ctx), a.alertURL, low)
+			go notify(context.WithoutCancel(ctx), a.alertURL, a.named(low))
 		}
 	}
 }

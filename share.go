@@ -14,6 +14,8 @@ import (
 // Share is a link that shows the drives of one time range to anyone who
 // has it, without signing in, until it expires or is revoked.
 type Share struct {
+	// vin is the car the link shows.
+	vin     string
 	Token   string    `json:"token"`
 	From    time.Time `json:"from"`
 	To      time.Time `json:"to"`
@@ -84,10 +86,15 @@ func contextWith(r *http.Request, s Share) context.Context {
 // signing in. A valid link gets the page, its files, map tiles and the
 // drives of the shared range; nothing else of the API exists under it, so
 // the car's position now, the places list and every write stay private.
-func (a *api) shared(pages fs.FS, maps *tiles) http.Handler {
+func (g garage) shared(pages fs.FS, maps *tiles) http.Handler {
 	inner := http.NewServeMux()
 	inner.HandleFunc("GET /api/drives", func(w http.ResponseWriter, r *http.Request) {
 		s := r.Context().Value(shareKey{}).(Share)
+		a := g.byVIN(s.vin)
+		if a == nil {
+			http.NotFound(w, r)
+			return
+		}
 		drives, err := a.drives(r.Context(), s.From, s.To)
 		if err != nil {
 			http.Error(w, "database error", http.StatusInternalServerError)
@@ -105,7 +112,7 @@ func (a *api) shared(pages fs.FS, maps *tiles) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, rest, found := strings.Cut(strings.TrimPrefix(r.URL.Path, "/s/"), "/")
 		var s Share
-		if len(token) != 48 || a.db.QueryRow(r.Context(), `SELECT token, from_ts, to_ts, expires FROM shares WHERE token = $1 AND expires > now()`, token).Scan(&s.Token, &s.From, &s.To, &s.Expires) != nil {
+		if len(token) != 48 || g[0].pool.QueryRow(r.Context(), `SELECT token, from_ts, to_ts, expires, vin FROM shares WHERE token = $1 AND expires > now()`, token).Scan(&s.Token, &s.From, &s.To, &s.Expires, &s.vin) != nil {
 			http.Error(w, "This link has expired or does not exist.", http.StatusNotFound)
 			return
 		}

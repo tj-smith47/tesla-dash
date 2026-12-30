@@ -23,7 +23,7 @@ type Depart struct {
 
 func (a *api) depart(ctx context.Context) *time.Time {
 	var raw string
-	if a.db.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, departKey).Scan(&raw) != nil {
+	if a.db.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, a.key(departKey)).Scan(&raw) != nil {
 		return nil
 	}
 	at, err := time.Parse(time.RFC3339, raw)
@@ -46,12 +46,12 @@ func (a *api) handleDepart(w http.ResponseWriter, r *http.Request) {
 		var err error
 		switch {
 		case in.At == nil:
-			_, err = a.db.Exec(ctx, `DELETE FROM settings WHERE key = $1`, departKey)
+			_, err = a.db.Exec(ctx, `DELETE FROM settings WHERE key = $1`, a.key(departKey))
 		case in.At.Before(time.Now()):
 			http.Error(w, "That time has passed", http.StatusBadRequest)
 			return
 		default:
-			_, err = a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, departKey, in.At.UTC().Format(time.RFC3339))
+			_, err = a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, a.key(departKey), in.At.UTC().Format(time.RFC3339))
 		}
 		if err != nil {
 			http.Error(w, "database error", http.StatusInternalServerError)
@@ -77,7 +77,7 @@ func (a *api) watchDeparture(ctx context.Context) {
 			continue
 		}
 		// Cleared before acting: a failure must not repeat every tick.
-		if _, err := a.db.Exec(ctx, `DELETE FROM settings WHERE key = $1`, departKey); err != nil {
+		if _, err := a.db.Exec(ctx, `DELETE FROM settings WHERE key = $1`, a.key(departKey)); err != nil {
 			slog.Error("departure", "err", err)
 			continue
 		}
@@ -88,7 +88,7 @@ func (a *api) watchDeparture(ctx context.Context) {
 		message := a.makeReady(ctx, *at)
 		slog.Info("departure", "message", message)
 		if a.alertURL != "" {
-			notify(ctx, a.alertURL, message)
+			notify(ctx, a.alertURL, a.named(message))
 		}
 	}
 }

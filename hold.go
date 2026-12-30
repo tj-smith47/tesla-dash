@@ -74,11 +74,11 @@ func (a *api) remember(ctx context.Context, req SendRequest) {
 
 func (a *api) saveSent(ctx context.Context, rec *sentRecord) {
 	if rec == nil {
-		a.db.Exec(ctx, `DELETE FROM settings WHERE key = $1`, sentKey)
+		a.db.Exec(ctx, `DELETE FROM settings WHERE key = $1`, a.key(sentKey))
 		return
 	}
 	text, _ := json.Marshal(rec)
-	a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, sentKey, string(text))
+	a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, a.key(sentKey), string(text))
 }
 
 // hold reacts to the car reporting where it is headed, or that it is headed
@@ -89,7 +89,7 @@ func (a *api) hold(ctx context.Context, to, car *position, alertURL string) {
 	defer holdMu.Unlock()
 	var text string
 	var rec sentRecord
-	if a.db.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, sentKey).Scan(&text) != nil || json.Unmarshal([]byte(text), &rec) != nil {
+	if a.db.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, a.key(sentKey)).Scan(&text) != nil || json.Unmarshal([]byte(text), &rec) != nil {
 		return
 	}
 	var gear string
@@ -104,7 +104,7 @@ func (a *api) hold(ctx context.Context, to, car *position, alertURL string) {
 		err := a.toSender(ctx, "/send", rec.Req)
 		slog.Info("sent a replaced destination again", "err", err)
 		if err == nil && alertURL != "" {
-			notify(ctx, alertURL, "The car changed the destination you sent. It has been sent again.")
+			notify(ctx, alertURL, a.named("The car changed the destination you sent. It has been sent again."))
 		}
 	}
 }

@@ -63,7 +63,6 @@ func (w *watcher) parked(places []Place) string {
 
 // notify posts an alert to the notification webhook.
 func notify(ctx context.Context, url, message string) {
-	message = named(message)
 	body, _ := json.Marshal(map[string]string{"message": message})
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -241,30 +240,23 @@ func (a *api) handleSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// vehicleName is what the owner called the car, once the car has said. It
-// stands in for "the car" wherever the site speaks to the owner.
-var vehicleName atomic.Pointer[string]
-
-// nameAsked is when Tesla was last asked for the name, in Unix seconds.
-var nameAsked atomic.Int64
-
 var theCar = regexp.MustCompile(`\b[Tt]he car\b`)
 
 // named puts the car's name where a message says "the car".
-func named(message string) string {
-	name := vehicleName.Load()
+func (a *api) named(message string) string {
+	name := a.name.Load()
 	if name == nil || *name == "" {
 		return message
 	}
 	return theCar.ReplaceAllLiteralString(message, *name)
 }
 
-// setVehicleName takes the name from a VehicleName reading.
-func setVehicleName(payload []byte) {
+// setName takes the name from a VehicleName reading.
+func (a *api) setName(payload []byte) {
 	var name string
 	if json.Unmarshal(payload, &name) == nil {
 		name = strings.TrimSpace(name)
-		vehicleName.Store(&name)
+		a.name.Store(&name)
 	}
 }
 
@@ -280,6 +272,7 @@ func (a *api) askSender(ctx context.Context, path string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	req.Header.Set("X-Vin", a.vin)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		slog.Error("ask sender", "path", path, "err", err)
@@ -302,19 +295,11 @@ func (a *api) askName(ctx context.Context) {
 	if !ok {
 		return
 	}
-	if old := vehicleName.Load(); old == nil || *old != name {
+	if old := a.name.Load(); old == nil || *old != name {
 		a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('VehicleName', to_jsonb($1::text))`, name)
 	}
-	vehicleName.Store(&name)
+	a.name.Store(&name)
 }
-
-// vehicleModel is the car's model and trim, such as "Model 3 Performance",
-// and vehicleColor the color it is drawn in, as #rrggbb. Each is CAR_MODEL
-// or CAR_COLOR when set, else what the car reports about itself.
-var vehicleModel, vehicleColor atomic.Pointer[string]
-
-// modelAsked is when the car was last asked for its model, in Unix seconds.
-var modelAsked atomic.Int64
 
 // askModel reads the model from the car, which answers only while awake,
 // and keeps it as a reading so one answer is enough.
@@ -324,18 +309,19 @@ func (a *api) askModel(ctx context.Context) {
 		return
 	}
 	a.db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ('CarModel', to_jsonb($1::text))`, answer)
-	setModel(answer)
+	a.setModel(answer)
 }
 
-// setModel takes the sender's "model|color" answer. A value set in the
-// environment is kept.
-func setModel(answer string) {
+// setModel takes the sender's "model|color" answer. CAR_MODEL and CAR_COLOR
+// describe the first car, and for that car they are kept.
+func (a *api) setModel(answer string) {
 	model, color, _ := strings.Cut(answer, "|")
-	if model != "" && os.Getenv("CAR_MODEL") == "" {
-		vehicleModel.Store(&model)
+	first := a.cars[0] == a
+	if model != "" && !(first && os.Getenv("CAR_MODEL") != "") {
+		a.model.Store(&model)
 	}
-	if color != "" && os.Getenv("CAR_COLOR") == "" {
-		vehicleColor.Store(&color)
+	if color != "" && !(first && os.Getenv("CAR_COLOR") != "") {
+		a.color.Store(&color)
 	}
 }
 

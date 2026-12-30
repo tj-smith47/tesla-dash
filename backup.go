@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"encoding/csv"
 	"encoding/json"
@@ -29,7 +30,7 @@ func (a *api) handleBackup(w http.ResponseWriter, r *http.Request) {
 	zip := gzip.NewWriter(w)
 	defer zip.Close()
 	dump := func(table, query string) error {
-		rows, err := a.db.Query(r.Context(), query)
+		rows, err := a.pool.Query(r.Context(), query)
 		if err != nil {
 			return err
 		}
@@ -48,11 +49,13 @@ func (a *api) handleBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	dump("readings", `SELECT jsonb_build_object('ts', ts, 'field', field, 'value', value) FROM readings ORDER BY ts`)
+	dump("readings", `SELECT jsonb_build_object('vin', vin, 'ts', ts, 'field', field, 'value', value) FROM ONLY readings ORDER BY ts`)
 }
 
-// reading is one row on its way into the readings table.
+// reading is one row on its way into the readings table. VIN is empty for
+// the car the file is being brought in for.
 type reading struct {
+	VIN   string          `json:"vin"`
 	TS    time.Time       `json:"ts"`
 	Field string          `json:"field"`
 	Value json.RawMessage `json:"value"`
@@ -76,13 +79,14 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 	text := bufio.NewReaderSize(body, 1<<20)
 	first, _ := text.Peek(1)
 
-	tx, err := a.db.Begin(ctx)
+	// The whole database: a backup carries every car's readings.
+	tx, err := a.pool.Begin(ctx)
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE incoming (ts timestamptz, field text, value jsonb) ON COMMIT DROP`); err != nil {
+	if _, err := tx.Exec(ctx, `CREATE TEMP TABLE incoming (vin text, ts timestamptz, field text, value jsonb) ON COMMIT DROP`); err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
@@ -96,7 +100,7 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 		next = csvReadings(text)
 	}
 	var failed error
-	_, err = tx.CopyFrom(ctx, pgx.Identifier{"incoming"}, []string{"ts", "field", "value"}, pgx.CopyFromFunc(func() ([]any, error) {
+	_, err = tx.CopyFrom(ctx, pgx.Identifier{"incoming"}, []string{"vin", "ts", "field", "value"}, pgx.CopyFromFunc(func() ([]any, error) {
 		rd, err := next()
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
@@ -104,7 +108,7 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil, nil
 		}
-		return []any{rd.TS, rd.Field, []byte(rd.Value)}, nil
+		return []any{cmp.Or(rd.VIN, a.vin), rd.TS, rd.Field, []byte(rd.Value)}, nil
 	}))
 	if failed != nil {
 		http.Error(w, failed.Error(), http.StatusBadRequest)
@@ -129,7 +133,7 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 			tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence($1, $2), (SELECT max(`+serial+`) FROM `+table+`))`, table, serial)
 		}
 	}
-	added, err := tx.Exec(ctx, `INSERT INTO readings (ts, field, value) SELECT ts, field, value FROM incoming i WHERE NOT EXISTS (SELECT FROM readings r WHERE r.field = i.field AND r.ts = i.ts)`)
+	added, err := tx.Exec(ctx, `INSERT INTO readings (vin, ts, field, value) SELECT vin, ts, field, value FROM incoming i WHERE NOT EXISTS (SELECT FROM readings r WHERE r.vin = i.vin AND r.field = i.field AND r.ts = i.ts)`)
 	if err == nil {
 		err = tx.Commit(ctx)
 	}
@@ -231,7 +235,7 @@ func csvReadings(in io.Reader) func() (reading, error) {
 			put := func(field, key, value string) {
 				if value != "" && last[field] != key {
 					last[field] = key
-					queue = append(queue, reading{at, field, json.RawMessage(value)})
+					queue = append(queue, reading{TS: at, Field: field, Value: json.RawMessage(value)})
 				}
 			}
 			number := func(field, raw string, scale float64) {
