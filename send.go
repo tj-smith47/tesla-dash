@@ -236,6 +236,8 @@ func runSender() {
 	mux.HandleFunc("GET /model", s.handleModel)
 	mux.HandleFunc("GET /can", s.handleCan)
 	mux.HandleFunc("GET /invoices", s.handleInvoices)
+	mux.HandleFunc("GET /read/{what}", s.handleRead)
+	mux.HandleFunc("GET /invoice/{id}", s.handleInvoice)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	log.Print("sender listening on :8081")
 	log.Fatal((&http.Server{Addr: ":8081", Handler: s.forCar(mux), ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
@@ -417,12 +419,46 @@ func (s *sender) handleInvoices(w http.ResponseWriter, r *http.Request) {
 			q.Set(to, v)
 		}
 	}
-	status, text, err := s.request(r.Context(), http.MethodGet, "/api/1/dx/charging/history?"+q.Encode(), nil)
+	s.pass(w, r, "/api/1/dx/charging/history?"+q.Encode(), "application/json")
+}
+
+// reads are the records Tesla keeps about a car that the sender passes on
+// as Tesla gives them. %s is the car.
+var reads = map[string]string{
+	"alerts":  "/api/1/vehicles/%s/recent_alerts",
+	"notes":   "/api/1/vehicles/%s/release_notes",
+	"drivers": "/api/1/vehicles/%s/drivers",
+	"service": "/api/1/vehicles/%s/service_data",
+	// The car answers this one itself, so it has to be awake.
+	"schedules": "/api/1/vehicles/%s/vehicle_data?endpoints=charge_schedule_data%%3Bpreconditioning_schedule_data",
+}
+
+// handleRead serves GET /read/{what}: one of reads.
+func (s *sender) handleRead(w http.ResponseWriter, r *http.Request) {
+	path, ok := reads[r.PathValue("what")]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.pass(w, r, fmt.Sprintf(path, s.car(r.Context())), "application/json")
+}
+
+// handleInvoice serves GET /invoice/{id}: the PDF Tesla issued for a paid
+// charge. id is the invoice's contentId from the charging history.
+func (s *sender) handleInvoice(w http.ResponseWriter, r *http.Request) {
+	s.pass(w, r, "/api/1/dx/charging/invoice/"+url.PathEscape(r.PathValue("id")), "application/pdf")
+}
+
+// pass answers with what Tesla answers to a GET.
+func (s *sender) pass(w http.ResponseWriter, r *http.Request, path, kind string) {
+	status, text, err := s.request(r.Context(), http.MethodGet, path, nil)
 	if err != nil {
 		http.Error(w, "Could not reach Tesla", http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
+	if status == http.StatusOK {
+		w.Header().Set("Content-Type", kind)
+	}
 	w.WriteHeader(status)
 	w.Write(text)
 }
