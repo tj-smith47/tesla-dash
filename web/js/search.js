@@ -18,7 +18,7 @@ async function showDrive(found) {
   if (d) selectDrive(d);
 }
 
-function showResults(mine, found, failed, drives) {
+function showResults(mine, found, failed, drives, loading) {
   const box = $("results"), out = [];
   const section = (label, entries) => { if (entries.length) out.push(el(`<span class="mono dim"></span>`, label), ...entries); };
   const place = (it, detail) => result(it.name, detail, () => {
@@ -36,7 +36,10 @@ function showResults(mine, found, failed, drives) {
   const car = state.now && state.now.lat ? state.now : middle;
   if (found.length && found.every((h) => apart(middle, h) > near)) out.push(empty(t("search.far")));
   section(t("search.addresses"), found.map((h) => place(h, dots(h.detail, miles(apart(car, h))))));
-  if (!out.length) out.push(empty(failed ? t("search.unavailable") : t("search.nothing")));
+  // Until the search answers, empty rows hold its place.
+  if (loading) out.push(...[0, 1, 2].map(() => el(`<div class="result skeleton" aria-hidden="true"><b></b><span></span></div>`)));
+  else if (!out.length) out.push(empty(failed ? t("search.unavailable") : t("search.nothing")));
+  box.setAttribute("aria-busy", !!loading);
   box.replaceChildren(...out);
   box.hidden = false;
   $("q").setAttribute("aria-expanded", "true");
@@ -51,6 +54,8 @@ $("q").addEventListener("input", (e) => {
     const mine = state.places.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())).map((p) => ({ ...p, detail: t("search.savedPlace"), saved: true }));
     let failed = false;
     const c = map.getCenter();
+    // A list already open keeps its rows while the next answer comes.
+    if ($("results").hidden) showResults(mine, [], false, [], true);
     const [found, drives] = await Promise.all([
       getJSON("api/search?" + new URLSearchParams({ q, lat: c.lat, lon: c.lng, view: viewBox() })).catch(() => { failed = true; return []; }),
       // Drives whose label, start or end matches, newest first.

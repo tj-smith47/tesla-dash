@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"os"
 	"strings"
 )
 
@@ -53,6 +54,8 @@ func hassDiscovery(vin, name, model string) map[string][]byte {
 	}
 	device := map[string]any{"identifiers": []string{id}, "name": name, "manufacturer": "Tesla", "model": model}
 	out := map[string][]byte{}
+	// Home Assistant can be set to listen under another prefix.
+	prefix := cmp.Or(os.Getenv("HASS_DISCOVERY_PREFIX"), "homeassistant")
 	for _, e := range hassEntities {
 		topic := "telemetry/" + vin + "/v/" + e.Field
 		config := map[string]any{"name": e.Name, "unique_id": id + "_" + strings.ToLower(e.Field), "device": device}
@@ -72,7 +75,7 @@ func hassDiscovery(vin, name, model string) map[string][]byte {
 			}
 		}
 		payload, _ := json.Marshal(config)
-		out["homeassistant/"+e.Kind+"/"+id+"/"+strings.ToLower(e.Field)+"/config"] = payload
+		out[prefix+"/"+e.Kind+"/"+id+"/"+strings.ToLower(e.Field)+"/config"] = payload
 	}
 	return out
 }

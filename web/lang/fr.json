@@ -400,6 +400,7 @@
   "totals.recorded": "{distance} de conduite enregistrée",
   "totals.energy": "Énergie utilisée",
   "totals.charged": "Rechargé",
+  "totals.cost": "Coût de recharge",
   "totals.visited": "Les plus visités",
   "totals.byLabel": "Par étiquette",
   "totals.byDay": "Par jour",

@@ -108,6 +108,7 @@ The site and recorder (`tesla-dash`):
 | `PUBLIC_URL` | no | The site's own address, for links in on-my-way messages |
 | `PASSWORD` | no | Makes the site ask for this password. Unset, the site has no login and must sit behind your own |
 | `HASS_DISCOVERY` | no | Any value makes each car appear in Home Assistant through MQTT discovery. The broker user needs to write to `homeassistant/#`, and Home Assistant must use the same broker |
+| `HASS_DISCOVERY_PREFIX` | no | The discovery prefix, when Home Assistant is not using `homeassistant` |
 | `PLUG_REMINDER_HOUR` | no | The hour, 0 to 23, after which a car at home and unplugged is worth a notification. Default `21` |
 | `TZ` | no | The time zone for that hour and for daily figures |
 | `CAR_MODEL`, `CAR_COLOR` | no | Override the model label and the `#rrggbb` the car is drawn in. Default: read from the car |

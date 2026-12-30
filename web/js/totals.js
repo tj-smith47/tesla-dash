@@ -3,11 +3,12 @@ import { apart, efficiency, meters, seconds, selfShare, title, tripsOf } from ".
 import { t } from "./lang.js";
 import { openPlace } from "./place.js";
 import { chip, chipRow, el, heading, spotRow, stat, stats } from "./ui.js";
-import { date, dayLetter, dots, duration, kwh, miles, money, percent, rangeLabel } from "./units.js";
+import { date, dayLetter, dots, duration, kwh, miles, money, moneyPerDistance, percent, rangeLabel } from "./units.js";
 
 export function renderTotals() {
   const d = state.drives, c = state.charges, list = $("list"), [from, to] = bounds();
   const self = selfShare(d), used = sum(d, (x) => x.energyUsed || 0), { grouped, trips } = tripsOf(d);
+  const priced = c.some((x) => x.cost != null), cost = sum(c, (x) => x.cost || 0);
   $("count").textContent = t("tabs.totals");
   $("totals").textContent = state.range === "recent" ? t("range.last", { days: RECENT_DAYS }) : rangeLabel();
   list.append(stats(
@@ -15,7 +16,8 @@ export function renderTotals() {
     stat(t("totals.time"), d.length ? duration(sum(d, seconds)) : t("duration.minutes", { m: 0 })),
     stat(t("drive.selfDriven"), percent(self.share), self.meters ? t("totals.recorded", { distance: miles(self.meters) }) : ""),
     stat(t("totals.energy"), used ? kwh(used) : t("common.noData"), efficiency(d)),
-    stat(t("totals.charged"), c.length ? kwh(sum(c, (x) => x.added)) : "0 kWh", dots(t("count.sessions", { n: c.length }), c.some((x) => x.cost != null) && money(sum(c, (x) => x.cost || 0)))),
+    stat(t("totals.charged"), c.length ? kwh(sum(c, (x) => x.added)) : "0 kWh", t("count.sessions", { n: c.length })),
+    stat(t("totals.cost"), priced ? money(cost) : t("common.noData"), priced && meters(d) > 800 ? moneyPerDistance(cost, meters(d)) : ""),
   ));
 
   // Arrivals grouped by spot, most visited first.

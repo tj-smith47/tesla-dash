@@ -38,6 +38,7 @@ export function fast(mph) { return whole.format(km() ? mph * 1.609344 : mph) + (
 export function pressure(bar) { return U.pressure === "bar" ? tenth.format(bar) + " bar" : U.pressure === "kPa" ? whole.format(bar * 100) + " kPa" : whole.format(bar * 14.5038) + " psi"; }
 export function temperature(c) { return U.temperature === "C" ? half.format(Math.round(c * 2) / 2) + "°C" : whole.format(c * 9 / 5 + 32) + "°F"; }
 export function perDistance(kWh, meters) { return whole.format(kWh * 1000 / (meters / (km() ? 1000 : MILE))) + (km() ? " Wh/km" : " Wh/mi"); }
+export function moneyPerDistance(cost, meters) { return money(cost / (meters / (km() ? 1000 : MILE))) + (km() ? "/km" : "/mi"); }
 export function kwh(v) { return figure(v) + " kWh"; }
 export function money(v) { return price.formatToParts(v).map((p) => (p.type === "currency" ? U.currency : p.value)).join(""); }
 export function percent(v, exact) { return (exact ? exactShare : share).format(v / 100); }

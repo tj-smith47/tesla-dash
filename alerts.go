@@ -352,7 +352,8 @@ var (
 
 // can reports which controls the login allows. The answer changes only when
 // the owner signs in again, so the sender is asked every few minutes, off
-// the request; until it has answered nothing is allowed.
+// the request. Until it has answered, its last answer stands; with none on
+// record nothing is allowed.
 func (a *api) can(ctx context.Context) Can {
 	if last := canAsked.Load(); a.sender != "" && time.Now().Unix()-last > 300 && canAsked.CompareAndSwap(last, time.Now().Unix()) {
 		go func() {
@@ -369,11 +370,20 @@ func (a *api) can(ctx context.Context) Can {
 			var c Can
 			if res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 512)).Decode(&c) == nil {
 				canNow.Store(&c)
+				text, _ := json.Marshal(c)
+				a.pool.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('can', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, string(text))
 			}
 		}()
 	}
 	if c := canNow.Load(); c != nil {
 		return *c
 	}
-	return Can{}
+	// Just started and the sender has not answered yet: the last answer
+	// still holds, so the controls do not drop off the page meanwhile.
+	var text string
+	var c Can
+	if a.pool.QueryRow(ctx, `SELECT value FROM settings WHERE key = 'can'`).Scan(&text) == nil && json.Unmarshal([]byte(text), &c) == nil {
+		canNow.CompareAndSwap(nil, &c)
+	}
+	return c
 }

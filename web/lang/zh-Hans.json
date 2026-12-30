@@ -391,6 +391,7 @@
   "totals.recorded": "已记录驾驶 {distance}",
   "totals.energy": "消耗电量",
   "totals.charged": "充入电量",
+  "totals.cost": "充电费用",
   "totals.visited": "最常去",
   "totals.byLabel": "按标签",
   "totals.byDay": "按天",

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -151,17 +152,23 @@ func (g *geocoder) search(ctx context.Context, q string, near *[2]float64, view 
 		query.Set("lat", fmt.Sprint(near[0]))
 		query.Set("lon", fmt.Sprint(near[1]))
 	}
+	// The three lookups run side by side: the geocoder takes a second or
+	// two on a common word, and the wait is the slowest of them, not the sum.
 	var inView, wide []photonFeature
+	var shown, beyond []Hit
+	var err error
+	var wg sync.WaitGroup
 	if len(view) == 4 {
-		q := url.Values{"bbox": {fmt.Sprintf("%g,%g,%g,%g", view[0], view[1], view[2], view[3])}}
+		boxed := url.Values{"bbox": {fmt.Sprintf("%g,%g,%g,%g", view[0], view[1], view[2], view[3])}}
 		for k, v := range query {
-			q[k] = v
+			boxed[k] = v
 		}
-		q.Set("limit", "5")
-		inView, _ = g.get(ctx, "/api", q)
+		boxed.Set("limit", "5")
+		wg.Go(func() { inView, _ = g.get(ctx, "/api", boxed) })
 	}
-	wide, err := g.get(ctx, "/api", query)
-	shown, beyond := g.places(ctx, q, near, view)
+	wg.Go(func() { wide, err = g.get(ctx, "/api", query) })
+	wg.Go(func() { shown, beyond = g.places(ctx, q, near, view) })
+	wg.Wait()
 	if err != nil && inView == nil && shown == nil && beyond == nil {
 		return nil, err
 	}

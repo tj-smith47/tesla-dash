@@ -400,6 +400,7 @@
   "totals.recorded": "{distance} of recorded driving",
   "totals.energy": "Energy used",
   "totals.charged": "Charged",
+  "totals.cost": "Charging cost",
   "totals.visited": "Most visited",
   "totals.byLabel": "By label",
   "totals.byDay": "By day",

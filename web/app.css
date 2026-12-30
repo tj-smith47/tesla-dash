@@ -361,3 +361,8 @@ div.stop { display: flex; padding: 8px; }
 .car-pick { width: 22px; height: 28px; padding: 0; border: 0; background: none; color: var(--dim); font: inherit; cursor: pointer; }
 .car-pick option { background: var(--panel); color: var(--text); }
 .gain { flex: none; margin-left: 8px; color: var(--ok); font-size: 12px; }
+.skeleton b, .skeleton span { display: block; height: 13px; border-radius: 6px; background: var(--row); animation: pulse 1.1s ease-in-out infinite alternate; }
+.skeleton b { width: 55%; }
+.skeleton span { width: 80%; height: 11px; }
+@keyframes pulse { from { opacity: .45; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .skeleton b, .skeleton span { animation: none; } }

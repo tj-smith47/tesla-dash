@@ -400,6 +400,7 @@
   "totals.recorded": "{distance} aufgezeichnete Fahrt",
   "totals.energy": "Verbrauchte Energie",
   "totals.charged": "Geladen",
+  "totals.cost": "Ladekosten",
   "totals.visited": "Meistbesucht",
   "totals.byLabel": "Nach Etikett",
   "totals.byDay": "Nach Tag",

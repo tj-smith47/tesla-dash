@@ -400,6 +400,7 @@
   "totals.recorded": "{distance} aan ritten vastgelegd",
   "totals.energy": "Verbruikte energie",
   "totals.charged": "Geladen",
+  "totals.cost": "Laadkosten",
   "totals.visited": "Meest bezocht",
   "totals.byLabel": "Per label",
   "totals.byDay": "Per dag",
