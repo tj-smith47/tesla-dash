@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -50,6 +49,7 @@ type photonFeature struct {
 		Street      string `json:"street"`
 		City        string `json:"city"`
 		State       string `json:"state"`
+		Postcode    string `json:"postcode"`
 		Country     string `json:"countrycode"`
 		Key         string `json:"osm_key"`
 		Value       string `json:"osm_value"`
@@ -141,77 +141,6 @@ func (g *geocoder) get(ctx context.Context, path string, query url.Values) ([]ph
 		Features []photonFeature `json:"features"`
 	}
 	return out.Features, json.NewDecoder(resp.Body).Decode(&out)
-}
-
-// search finds places by name or address, from the geocoder and from the
-// businesses table together. near biases results toward a position, and
-// view, as west,south,east,north, is the part of the map on screen.
-func (g *geocoder) search(ctx context.Context, q string, near *[2]float64, view []float64) ([]Hit, error) {
-	query := url.Values{"q": {q}, "limit": {"8"}, "lang": {"en"}}
-	if near != nil {
-		query.Set("lat", fmt.Sprint(near[0]))
-		query.Set("lon", fmt.Sprint(near[1]))
-	}
-	// The three lookups run side by side: the geocoder takes a second or
-	// two on a common word, and the wait is the slowest of them, not the sum.
-	var inView, wide []photonFeature
-	var shown, beyond []Hit
-	var err error
-	var wg sync.WaitGroup
-	if len(view) == 4 {
-		boxed := url.Values{"bbox": {fmt.Sprintf("%g,%g,%g,%g", view[0], view[1], view[2], view[3])}}
-		for k, v := range query {
-			boxed[k] = v
-		}
-		boxed.Set("limit", "5")
-		wg.Go(func() { inView, _ = g.get(ctx, "/api", boxed) })
-	}
-	wg.Go(func() { wide, err = g.get(ctx, "/api", query) })
-	wg.Go(func() { shown, beyond = g.places(ctx, q, near, view) })
-	wg.Wait()
-	if err != nil && inView == nil && shown == nil && beyond == nil {
-		return nil, err
-	}
-	hits := []Hit{}
-	// The two sources list many of the same businesses, with pins a little
-	// apart.
-	add := func(found []Hit, most int) {
-		for _, at := range found {
-			if most > 0 && at.Name != "" && len(hits) < 10 && !slices.ContainsFunc(hits, func(h Hit) bool {
-				return norm(h.Name) == norm(at.Name) && meters(h.Lat, h.Lon, at.Lat, at.Lon) < 200
-			}) {
-				hits = append(hits, at)
-				most--
-			}
-		}
-	}
-	from := func(features []photonFeature, only func(f photonFeature) bool) (out []Hit) {
-		for _, f := range features {
-			if name, detail := f.label(); only(f) {
-				out = append(out, Hit{Name: name, Detail: detail, Lat: f.Geometry.Coordinates[1], Lon: f.Geometry.Coordinates[0]})
-			}
-		}
-		return out
-	}
-	any := func(photonFeature) bool { return true }
-	// What is on screen comes ahead of the wider search, whose own
-	// weighting by distance loses to a famous namesake far away. Only a
-	// town or city named exactly as typed goes above the map in view: it is
-	// meant even with a street of that name on screen.
-	if len(inView)+len(shown) > 0 {
-		add(from(wide[:min(len(wide), 2)], func(f photonFeature) bool {
-			return f.Properties.Key == "place" && strings.EqualFold(f.Properties.Name, q)
-		}), 2)
-	}
-	// Businesses on screen are capped so a street or town of the same name
-	// still gets a line.
-	add(shown, 5)
-	add(from(inView, any), 5)
-	add(beyond, 4)
-	add(from(wide, any), 8)
-	add(shown, 10)
-	add(beyond, 10)
-	return hits, nil
 }
 
 // cell rounds a position to about 11 m, the key addresses are kept under.

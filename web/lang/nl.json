@@ -473,7 +473,6 @@
   "setup.notifications": "Meldingen",
   "setup.note": "Dit wordt ingeschakeld waar de site is geïnstalleerd. De README noemt de instelling voor elk onderdeel.",
   "home.address": "Thuisadres",
-  "home.search": "Zoeken",
   "home.saved": "Thuis: {address}",
   "home.searching": "Zoeken",
   "home.notFound": "Geen adres gevonden",

@@ -3,7 +3,7 @@ import { title } from "./drives.js";
 import { t } from "./lang.js";
 import { drop, map } from "./map.js";
 import { streetAddress } from "./place.js";
-import { away, findAddresses, resultRows, savedMatching } from "./search.js";
+import { away, findAddresses, resultRows, savedMatching, searchBox } from "./search.js";
 import { result, say } from "./ui.js";
 import { dots } from "./units.js";
 
@@ -18,7 +18,7 @@ export function openAddStop(to) {
   added = new Set();
   input.value = "";
   say(status, "");
-  show();
+  box.run();
   dialog.showModal();
 }
 $("add-close").addEventListener("click", () => dialog.close());
@@ -52,30 +52,18 @@ function row(it) {
   return b;
 }
 
-async function show() {
-  const q = input.value.trim(), mine = savedMatching(q);
+const box = searchBox(input, list, async (q) => {
+  const mine = savedMatching(q);
   const fill = (found, how) => {
-    list.replaceChildren(...resultRows(mine, found, row, { far: t("plan.far"), ...how }));
+    list.replaceChildren(...resultRows(q, mine, found, row, { far: t("plan.far"), ...how }));
     list.setAttribute("aria-busy", !!how.loading);
-    list.dataset.shows = how.loading ? "" : q;
   };
-  if (q.length < 2) return fill([], { none: t("plan.addHint") });
-  if (!list.dataset.shows) fill([], { loading: true });
+  if (q.length < 2) return () => fill([], { none: t("plan.addHint") });
+  if (!list.querySelector(".result")) fill([], { loading: true });
   let failed = false;
   const found = await findAddresses(q).catch(() => { failed = true; return []; });
-  if (input.value.trim() === q) fill(found, { failed });
-}
-let typing = 0;
-input.addEventListener("input", () => {
-  clearTimeout(typing);
-  typing = setTimeout(show, 250);
-});
-input.addEventListener("keydown", (e) => {
-  // Rows still showing the last search must not be added for this one.
-  if (e.key !== "Enter" || !list.dataset.shows || list.dataset.shows !== input.value.trim()) return;
-  list.querySelector(".result")?.click();
-  input.select();
-});
+  return () => fill(found, { failed });
+}, () => input.select());
 
 // --- picking a point on the map ---------------------------------------------
 

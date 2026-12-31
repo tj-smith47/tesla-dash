@@ -473,7 +473,6 @@
   "setup.notifications": "Notifications",
   "setup.note": "Chacun de ces éléments s'active là où le site est installé. Le README indique le réglage correspondant.",
   "home.address": "Adresse de la maison",
-  "home.search": "Chercher",
   "home.saved": "Maison : {address}",
   "home.searching": "Recherche",
   "home.notFound": "Aucune adresse trouvée",

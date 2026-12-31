@@ -1,7 +1,8 @@
 import { $, call, getJSON, json, SHARED, state } from "./core.js";
 import { LANGUAGES, t } from "./lang.js";
+import { findAddresses, searchBox } from "./search.js";
 import { T, THEMES, customTheme, paint, swatches, themeName } from "./theme.js";
-import { chip, chipRow, el, empty, heading, inputRow, more, pick, openSheet, row, rowButton, selectRow, stat, stats, statusLine, switchRow } from "./ui.js";
+import { chip, chipRow, el, empty, heading, inputRow, more, pick, openSheet, result, row, rowButton, selectRow, stat, stats, statusLine, switchRow } from "./ui.js";
 import { dayTime } from "./units.js";
 
 const put = (url, v) => getJSON(url, json("PUT", v));
@@ -24,11 +25,11 @@ function connections(setup, can) {
 }
 
 function homeSearch(setup) {
-  const form = el(`<form class="name-form"><label class="sr" for="home-find"></label><input id="home-find" autocomplete="street-address"><button></button></form>`);
-  const [label, input, find] = form.children;
+  const form = el(`<div class="name-form"><label class="sr" for="home-find"></label><input id="home-find" autocomplete="street-address" enterkeyhint="search"></div>`);
+  const [label, input] = form.children;
   label.textContent = input.placeholder = t("home.address");
-  find.textContent = t("home.search");
-  const hits = el(`<div class="list"></div>`), status = statusLine();
+  const hits = el(`<div class="list" role="listbox"></div>`), status = statusLine();
+  hits.setAttribute("aria-label", t("home.address"));
   const save = async (h) => {
     try {
       await getJSON("api/places", json("POST", { name: t("place.home"), lat: h.lat, lon: h.lon, alert: false, home: true }));
@@ -37,12 +38,14 @@ function homeSearch(setup) {
       dirty = true;
     } catch (err) { status.textContent = t("common.saveFailed"); }
   };
-  form.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
+  searchBox(input, hits, async (q) => {
+    if (q.length < 2) return () => { hits.replaceChildren(); status.textContent = ""; };
     status.textContent = t("home.searching");
-    const found = await getJSON("api/search?" + new URLSearchParams({ q: input.value })).catch(() => []);
-    status.textContent = found.length ? "" : setup.geocoder ? t("home.notFound") : t("home.noSearch");
-    hits.replaceChildren(...found.slice(0, 5).map((h) => rowButton(() => save(h), h.name, h.detail || "")));
+    const found = await findAddresses(q).catch(() => []);
+    return () => {
+      status.textContent = found.length ? "" : setup.geocoder ? t("home.notFound") : t("home.noSearch");
+      hits.replaceChildren(...found.slice(0, 5).map((h) => result(h.name, h.detail || "", () => save(h))));
+    };
   });
   return el(`<div></div>`, empty(t("home.note")), form, hits, status);
 }

@@ -52,56 +52,45 @@ func patterns(q string) []string {
 	return words
 }
 
-// places finds businesses matching every word typed: those inside the view
-// first, then the rest, each nearest first. view is west,south,east,north.
-func (g *geocoder) places(ctx context.Context, q string, near *[2]float64, view []float64) (inView, beyond []Hit) {
+// places finds businesses matching every word typed, nearest first.
+func (g *geocoder) places(ctx context.Context, q string, near *[2]float64) []candidate {
 	typed := norm(q)
 	// A leading number is a street address, which this table does not
 	// hold. Shorter than three letters, the index is no help.
 	if near == nil || len(typed) < 3 || unicode.IsDigit([]rune(typed)[0]) {
-		return nil, nil
+		return nil
 	}
 	words := patterns(q)
-	args := []any{near[0], near[1], -1.0, -1.0, -1.0, -1.0}
-	if len(view) == 4 {
-		args = []any{near[0], near[1], view[0], view[1], view[2], view[3]}
-	}
+	args := []any{near[0], near[1]}
 	where := make([]string, len(words))
 	for i, w := range words {
 		args = append(args, w)
 		where[i] = fmt.Sprintf("search ~ $%d", len(args))
 	}
-	// Twice what is shown, so that folding records of one address together
-	// still leaves a full list.
-	rows, err := g.db.Query(ctx, `SELECT name, address, city, region, phone, website, category, lat, lon, confidence,
-			lon BETWEEN $3 AND $5 AND lat BETWEEN $4 AND $6 AS shown
+	// Many more than are listed: records of one address are folded together,
+	// and the ones named as typed are picked from among the rest.
+	rows, err := g.db.Query(ctx, `SELECT name, address, city, region, phone, website, category, lat, lon, confidence
 		FROM businesses WHERE `+strings.Join(where, " AND ")+`
-		ORDER BY shown DESC, (lat - $1) ^ 2 + ((lon - $2) * cos(radians($1))) ^ 2 LIMIT 24`, args...)
+		ORDER BY (lat - $1) ^ 2 + ((lon - $2) * cos(radians($1))) ^ 2 LIMIT 60`, args...)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	defer rows.Close()
 	var found []business
 	for rows.Next() {
 		var b business
 		var city, region string
-		if rows.Scan(&b.Name, &b.address, &city, &region, &b.Phone, &b.Website, &b.Category, &b.Lat, &b.Lon, &b.confidence, &b.shown) != nil {
+		if rows.Scan(&b.Name, &b.address, &city, &region, &b.Phone, &b.Website, &b.Category, &b.Lat, &b.Lon, &b.confidence) != nil {
 			break
 		}
-		b.Detail = joined(b.address, city, region)
+		b.Detail, b.where = joined(b.address, city, region), located(city, region, "", "")
 		found = append(found, b)
 	}
-	for i, b := range onePerAddress(found, typed) {
-		if i == 12 {
-			break
-		}
-		if b.shown {
-			inView = append(inView, b.Hit)
-		} else {
-			beyond = append(beyond, b.Hit)
-		}
+	var out []candidate
+	for _, b := range onePerAddress(found, typed) {
+		out = append(out, candidate{Hit: b.Hit, street: b.address, where: b.where, listed: true})
 	}
-	return inView, beyond
+	return out
 }
 
 // business is a search hit with what choosing between records of one
@@ -109,8 +98,8 @@ func (g *geocoder) places(ctx context.Context, q string, near *[2]float64, view 
 type business struct {
 	Hit
 	address    string
+	where      string
 	confidence float32
-	shown      bool
 }
 
 // sameAddressMeters is how far apart two records with one street address
@@ -148,11 +137,7 @@ next:
 			for i, kept := range out {
 				if addressKey(kept.address) == key && meters(kept.Lat, kept.Lon, b.Lat, b.Lon) <= sameAddressMeters {
 					if better(b, kept) {
-						// Shown in the view if any record of it is.
-						b.shown = b.shown || kept.shown
 						out[i] = b
-					} else {
-						out[i].shown = kept.shown || b.shown
 					}
 					continue next
 				}

@@ -516,7 +516,6 @@
   "setup.notifications": "Notifications",
   "setup.note": "Each of these is switched on where the site is installed. The README lists the setting for each one.",
   "home.address": "Home address",
-  "home.search": "Search",
   "home.saved": "Home is {address}",
   "home.searching": "Searching",
   "home.notFound": "No address found",

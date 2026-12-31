@@ -473,7 +473,6 @@
   "setup.notifications": "Benachrichtigungen",
   "setup.note": "Alles davon wird dort eingeschaltet, wo die Seite installiert ist. Die README nennt die jeweilige Einstellung.",
   "home.address": "Heimadresse",
-  "home.search": "Suchen",
   "home.saved": "Zuhause: {address}",
   "home.searching": "Suche läuft",
   "home.notFound": "Keine Adresse gefunden",

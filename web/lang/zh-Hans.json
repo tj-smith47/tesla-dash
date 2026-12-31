@@ -464,7 +464,6 @@
   "setup.notifications": "通知",
   "setup.note": "以上各项均在安装本站的地方开启，README 中列有对应设置。",
   "home.address": "家庭地址",
-  "home.search": "搜索",
   "home.saved": "家：{address}",
   "home.searching": "正在搜索",
   "home.notFound": "未找到地址",
