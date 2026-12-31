@@ -1,4 +1,5 @@
 import { $, SHARED, RECENT_DAYS, addDays, bounds, choose, getJSON, state, sum } from "./core.js";
+import { stopPicking } from "./addstop.js";
 import { renderCar } from "./car.js";
 import { renderCharges } from "./charging.js";
 import { estimated, isHome, meters, seconds, selfShare, shown, title, tripsOf } from "./drives.js";
@@ -9,22 +10,25 @@ import { openPlace } from "./place.js";
 import { renderPlan } from "./plan.js";
 import { closePlayer, playDrives, selectDrive } from "./playback.js";
 import { renderTotals } from "./totals.js";
-import { chip, el, empty, marker, spotRow } from "./ui.js";
+import { chip, el, empty, inParts, marker, spotRow } from "./ui.js";
 import { dayLabel, dots, duration, miles, percent, rangeLabel, roadMiles, time } from "./units.js";
 
-let request = 0;
-export async function load(quiet) {
+let request = 0, loaded = "";
+// quiet keeps what the reader is looking at. onward asks only for the newest
+// drive and what came after it, which is all a moving car changes.
+export async function load(quiet, onward) {
   const mine = ++request;
   const [from, to] = bounds();
   $("datelabel").textContent = rangeLabel();
   $("datenav").hidden = state.range === "recent" || state.range === "custom";
   $("custom").hidden = state.range !== "custom";
   const range = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+  const newest = onward && loaded === String(range) && state.drives[state.drives.length - 1];
   let drives, sessions = [];
   try {
     // The charging log is extra: the drives still show if it fails.
     if (SHARED) drives = await getJSON("api/drives");
-    else [drives, sessions] = await Promise.all([getJSON("api/drives?" + range), getJSON("api/charges?" + range).catch(() => [])]);
+    else [drives, sessions] = await Promise.all([getJSON("api/drives?" + (newest ? new URLSearchParams({ from: newest.start, to: to.toISOString() }) : range)), getJSON("api/charges?" + range).catch(() => [])]);
   } catch (err) {
     if (mine === request && !quiet) {
       $("count").textContent = t("common.loadFailed");
@@ -36,8 +40,10 @@ export async function load(quiet) {
   }
   // A slower, older request must not overwrite a newer one.
   if (mine !== request) return;
-  state.drives = drives;
+  state.drives = newest ? [...state.drives.slice(0, -1), ...drives] : drives;
   state.charges = sessions;
+  loaded = String(range);
+  if (!quiet) state.reach = {};
   await ready;
   render();
   if (!quiet) {
@@ -52,8 +58,9 @@ export async function load(quiet) {
 
 export function render() {
   $("feed-view").dataset.tab = state.tab;
-  if (state.tab !== "plan") drawTrip();
+  if (state.tab !== "plan") { drawTrip(); stopPicking(); }
   $("play-all").hidden = true;
+  $("tab-actions").replaceChildren();
   $("list").replaceChildren();
   $("self-line").hidden = true;
   ({ activity: renderFeed, charging: renderCharges, totals: renderTotals, car: renderCar, plan: renderPlan, insights: renderInsights })[state.tab]();
@@ -95,13 +102,19 @@ function renderFeed() {
     ? miles(meters(d)) + " · " + duration(sum(d, seconds))
     : state.range === "recent" ? t("feed.nothingRecent", { days: RECENT_DAYS }) : t("range.nothing");
   $("self-line").hidden = !self.share;
-  $("self-line").textContent = t("feed.selfDriven", { share: percent(self.share) });
+  // The two colors a drive is drawn in on the map, named.
+  $("self-line").replaceChildren(el(`<i class="key-dot"></i>`), t("feed.selfDriven", { share: percent(self.share) }), el(`<span class="dim"></span>`, el(`<i class="key-dot manual"></i>`), t("feed.manual")));
   $("play-all").hidden = !d.length;
   list.replaceChildren();
   if (!d.length) return list.append(empty(t("feed.empty")));
 
+  inParts(list, feed(d, grouped, trips.reverse(), list), "feed");
+}
+
+// Adds the feed to the list, a drive at a time, newest first.
+function* feed(d, grouped, trips, list) {
   const newest = d[d.length - 1], now = state.now;
-  trips.reverse().forEach((drives, n) => {
+  for (const [n, drives] of trips.entries()) {
     const first = drives[0], last = drives[drives.length - 1];
     // A drive still under way has not brought the car home yet, even when
     // home is where it is headed.
@@ -141,9 +154,11 @@ function renderFeed() {
       else if (after) stop(x.to, arrive + " – " + time(after.start) + " · " + duration((new Date(after.start) - new Date(x.end)) / 1000), x.end, false, x.batteryEnd, gained(x, after));
       else stop(x.to, dots(t("feed.arrived", { time: arrive }), here && t("feed.hereNow")), x.end, here, x.batteryEnd);
       into.append(legRow(x));
+      if (i) yield;
     }
     stop(first.from, t("feed.left", { time: time(first.start) }), first.start, false, first.batteryStart);
-  });
+    yield;
+  }
 }
 
 // What the battery gained while the car sat between two drives, as a green
@@ -174,5 +189,6 @@ function legRow(x) {
   leg.setAttribute("aria-label", t("feed.showDrive", { place: title(x.to) }));
   leg.addEventListener("click", () => selectDrive(x));
   leg.drive = x;
+  leg.setAttribute("aria-current", x === state.sel);
   return leg;
 }

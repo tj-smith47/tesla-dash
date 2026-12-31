@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"log"
 	"math"
@@ -114,6 +115,66 @@ type SentryEvent struct {
 	Place string    `json:"place"`
 	Lat   float64   `json:"lat"`
 	Lon   float64   `json:"lon"`
+}
+
+// eachSentryEvent hands over the times sentry mode saw something, newest
+// first, each with where the car stood: the newest so many, or with a most
+// of nil all of them.
+func (a *api) eachSentryEvent(ctx context.Context, most *int, each func(SentryEvent)) error {
+	places, _ := a.places(ctx)
+	rows, err := a.db.Query(ctx, `SELECT s.ts, s.value #>> '{}', l.value FROM readings s
+		LEFT JOIN LATERAL (SELECT value FROM readings WHERE field = 'Location' AND ts <= s.ts ORDER BY ts DESC LIMIT 1) l ON true
+		WHERE s.field = 'SentryMode' AND s.value IN ('"SentryModeStateAware"', '"SentryModeStatePanic"') ORDER BY s.ts DESC LIMIT $1`, most)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e SentryEvent
+		var kind string
+		var where []byte
+		if rows.Scan(&e.At, &kind, &where) != nil {
+			continue
+		}
+		e.Kind = map[string]string{"SentryModeStateAware": "aware", "SentryModeStatePanic": "alarm"}[kind]
+		if p, ok := parsePosition(where); ok {
+			e.Lat, e.Lon, e.Place = p.Lat, p.Lon, placeName(places, p.Lat, p.Lon)
+		}
+		each(e)
+	}
+	return rows.Err()
+}
+
+// sentryEvents gives the newest times sentry mode saw something.
+func (a *api) sentryEvents(ctx context.Context, most int) ([]SentryEvent, error) {
+	out := []SentryEvent{}
+	err := a.eachSentryEvent(ctx, &most, func(e SentryEvent) { out = append(out, e) })
+	return out, err
+}
+
+// handleSentry serves GET /api/sentry: the newest sentry events, for the
+// map, or with format=csv every one as a file to keep.
+func (a *api) handleSentry(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("format") != "csv" {
+		events, err := a.sentryEvents(r.Context(), 1000)
+		if err != nil {
+			http.Error(w, "database error", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, events)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="sentry.csv"`)
+	out := csv.NewWriter(w)
+	_ = out.Write([]string{"time", "event", "place", "latitude", "longitude"})
+	err := a.eachSentryEvent(r.Context(), nil, func(e SentryEvent) {
+		_ = out.Write([]string{e.At.Format(time.RFC3339), e.Kind, csvCell(e.Place), strconv.FormatFloat(e.Lat, 'f', 6, 64), strconv.FormatFloat(e.Lon, 'f', 6, 64)})
+	})
+	out.Flush()
+	if err != nil {
+		cutShort("sentry export", err)
+	}
 }
 
 // Version is a software version and when the car was first seen running it.
@@ -245,38 +306,34 @@ func states(from, to time.Time, drives []Drive, sessions []Charge, silences [][2
 // number reads a reading that holds a number.
 const number = `(value #>> '{}')::float8`
 
+// Each range or energy reading, scaled up by the battery level at that
+// moment, is one estimate of a full pack; a day's median steadies it.
+const estimates = `SELECT day::date,
+		percentile_cont(0.5) WITHIN GROUP (ORDER BY est) FILTER (WHERE field = 'RatedRange'),
+		percentile_cont(0.5) WITHIN GROUP (ORDER BY est) FILTER (WHERE field = 'EnergyRemaining')
+	FROM (SELECT date_trunc('day', r.ts) AS day, r.field, ` + number + ` * 100 / b.level AS est
+		FROM readings r CROSS JOIN LATERAL (SELECT ` + number + ` AS level FROM readings WHERE field = 'BatteryLevel' AND ts <= r.ts AND jsonb_typeof(value) = 'number' ORDER BY ts DESC LIMIT 1) b
+		WHERE r.field IN ('RatedRange', 'EnergyRemaining') AND jsonb_typeof(r.value) = 'number' AND b.level >= $1
+			AND r.ts >= coalesce((SELECT (max(day) + 1)::timestamptz FROM health_days), '-infinity')`
+
+// healthDays works out the finished days that are not stored yet, and
+// newDays every day that is not.
+const (
+	healthDays = estimates + ` AND r.ts < date_trunc('day', now() - make_interval(secs => $2))) x GROUP BY day`
+	newDays    = estimates + `) x GROUP BY day`
+)
+
 // handleInsights serves GET /api/insights.
-//
-// ponytail: worked out from raw readings on every request, over at most a
-// year of drives. Keep daily summaries in a table if that gets slow.
 func (a *api) handleInsights(w http.ResponseWriter, r *http.Request) {
 	ctx, now := r.Context(), time.Now()
 	out := Insights{Sentry: []SentryEvent{}, Versions: []Version{}, Health: []HealthDay{}}
-	places, _ := a.places(ctx)
-
-	rows, err := a.db.Query(ctx, `SELECT s.ts, s.value #>> '{}', l.value FROM readings s
-		LEFT JOIN LATERAL (SELECT value FROM readings WHERE field = 'Location' AND ts <= s.ts ORDER BY ts DESC LIMIT 1) l ON true
-		WHERE s.field = 'SentryMode' AND s.value IN ('"SentryModeStateAware"', '"SentryModeStatePanic"') ORDER BY s.ts DESC LIMIT 50`)
-	if err != nil {
+	var err error
+	if out.Sentry, err = a.sentryEvents(ctx, 50); err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
-	for rows.Next() {
-		var e SentryEvent
-		var kind string
-		var where []byte
-		if rows.Scan(&e.At, &kind, &where) != nil {
-			continue
-		}
-		e.Kind = map[string]string{"SentryModeStateAware": "aware", "SentryModeStatePanic": "alarm"}[kind]
-		if p, ok := parsePosition(where); ok {
-			e.Lat, e.Lon, e.Place = p.Lat, p.Lon, placeName(places, p.Lat, p.Lon)
-		}
-		out.Sentry = append(out.Sentry, e)
-	}
-	rows.Close()
 
-	rows, err = a.db.Query(ctx, `SELECT value #>> '{}', min(ts) FROM readings WHERE field = 'Version' AND jsonb_typeof(value) = 'string' AND value <> '""' GROUP BY 1 ORDER BY 2 DESC`)
+	rows, err := a.db.Query(ctx, `SELECT value #>> '{}', min(ts) FROM readings WHERE field = 'Version' AND jsonb_typeof(value) = 'string' AND value <> '""' GROUP BY 1 ORDER BY 2 DESC`)
 	if err == nil {
 		for rows.Next() {
 			var v Version
@@ -287,15 +344,15 @@ func (a *api) handleInsights(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 
-	// Each range or energy reading, scaled up by the battery level at that
-	// moment, is one estimate of a full pack; a day's median steadies it.
-	rows, err = a.db.Query(ctx, `SELECT to_char(day, 'YYYY-MM-DD'),
-			percentile_cont(0.5) WITHIN GROUP (ORDER BY est) FILTER (WHERE field = 'RatedRange'),
-			percentile_cont(0.5) WITHIN GROUP (ORDER BY est) FILTER (WHERE field = 'EnergyRemaining')
-		FROM (SELECT date_trunc('day', r.ts) AS day, r.field, `+number+` * 100 / b.level AS est
-			FROM readings r CROSS JOIN LATERAL (SELECT `+number+` AS level FROM readings WHERE field = 'BatteryLevel' AND ts <= r.ts AND jsonb_typeof(value) = 'number' ORDER BY ts DESC LIMIT 1) b
-			WHERE r.field IN ('RatedRange', 'EnergyRemaining') AND jsonb_typeof(r.value) = 'number' AND b.level >= $1) x
-		GROUP BY day ORDER BY day`, healthMinLevel)
+	drives, err := a.summaries(ctx, now.AddDate(-1, 0, 0), now)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	out.ByTemp, out.BySpeed = efficiency(drives)
+
+	// The finished days were stored along with the drives just now.
+	rows, err = a.db.Query(ctx, `SELECT to_char(day, 'YYYY-MM-DD'), range, capacity FROM (SELECT day, range, capacity FROM health_days UNION ALL `+newDays+`) d ORDER BY day`, healthMinLevel)
 	if err != nil {
 		log.Printf("battery health: %v", err)
 	} else {
@@ -307,13 +364,6 @@ func (a *api) handleInsights(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 	}
-
-	drives, err := a.drives(ctx, now.AddDate(-1, 0, 0), now)
-	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
-		return
-	}
-	out.ByTemp, out.BySpeed = efficiency(drives)
 
 	from := now.Add(-stateDays * 24 * time.Hour).Truncate(time.Minute)
 	// Nothing is known about the time before the first reading.

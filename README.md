@@ -57,6 +57,7 @@ tiles, address search, routing and business listings run on your own hardware.
 ### Trip planning
 
 - Plan multi-stop trips and save them for reuse
+- Add stops by search, from your saved places or by clicking the map, and drag to reorder
 - Route and stops drawn on the map, with drive time and arrival battery per leg
 - Charging stops added when a leg is longer than the range
 - Schedule a departure to precondition the cabin and send the first stop
@@ -86,11 +87,14 @@ is read-only.
 ### General
 
 - Multi-car support
+- Estimate of this month's Tesla API bill
+- Demo mode with made-up drives, to try it without a car
+- `tesla-dash check` to find what is missing in a new setup
 - Home Assistant integration through MQTT discovery
 - Backup and restore
 - Import from TeslaFi and TeslaMate
 - Optional built-in password login
-- Five themes plus a custom one
+- Themes in Tesla's paint colors, plus your own
 - Available in English, Simplified Chinese, German, French and Dutch
 
 <p align="center">

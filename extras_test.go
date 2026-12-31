@@ -162,9 +162,12 @@ func TestParseAlerts(t *testing.T) {
 }
 
 func TestDriversAreNamesOnly(t *testing.T) {
-	got, err := parseDrivers([]byte(`{"response":[{"driver_first_name":"A","driver_last_name":"B","user_id":123,"public_key":"secret"},{"driver_first_name":"C","driver_last_name":""},{"user_id":5}],"count":3}`))
-	if err != nil || !slices.Equal(got, []string{"A B", "C"}) {
-		t.Errorf("%q %v", got, err)
+	got, err := parseDrivers([]byte(`{"response":[{"driver_first_name":"A","driver_last_name":"B","user_id":123,"public_key":"secret","active_pubkeys":["k1","k2"]},{"driver_first_name":"C","driver_last_name":""},{"user_id":5}],"count":3}`))
+	if err != nil || !slices.Equal(got, []Driver{{Name: "A B", Keys: 2}, {Name: "C"}}) {
+		t.Errorf("%+v %v", got, err)
+	}
+	if out, _ := json.Marshal(got); strings.Contains(string(out), "k1") || strings.Contains(string(out), "secret") || strings.Contains(string(out), "123") {
+		t.Errorf("ids or keys passed on: %s", out)
 	}
 }
 
@@ -226,5 +229,40 @@ func TestDue(t *testing.T) {
 	a := &api{}
 	if !a.due("tires", time.Hour) || a.due("tires", time.Hour) || !a.due("model", time.Hour) || !a.due("tires", 0) {
 		t.Error("due must allow the first ask of each kind and then wait")
+	}
+}
+
+func TestModelYear(t *testing.T) {
+	for vin, want := range map[string]int{"TESTVIN00T0000001": 2026, "TESTVIN00J0000001": 2018, "TESTVIN0000000001": 0, "short": 0} {
+		if got := modelYear(vin); got != want {
+			t.Errorf("%s: %d, want %d", vin, got, want)
+		}
+	}
+	model := "Model 3 Performance"
+	a := &api{vin: "TESTVIN00T0000001"}
+	a.cars = []*api{{}, a}
+	a.model.Store(&model)
+	for form, want := range map[string]string{"": "'26 Model 3 Performance", "full": "2026 Model 3 Performance", "off": "Model 3 Performance"} {
+		t.Setenv("CAR_YEAR", form)
+		if got := a.badge(); got != want {
+			t.Errorf("CAR_YEAR=%q: %q, want %q", form, got, want)
+		}
+	}
+}
+
+func TestProfilePictureOnlyFromTesla(t *testing.T) {
+	for picture, want := range map[string]bool{
+		"https://vehicle-files.prd.usw2.vn.cloud.tesla.com/a.jpg": true,
+		"http://files.tesla.com/a.jpg":                            false,
+		"https://tesla.com.example.org/a.jpg":                     false,
+		"https://example.org/a.jpg":                               false,
+		"":                                                        false,
+	} {
+		a := &api{}
+		a.kept.Store("me", kept{time.Now(), []byte(`{"response":{"full_name":" A B ","email":"a@example.org","profile_image_url":"` + picture + `"}}`)})
+		p, ok := a.profile(t.Context())
+		if !ok || p.Name != "A B" || p.Picture != want {
+			t.Errorf("%q: %+v %v", picture, p, ok)
+		}
 	}
 }

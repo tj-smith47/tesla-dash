@@ -28,6 +28,21 @@
     </div>
   </form>
 </dialog>
+<dialog id="add-dialog" class="settings add-dialog" aria-labelledby="add-title">
+  <div class="place-bar"><h2 id="add-title" data-t="plan.addTitle"></h2><button class="round" id="add-close" data-aria-label="common.close"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
+  <div class="box search">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 L14 14"/></svg>
+    <input id="add-q" data-placeholder="search.label" data-aria-label="search.label" autocomplete="off" enterkeyhint="search" autofocus>
+  </div>
+  <button class="chip" id="add-pick" data-t="plan.pick"><svg aria-hidden="true" width="14" height="18" viewBox="0 0 14 18" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 16.5 C7 16.5 13 10.5 13 7 A6 6 0 0 0 1 7 C1 10.5 7 16.5 7 16.5 Z"/><circle cx="7" cy="7" r="2"/></svg></button>
+  <div class="add-results" id="add-results" role="listbox" data-aria-label="plan.addTitle"></div>
+  <div class="actions"><p class="mono dim" id="add-status" role="status"></p><button class="chip primary" id="add-done" data-t="common.done"></button></div>
+</dialog>
+<dialog id="sheet" class="settings" aria-labelledby="sheet-title">
+  <div class="place-bar"><h2 id="sheet-title"></h2><button class="round" id="sheet-close" data-aria-label="common.close"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
+  <div id="sheet-body"></div>
+</dialog>
+<div class="box pick-hint" id="pick-hint" role="status" hidden><span data-t="plan.pickHint"></span><button class="chip" id="pick-cancel" data-t="common.cancel"></button></div>
 <div class="hud">
   <header>
     <div class="box brand">
@@ -44,6 +59,7 @@
       </div>
       <div class="results" id="results" role="listbox" hidden></div>
     </div>
+    <button class="round" id="open-profile" data-aria-label="profile.title" hidden></button>
   </header>
 
   <div class="foot">
@@ -56,12 +72,14 @@
       <button class="chip" data-layer="vehicle" aria-pressed="true" data-t="layers.vehicle"></button>
       <button class="chip" data-layer="businesses" aria-pressed="false" data-t="layers.businesses"></button>
       <button class="chip" data-layer="chargers" aria-pressed="true" data-t="layers.chargers"></button>
+      <button class="chip" data-layer="sentry" aria-pressed="true" data-t="insights.sentry"></button>
     </div>
   </div>
 
   </div>
   <section class="panel side" id="side" data-aria-label="side.label">
     <div class="grip" id="grip" role="separator" aria-orientation="vertical" tabindex="0" data-aria-label="side.resize" data-title="side.resizeHint"></div>
+    <button class="sheet-handle" id="sheet-handle" data-aria-label="feed.expand"></button>
     <button class="now" id="now" data-aria-label="now.show">
       <span class="dot" id="now-dot"></span>
       <span class="now-text">
@@ -106,6 +124,7 @@
           <p class="mono self" id="self-line" hidden></p>
         </span>
         <button id="play-all" class="chip" data-t="common.play" hidden></button>
+        <span id="tab-actions"></span>
         <button id="expand" class="icon chev" data-aria-label="feed.expand" aria-expanded="false"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 10 L8 5 L13 10"/></svg></button>
       </div>
       <div class="list" id="list"></div>

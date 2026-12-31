@@ -65,7 +65,19 @@ jobs:
     needs: [prepare, images]
     runs-on: ubuntu-latest
     steps:
-      - run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --generate-notes
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.prepare.outputs.tag }}
+      - uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --latest
+        env:
+          OUTPUT: notes.md
+      # A release with only docs or chore commits has no listed changes.
+      - run: test -s notes.md || echo "Maintenance release." > notes.md
+      - run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}

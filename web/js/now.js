@@ -16,7 +16,7 @@ export async function refreshNow() {
   let now;
   try { now = await getJSON("api/now"); } catch (err) { return; }
   if (state.tab === "plan" && !$("feed-view").hidden) getJSON("api/plan").then((p) => {
-    if (JSON.stringify(p) !== JSON.stringify(state.plan) && state.tab === "plan") { state.plan = p; drawPlan(); }
+    if (!state.saving && JSON.stringify(p) !== JSON.stringify(state.plan) && state.tab === "plan") { state.plan = p; drawPlan(); }
   }).catch(() => {});
   // The server names the car's own shortcuts in English.
   if (now.suggest) now.name = now.suggest === "Work" ? t("place.work") : t("place.favorite");
@@ -57,7 +57,7 @@ export async function refreshNow() {
   placeCar();
   if (first) showNow(0);
   // A moving car adds to today's drive, so the feed is refreshed with it.
-  if (moved && !first && now.driving && (state.range === "recent" || +state.anchor === +startOfDay(new Date()))) load(true);
+  if (moved && !first && now.driving && (state.range === "recent" || +state.anchor === +startOfDay(new Date()))) load(true, true);
 }
 
 // More than one car: a chooser beside the name. A change starts the page

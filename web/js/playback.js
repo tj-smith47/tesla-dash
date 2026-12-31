@@ -54,7 +54,9 @@ function openPlayer(drives) {
   const only = drives.length === 1 ? drives[0] : null;
   showDriveStats(only);
   showGraphs(only);
-  $("ticks").replaceChildren(...drives.map((d) => {
+  // More marks than this run together into one bar, and every frame of the
+  // playback goes over all of them.
+  $("ticks").replaceChildren(...(drives.length > 200 ? [] : drives).map((d) => {
     const s = el(`<span></span>`);
     s.style.left = (state.total ? (d.endAt / state.total) * 100 : 0) + "%";
     return s;

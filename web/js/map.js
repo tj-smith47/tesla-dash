@@ -1,5 +1,5 @@
-import { $, BASE, NEAR_METERS, SHARED, page, phone, reducedMotion, state } from "./core.js";
-import { apart, title } from "./drives.js";
+import { $, BASE, SHARED, page, phone, reducedMotion, state } from "./core.js";
+import { near, title } from "./drives.js";
 import { lang, t } from "./lang.js";
 import { T, flavor } from "./theme.js";
 import { el } from "./ui.js";
@@ -74,8 +74,11 @@ export function viewBox() {
   const b = map.getBounds();
   return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(4)).join(",");
 }
-export function flyTo(spot, zoom, options) {
-  map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(map.getZoom(), zoom), duration: reducedMotion ? 0 : 900, ...options });
+// Puts a spot in the middle of what the panels leave free of the map. The map
+// would keep a padding for every later move and add it to that move's own.
+export function flyTo(spot, zoom) {
+  const { top, bottom, left, right } = padding();
+  map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(map.getZoom(), zoom), duration: reducedMotion ? 0 : 900, offset: [(left - right) / 2, (top - bottom) / 2] });
 }
 
 export function padding() {
@@ -88,7 +91,9 @@ export function padding() {
   // shows; its place is kept all the same.
   else if (!SHARED && $("vitals").hidden) low.push(innerHeight - 64);
   const bottom = innerHeight - Math.min(innerHeight, ...low);
-  if (phone.matches) return { top: header.bottom + 30, bottom: bottom + 30, left: 40, right: 40 };
+  // A tall sheet can leave no map at all, and a view framed into nothing
+  // has no center; some room is always kept.
+  if (phone.matches) return { top: header.bottom + 30, bottom: Math.max(0, Math.min(bottom + 30, innerHeight - header.bottom - 150)), left: 40, right: 40 };
   return { top: header.bottom + 50, bottom: bottom + 50, left: side.right + 50, right: 60 };
 }
 
@@ -144,18 +149,18 @@ export function drawRoutes(drives) {
   pins = [];
   for (const d of drives) for (const e of [d.from, d.to]) {
     // One marker per spot, however many drives start or end there.
-    if (seen.some((o) => apart(o, e) <= NEAR_METERS)) continue;
+    if (seen.some((o) => near(o, e))) continue;
     seen.push(e);
     pins.push(pinButton("pin", title(e), e, () => page.openPlace(e)));
   }
 }
 // The planned trip: the road to each stop still ahead and a numbered pin on
-// each stop. Called with nothing, it clears them.
+// each stop, n. Called with nothing, it clears them.
 let planPins = [];
 export function drawTrip(stops = [], lines = []) {
   map.getSource("plan")?.setData(collection(lines.map((l) => line(l.map(([lat, lon]) => [lon, lat])))));
   for (const pin of planPins) pin.remove();
-  planPins = stops.map((s, i) => new maplibregl.Marker({ element: el(`<span class="plan-pin">${i + 1}</span>`) }).setLngLat([s.lon, s.lat]).addTo(map));
+  planPins = stops.map((s) => new maplibregl.Marker({ element: el(`<span class="plan-pin">${s.n}</span>`) }).setLngLat([s.lon, s.lat]).addTo(map));
   if (!stops.length) return;
   const box = new maplibregl.LngLatBounds();
   for (const s of stops) box.extend([s.lon, s.lat]);

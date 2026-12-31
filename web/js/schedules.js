@@ -1,7 +1,7 @@
 import { getJSON, reason, state } from "./core.js";
 import { command } from "./command.js";
 import { t } from "./lang.js";
-import { chip, chipRow, el, empty, inputRow, more, rowButton, say, segments, statusLine, switchRow } from "./ui.js";
+import { chip, chipRow, closeSheet, el, empty, inputRow, more, openSheet, rowButton, say, segments, statusLine, switchRow } from "./ui.js";
 import { dayLetter, dayName, dots, time } from "./units.js";
 
 // Both kinds of schedule, as last read from the car. They come in one read,
@@ -30,7 +30,7 @@ export function schedules(kind, title) {
   const status = statusLine(), list = el(`<div></div>`);
   const times = kind === "charge" ? [["start", t("schedule.start")], ["end", t("schedule.end")]] : [["ready", t("schedule.readyAt")]];
 
-  const send = (s, done) => command(status, { action: kind + "_schedule", id: s.id, on: s.on, once: s.once, days: s.days, lat: s.lat, lon: s.lon, start: s.start, end: s.end, minutes: s.ready }, done);
+  const send = (s, done, to = status) => command(to, { action: kind + "_schedule", id: s.id, on: s.on, once: s.once, days: s.days, lat: s.lat, lon: s.lon, start: s.start, end: s.end, minutes: s.ready }, done);
   const load = async (done = "") => {
     say(status, t("plan.asking"));
     try {
@@ -43,11 +43,16 @@ export function schedules(kind, title) {
   const line = (s) => {
     const name = timesText(s);
     const node = switchRow(name, s.on, async (on) => { if (await send({ ...s, on }, t("common.saved"))) return s.on = on; });
-    node.firstChild.replaceWith(rowButton(() => node.replaceWith(editor(s)), name, dots(daysText(s.days), s.once && t("schedule.once"), s.place)));
+    node.firstChild.replaceWith(rowButton(() => edit(s), name, dots(daysText(s.days), s.once && t("schedule.once"), s.place)));
     return node;
   };
 
-  const editor = (s) => {
+  // A schedule is added and changed in the dialog, which reports there.
+  const edit = (s) => {
+    const note = statusLine();
+    openSheet(s.id ? timesText(s) : t("schedule.add"), editor(s, note), note);
+  };
+  const editor = (s, note) => {
     const next = { ...s, days: [...s.days] };
     const days = segments(DAYS.map((d, i) => [d, dayLetter(day(i))]), null, (d) => {
       next.days = next.days.includes(d) ? next.days.filter((x) => x !== d) : [...next.days, d];
@@ -64,26 +69,29 @@ export function schedules(kind, title) {
       });
     });
     const save = async () => {
-      if (!next.days.length || times.every(([key]) => next[key] == null)) return say(status, t("schedule.incomplete"), true);
-      if (!next.lat && !next.lon) return say(status, t("now.noPosition"), true);
+      if (!next.days.length || times.every(([key]) => next[key] == null)) return say(note, t("schedule.incomplete"), true);
+      if (!next.lat && !next.lon) return say(note, t("now.noPosition"), true);
+      if (!(await send(next, t("common.saved"), note))) return;
+      closeSheet();
       // The car numbers a new schedule itself, so the list is read again.
-      if (await send(next, t("common.saved"))) load(t("common.saved"));
+      load(t("common.saved"));
     };
     const remove = async () => {
-      if (!(await command(status, { action: kind + "_schedule_remove", id: s.id }, t("label.removed")))) return;
+      if (!(await command(note, { action: kind + "_schedule_remove", id: s.id }, t("label.removed")))) return;
+      closeSheet();
+      say(status, t("label.removed"));
       read[kind] = read[kind].filter((x) => x !== s);
       draw();
     };
     return el(`<div class="schedule-edit"></div>`, days, ...inputs,
       switchRow(t("schedule.once"), next.once, async (on) => next.once = on),
       ...(s.id ? [] : [empty(t("schedule.here"))]),
-      chipRow([chip(t("common.save"), save, "primary"), chip(t("common.cancel"), draw), ...(s.id ? [chip(t("common.delete"), remove)] : [])]));
+      chipRow([chip(t("common.save"), save, "primary"), chip(t("common.cancel"), closeSheet), ...(s.id ? [chip(t("common.delete"), remove)] : [])]));
   };
 
   const add = () => {
-    draw();
     const { lat, lon } = state.now || {};
-    list.append(editor({ on: true, once: false, days: [...DAYS], lat, lon }));
+    edit({ on: true, once: false, days: [...DAYS], lat, lon });
   };
   const draw = () => {
     const rows = read ? read[kind].map(line) : [];

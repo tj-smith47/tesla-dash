@@ -2,36 +2,70 @@ import { t } from "./lang.js";
 import { el } from "./ui.js";
 
 // A theme is ten colors. The page, the map and the lines drawn on it all
-// take theirs from these, so adding a preset is adding one entry here.
+// take theirs from these.
 //   bg     behind everything, and the map's land
 //   panel  boxes over the map          row   raised rows inside a box
 //   line   borders                     text, dim   words and quieter words
 //   accent buttons, routes, focus      live  the car's own and live things
 //   ink    words on an accent button   warn  cautions
-export const THEMES = {
-  midnight: { name: t("theme.midnight"), bg: "#070d18", panel: "#0b1422", row: "#12233a", line: "#1d3350", text: "#e6f0fb", dim: "#8fa6c2", accent: "#4da3ff", live: "#5ff2e0", ink: "#041020", warn: "#ffb454" },
-  graphite: { name: t("theme.graphite"), bg: "#0e0f11", panel: "#16181b", row: "#202327", line: "#30343a", text: "#eceef1", dim: "#9aa1ab", accent: "#d7dce3", live: "#7fe0c3", ink: "#0e0f11", warn: "#ffb454" },
-  ember: { name: t("theme.ember"), bg: "#120b09", panel: "#1b110e", row: "#2a1a15", line: "#43291f", text: "#f7ebe4", dim: "#bd9d8d", accent: "#ff7a45", live: "#ffd166", ink: "#1a0a04", warn: "#ffd166" },
-  forest: { name: t("theme.forest"), bg: "#08120d", panel: "#0d1a13", row: "#15291e", line: "#22412f", text: "#e6f5ec", dim: "#8fb39f", accent: "#4fd18b", live: "#b6f09c", ink: "#04140b", warn: "#ffb454" },
-  daylight: { name: t("theme.daylight"), light: true, bg: "#eef2f6", panel: "#ffffff", row: "#f1f5f9", line: "#cfd8e3", text: "#0f1b2a", dim: "#536579", accent: "#1f6feb", live: "#0a9e8a", ink: "#ffffff", warn: "#a15c00" },
+//
+// The presets are Tesla's paints since 2021, so adding one is adding a line
+// here: its name and the paint, as near as a screen shows it. live is given
+// where the usual teal would sit too close to the accent.
+const PAINTS = {
+  "deep-blue": ["Deep Blue Metallic", "#1f55b0"],
+  "marine-blue": ["Marine Blue", "#2f6f9f"],
+  "glacier-blue": ["Glacier Blue", "#9db9cf"],
+  "ultra-red": ["Ultra Red", "#d51f30", "#ffd166"],
+  "red-multi-coat": ["Red Multi-Coat", "#a81d2c", "#ffd166"],
+  "midnight-cherry-red": ["Midnight Cherry Red", "#6b1a2d", "#ffd166"],
+  "solid-black": ["Solid Black", "#08090a"],
+  "diamond-black": ["Diamond Black", "#1a1c22"],
+  "midnight-silver": ["Midnight Silver Metallic", "#434a54"],
+  "stealth-grey": ["Stealth Grey", "#5b5e62"],
+  quicksilver: ["Quicksilver", "#a9afb6"],
+  "lunar-silver": ["Lunar Silver", "#bcbfc2"],
+  "stainless-steel": ["Stainless Steel", "#8c8f91"],
 };
 const luminance = (hex) => [0, 1, 2].reduce((s, i) => s + parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) * [0.2126, 0.7152, 0.0722][i], 0) / 255;
-export function customTheme(colors) { return { ...colors, name: t("theme.custom"), light: luminance(colors.bg) > 0.5 }; }
-// The owner's own colors, kept on the device so the first paint has them.
-try {
-  const c = JSON.parse(localStorage.getItem("theme.custom") || "null");
-  if (c && /^#[0-9a-f]{6}$/.test(c.bg || "")) THEMES.custom = customTheme({ ...THEMES.midnight, ...c });
-} catch (err) { /* A damaged entry leaves the presets. */ }
-// The device's own choice, else the site's default (THEME), else Midnight.
-// THEME_ACCENT recolors the accent of whichever preset is in use.
-export const themeName = [localStorage.getItem("theme"), localStorage.getItem("theme.default")].find((n) => THEMES[n]) || "midnight";
-export const T = { ...THEMES[themeName] };
-if (/^#[0-9a-f]{6}$/i.test(localStorage.getItem("theme.accent") || "")) T.accent = localStorage.getItem("theme.accent");
 // A color part of the way from one to another.
 export function mix(from, to, part) {
   const ch = (hex, i) => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
   return "#" + [0, 1, 2].map((i) => Math.round(ch(from, i) + (ch(to, i) - ch(from, i)) * part).toString(16).padStart(2, "0")).join("");
 }
+// A dark page tinted with the paint. The accent is the paint, lightened
+// until it reads on that page: a grey paint needs more of it than a red one.
+function fromPaint([name, paint, live = "#5ff2e0"]) {
+  const ch = [1, 3, 5].map((i) => parseInt(paint.slice(i, i + 2), 16)), vivid = (Math.max(...ch) - Math.min(...ch)) / (Math.max(...ch) || 1) > 0.35;
+  let accent = paint;
+  while (luminance(accent) < (vivid ? 0.36 : 0.7)) accent = mix(accent, "#ffffff", 0.08);
+  // A strong color tints the page with half as much of itself as a grey.
+  const k = vivid ? 0.55 : 1;
+  return { name, bg: mix("#07090c", paint, 0.07 * k), panel: mix("#0c0f13", paint, 0.09 * k), row: mix("#141820", paint, 0.16 * k), line: mix("#20262f", paint, 0.26 * k), text: mix("#eef1f5", paint, 0.04), dim: mix("#9aa3b0", paint, 0.1), accent, live, ink: "#06090d", warn: "#ffb454" };
+}
+export const THEMES = {
+  ...Object.fromEntries(Object.entries(PAINTS).map(([key, paint]) => [key, fromPaint(paint)])),
+  // The one light theme: a white car is a bright page.
+  "pearl-white": { name: "Pearl White Multi-Coat", light: true, bg: "#eef2f6", panel: "#ffffff", row: "#f1f5f9", line: "#cfd8e3", text: "#0f1b2a", dim: "#536579", accent: "#1f6feb", live: "#0a9e8a", ink: "#ffffff", warn: "#a15c00" },
+};
+export function customTheme(colors) { return { ...colors, name: t("theme.custom"), light: luminance(colors.bg) > 0.5 }; }
+// The owner's own colors, kept on the device so the first paint has them.
+try {
+  const c = JSON.parse(localStorage.getItem("theme.custom") || "null");
+  if (c && /^#[0-9a-f]{6}$/.test(c.bg || "")) THEMES.custom = customTheme({ ...THEMES["deep-blue"], ...c });
+} catch (err) { /* A damaged entry leaves the presets. */ }
+// The device's own choice, else the site's default (THEME), else the paint
+// nearest the car's own, else Deep Blue Metallic. THEME_ACCENT recolors the
+// accent of whichever preset is in use.
+const WAS = { midnight: "deep-blue", graphite: "stealth-grey", ember: "ultra-red", forest: "deep-blue", daylight: "pearl-white" };
+function nearest(color) {
+  if (!/^#[0-9a-f]{6}$/i.test(color || "")) return "";
+  const far = (hex) => [1, 3, 5].reduce((s, i) => s + (parseInt(hex.slice(i, i + 2), 16) - parseInt(color.slice(i, i + 2), 16)) ** 2, 0);
+  return luminance(color) > 0.85 ? "pearl-white" : Object.keys(PAINTS).reduce((best, key) => (far(PAINTS[key][1]) < far(PAINTS[best][1]) ? key : best));
+}
+export const themeName = [localStorage.getItem("theme"), localStorage.getItem("theme.default")].map((n) => WAS[n] || n).find((n) => THEMES[n]) || nearest(localStorage.getItem("car.color")) || "deep-blue";
+export const T = { ...THEMES[themeName] };
+if (/^#[0-9a-f]{6}$/i.test(localStorage.getItem("theme.accent") || "")) T.accent = localStorage.getItem("theme.accent");
 // paint puts a theme's colors on the page. The map keeps the colors it was
 // drawn with until the page loads again.
 export function paint(T) {
@@ -80,6 +114,8 @@ export function swatches(checked, onPick) {
     b.setAttribute("aria-checked", key === checked);
     b.style.background = `linear-gradient(135deg, ${theme.bg} 50%, ${theme.accent} 50%)`;
     b.addEventListener("click", () => onPick(key, theme));
+    // The row scrolls; the one in use should not start out of sight.
+    if (key === checked) requestAnimationFrame(() => b.scrollIntoView({ block: "nearest", inline: "center" }));
     return b;
   });
 }
@@ -91,5 +127,6 @@ export function siteTheme(name, accent) {
   if (was[0] === (name || "") && was[1] === (accent || "")) return;
   localStorage.setItem("theme.default", name || "");
   localStorage.setItem("theme.accent", accent || "");
-  if (was[1] !== (accent || "") || (!localStorage.getItem("theme") && THEMES[name || "midnight"] && (name || "midnight") !== themeName)) location.reload();
+  const want = WAS[name] || name;
+  if (was[1] !== (accent || "") || (!localStorage.getItem("theme") && THEMES[want] && want !== themeName)) location.reload();
 }

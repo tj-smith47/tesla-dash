@@ -1,7 +1,7 @@
 import { $, call, getJSON, json, SHARED, state } from "./core.js";
 import { LANGUAGES, t } from "./lang.js";
 import { T, THEMES, customTheme, paint, swatches, themeName } from "./theme.js";
-import { chip, chipRow, el, empty, heading, inputRow, more, pick, rowButton, selectRow, statusLine, switchRow } from "./ui.js";
+import { chip, chipRow, el, empty, heading, inputRow, more, pick, openSheet, row, rowButton, selectRow, stat, stats, statusLine, switchRow } from "./ui.js";
 import { dayTime } from "./units.js";
 
 const put = (url, v) => getJSON(url, json("PUT", v));
@@ -175,10 +175,24 @@ function backup(wizard) {
     empty(t("backup.note")));
 }
 
+// What Tesla will bill for this month so far. Tesla prices in US dollars
+// whatever currency the site shows.
+function usage(u) {
+  const KINDS = { signals: t("usage.signals"), commands: t("usage.commands"), data: t("usage.data"), wakes: t("usage.wakes") };
+  const usd = (v) => "$" + v.toFixed(2);
+  // The first month is projected from the day counting began.
+  const begun = new Date(u.lines[0].since), start = new Date(u.month + "-01T00:00:00Z"), end = new Date(start);
+  end.setUTCMonth(end.getUTCMonth() + 1);
+  const share = Math.max((Date.now() - begun) / (end - begun), 0.01);
+  const cells = u.lines.map((l) => stat(KINDS[l.kind], usd(l.cost), l.count.toLocaleString()));
+  cells.unshift(stat(t("usage.sofar"), t("usage.of", { cost: usd(u.total), free: usd(u.discount) }), t("usage.projected", { cost: usd(u.total / share) }), true));
+  return [stats(...cells), empty(t(u.requests ? "usage.note" : "usage.signalsOnly"))];
+}
+
 // The settings, and the same sections one at a time for a new installation.
 export async function openSettings(wizard) {
   const dlg = $("settings"), body = $("settings-body");
-  const [setup, switches] = await Promise.all([getJSON("api/setup").catch(() => ({})), getJSON("api/settings").catch(() => ({}))]);
+  const [setup, switches, used] = await Promise.all([getJSON("api/setup").catch(() => ({})), getJSON("api/settings").catch(() => ({})), wizard || SHARED ? null : getJSON("api/usage").catch(() => null)]);
   dirty = false;
   const section = (title, nodes) => el(`<section></section>`, heading(title), ...nodes);
   const sections = [
@@ -188,6 +202,7 @@ export async function openSettings(wizard) {
     section(t("theme.title"), theme()),
     section(t("notify.title"), notifications(setup, switches)),
     !wizard && !SHARED && section(t("headsup.title"), headsUps(setup)),
+    used?.lines?.length && section(t("usage.title"), usage(used)),
     !SHARED && section(wizard ? t("backup.elsewhere") : t("backup.title"), [backup(wizard)]),
   ].filter(Boolean);
 
@@ -216,3 +231,15 @@ export async function openSettings(wizard) {
   dlg.showModal();
 }
 $("open-settings").addEventListener("click", () => openSettings(false));
+
+// The Tesla account the site is signed in with, behind its picture in the
+// corner. A login that may not read the profile leaves the button out.
+if (!SHARED) getJSON("api/profile").then((p) => {
+  const face = () => (p.picture ? Object.assign(el(`<img alt="">`), { src: "api/profile/picture" }) : el(`<span aria-hidden="true"></span>`, (p.name || "?")[0].toUpperCase()));
+  const open = $("open-profile");
+  open.replaceChildren(face());
+  open.hidden = false;
+  open.addEventListener("click", () => openSheet(t("profile.title"),
+    el(`<div class="profile"></div>`, face(), el(`<span></span>`, el(`<b></b>`, p.name), el(`<span class="dim"></span>`, p.email))),
+    heading(t("profile.cars")), ...(state.now?.cars || []).map((c) => row(c.name || c.model, c.name ? c.model : ""))));
+}).catch(() => {});

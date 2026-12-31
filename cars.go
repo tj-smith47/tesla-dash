@@ -5,18 +5,19 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// perCarTables hold a row per car: its readings, its trip plan and its
-// share links. Everything else (places, settings, saved plans) is shared.
-var perCarTables = []string{"readings", "plan_stops", "shares"}
+// perCarTables hold a row per car: its readings, what is worked out from
+// them (see summaries.go), its trip plan and its share links. Everything else (places, settings, saved plans) is shared.
+var perCarTables = []string{"readings", "plan_stops", "shares", "summarized", "drive_summaries", "health_days"}
 
 var (
-	perCar   = regexp.MustCompile(`\b(FROM|INTO|UPDATE|JOIN) (readings|plan_stops|shares)\b`)
+	perCar   = regexp.MustCompile(`\b(FROM|INTO|UPDATE|JOIN) (` + strings.Join(perCarTables, "|") + `)\b`)
 	validVIN = regexp.MustCompile(`^[A-Za-z0-9]{1,17}$`)
 )
 

@@ -9,12 +9,28 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // sample is one numeric reading.
 type sample struct {
 	T time.Time
 	V float64
+}
+
+// latest reads the newest reading of each field, looked up field by field
+// in the index: the time it takes does not grow with the history. nulls
+// says whether a null, which the car sends for "not known", counts.
+func (a *api) latest(ctx context.Context, nulls bool, fields ...string) ([]reading, error) {
+	rows, err := a.db.Query(ctx, `SELECT l.ts, f, l.value FROM unnest($1::text[]) f CROSS JOIN LATERAL
+		(SELECT ts, value FROM readings WHERE field = f AND ($2 OR jsonb_typeof(value) <> 'null') ORDER BY ts DESC LIMIT 1) l`, fields, nulls)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (rd reading, err error) {
+		return rd, row.Scan(&rd.TS, &rd.Field, &rd.Value)
+	})
 }
 
 // series loads the numeric readings of fields between from and to, oldest
@@ -25,8 +41,8 @@ func (a *api) series(ctx context.Context, from, to time.Time, fields ...string) 
 		SELECT ts, field, value FROM readings
 		WHERE ts >= $1 AND ts < $2 AND field = ANY($3) AND jsonb_typeof(value) = 'number'
 		UNION ALL
-		(SELECT DISTINCT ON (field) ts, field, value FROM readings
-		 WHERE ts < $1 AND field = ANY($3) AND jsonb_typeof(value) = 'number' ORDER BY field, ts DESC)
+		(SELECT l.ts, f, l.value FROM unnest($3::text[]) f CROSS JOIN LATERAL
+		 (SELECT ts, value FROM readings WHERE field = f AND ts < $1 AND jsonb_typeof(value) = 'number' ORDER BY ts DESC LIMIT 1) l)
 		ORDER BY ts`, from, to, fields)
 	if err != nil {
 		return nil, err
@@ -58,8 +74,9 @@ func valueAt(s []sample, t time.Time) *float64 {
 // peak is the largest reading between from and to.
 func peak(s []sample, from, to time.Time) *float64 {
 	var out *float64
-	for i := range s {
-		if !s[i].T.Before(from) && !s[i].T.After(to) && (out == nil || s[i].V > *out) {
+	first := sort.Search(len(s), func(i int) bool { return !s[i].T.Before(from) })
+	for i := first; i < len(s) && !s[i].T.After(to); i++ {
+		if out == nil || s[i].V > *out {
 			out = &s[i].V
 		}
 	}
@@ -217,7 +234,7 @@ type Car struct {
 	DrainPerDay *float64 `json:"drainPerDay"`
 }
 
-var carFields = []string{"TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel", "SentryMode", "ChargeCurrentRequest", "ChargeCurrentRequestMax", "SoftwareUpdateVersion", "SoftwareUpdateDownloadPercentComplete", "SoftwareUpdateInstallationPercentComplete", "SoftwareUpdateScheduledStartTime", "SoftwareUpdateExpectedDurationMinutes", "VehicleName",
+var carFields = []string{"ChargePortDoorOpen", "TpmsRecommendedFront", "TpmsRecommendedRear", "BatteryLevel", "RatedRange", "Odometer", "ChargeLimitSoc", "TpmsPressureFl", "TpmsPressureFr", "TpmsPressureRl", "TpmsPressureRr", "Version", "InsideTemp", "OutsideTemp", "DetailedChargeState", "TimeToFullCharge", "Locked", "VehicleSpeed", "ACChargingPower", "DCChargingPower", "HvacPower", "HvacLeftTemperatureRequest", "SeatHeaterLeft", "SeatHeaterRight", "SeatHeaterRearLeft", "SeatHeaterRearCenter", "SeatHeaterRearRight", "ClimateSeatCoolingFrontLeft", "ClimateSeatCoolingFrontRight", "DefrostMode", "ClimateKeeperMode", "CabinOverheatProtectionMode", "HvacSteeringWheelHeatLevel", "SentryMode", "ChargeCurrentRequest", "ChargeCurrentRequestMax", "SoftwareUpdateVersion", "SoftwareUpdateDownloadPercentComplete", "SoftwareUpdateInstallationPercentComplete", "SoftwareUpdateScheduledStartTime", "SoftwareUpdateExpectedDurationMinutes", "VehicleName",
 	"DoorState", "FdWindow", "FpWindow", "RdWindow", "RpWindow", "DriverSeatBelt", "PassengerSeatBelt", "DriverSeatOccupied",
 	"ChargeAmps", "ChargerVoltage", "LifetimeEnergyUsed", "ModuleTempMax", "ModuleTempMin", "DiStatorTempR", "BatteryHeaterOn",
 	"MediaNowPlayingTitle", "MediaNowPlayingArtist", "MediaPlaybackStatus", "MediaAudioVolume",
@@ -228,32 +245,23 @@ func (a *api) handleCar(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	a.tires(ctx)
 	car := Car{Readings: map[string]json.RawMessage{}}
-	rows, err := a.db.Query(ctx, `SELECT DISTINCT ON (field) field, ts, value FROM readings WHERE field = ANY($1) AND jsonb_typeof(value) <> 'null' ORDER BY field, ts DESC`, carFields)
+	last, err := a.latest(ctx, false, carFields...)
 	if err != nil {
 		http.Error(w, "could not load the car's readings", http.StatusInternalServerError)
 		return
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			field string
-			ts    time.Time
-			raw   []byte
-		)
-		if rows.Scan(&field, &ts, &raw) != nil {
-			continue
+	for _, rd := range last {
+		if rd.Field == "DoorState" {
+			rd.Value, _ = json.Marshal(doors(rd.Value))
 		}
-		if field == "DoorState" {
-			raw, _ = json.Marshal(doors(raw))
-		}
-		car.Readings[field] = raw
-		if car.At == nil || ts.After(*car.At) {
-			car.At = &ts
+		car.Readings[rd.Field] = rd.Value
+		if car.At == nil || rd.TS.After(*car.At) {
+			car.At = &rd.TS
 		}
 	}
 	now := time.Now()
 	week := now.AddDate(0, 0, -7)
-	drives, err1 := a.drives(ctx, week, now)
+	drives, err1 := a.cut(ctx, week, now)
 	sessions, err2 := a.charges(ctx, week, now)
 	battery, err3 := a.series(ctx, week, now, "BatteryLevel")
 	if err1 == nil && err2 == nil && err3 == nil {

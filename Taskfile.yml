@@ -20,6 +20,12 @@ tasks:
       - go vet ./...
       - go test ./...
       - for f in web/js/*.js; do node --check --input-type=module < "$f" || exit 1; done
+  test-db:
+    desc: Run the tests, with the ones that need Postgres, on a throwaway one
+    cmds:
+      - defer: docker compose -f deploy/compose/test.yaml down --volumes
+      - docker compose -f deploy/compose/test.yaml up --detach --wait
+      - TEST_DATABASE_URL="postgres://postgres:test@$(docker compose -f deploy/compose/test.yaml port postgres 5432)/postgres" go test ./...
   lint:
     desc: Run the linters
     cmds:

@@ -6,6 +6,8 @@ The site and recorder (`tesla-dash`):
 |---|---|---|
 | `VIN` | yes | The car's VIN, which names its MQTT topics. Several cars: VINs separated by commas, the first being the one shown by default |
 | `DATABASE_URL` | yes | Postgres connection string |
+| `LISTEN` | no | The address to serve on. Default `:8080` |
+| `DEMO` | no | `1` shows a made-up car, without `VIN`, a broker or a sender. See [Installing](install.md#try-it-without-a-car) |
 | `MQTT_URL`, `MQTT_USER`, `MQTT_PASSWORD` | yes | The broker fleet-telemetry publishes to |
 | `TILES_DIR` | yes | Where downloaded map tiles are kept |
 | `TILES_SOURCE` | no | Where tiles are downloaded from. Default: Protomaps daily builds |
@@ -22,7 +24,8 @@ The site and recorder (`tesla-dash`):
 | `PLUG_REMINDER_HOUR` | no | The hour, 0 to 23, after which a car at home and unplugged triggers a notification. Default `21` |
 | `TZ` | no | The time zone for that hour and for daily figures |
 | `CAR_MODEL`, `CAR_COLOR` | no | Override the model label and the `#rrggbb` the car is drawn in. Default: read from the car |
-| `THEME` | no | The default theme: `midnight`, `graphite`, `ember`, `forest` or `daylight`. Each device can pick its own in Settings |
+| `CAR_YEAR` | no | How the model year, read from the VIN, is shown before the model: `short` for '26 (the default), `full` for 2026, `off` for none. Not added to a model given in `CAR_MODEL` |
+| `THEME` | no | The default theme, a Tesla paint: `deep-blue`, `marine-blue`, `glacier-blue`, `ultra-red`, `red-multi-coat`, `midnight-cherry-red`, `solid-black`, `diamond-black`, `midnight-silver`, `stealth-grey`, `quicksilver`, `lunar-silver`, `stainless-steel` or `pearl-white`. Unset, it is the paint nearest the car's own. Each device can pick its own in Settings |
 | `THEME_ACCENT` | no | A `#rrggbb` that replaces the theme's accent color |
 
 The sender (`tesla-dash sender`):
@@ -32,7 +35,8 @@ The sender (`tesla-dash sender`):
 | `VIN` | yes | The same VIN, or list of VINs, as the site |
 | `TESLA_CLIENT_ID` | yes | Your Fleet API app's client id |
 | `TESLA_REFRESH_TOKEN` | yes | From one sign-in. Renewed and kept in `STATE_DIR` from then on |
-| `STATE_DIR` | yes | A directory that survives restarts |
+| `STATE_DIR` | yes | A directory that survives restarts. Holds the renewed login and the request counts |
+| `LISTEN` | no | The address to serve on. Default `:8081` |
 | `TESLA_API` | no | Fleet API address for your region. Default: North America |
 | `TESLA_TOKEN_URL` | no | Default: Tesla's token endpoint |
 | `COMMAND_API`, `COMMAND_CA` | no | Tesla's vehicle-command proxy and its certificate. Without them only navigation can be sent |
@@ -59,5 +63,27 @@ Each control is shown only when the Tesla login in use is allowed to do it:
 | `vehicle_cmds` with the command proxy | Climate and its schedules, seats, defrost, Sentry, locks, trunks, windows, media, car name, valet, guest and PIN modes, speed limit, HomeLink, remote start, software updates |
 | `vehicle_charging_cmds` or `vehicle_cmds`, with the command proxy | Charge limit, current, schedules, start and stop |
 | none, or no sender | A read-only site |
+
+## Tesla usage
+
+Tesla bills Fleet API use per request and per streamed signal. `GET /api/usage`
+estimates the current month, in UTC, for the whole account:
+
+| Line | Counted | Per US dollar |
+|---|---|---|
+| `signals` | Readings stored from MQTT, for all cars | 150,000 |
+| `commands` | Commands the sender made, including through the command proxy | 1,000 |
+| `data` | Every other request the sender made | 500 |
+| `wakes` | Requests to wake a car | 50 |
+
+Tesla takes 10 dollars off each month. A request is counted when Tesla bills its answer:
+any status below 500 except 301, 302, 401, 403, 404 and 429. The 408 a sleeping car
+gives is billed. The sender keeps its counts for this month and the last in `STATE_DIR`
+and serves them at `GET /usage`. Without a sender only the signals are listed.
+
+This is an estimate. It leaves out other apps on the same Tesla account, signals that
+never reached tesla-dash, and anything from before `since`, when counting began. The bill
+in your Tesla developer account is the one that counts. Prices are Tesla's and may
+change: see [Billing and limits](https://developer.tesla.com/docs/fleet-api/billing-and-limits).
 
 [Back to the README](../README.md)

@@ -30,7 +30,7 @@ add one or correct an existing one. `task test` reports missing keys.
 1. Fork the repository.
 2. Create a branch: `git checkout -b feat/my-feature`.
 3. Make your changes following the standards below.
-4. Run `task test` and `task lint`.
+4. Run `task test`, `task test-db` and `task lint`.
 5. Commit with [conventional commit](https://www.conventionalcommits.org/) messages.
 6. Push and open a PR against `master`.
 
@@ -41,6 +41,7 @@ page's syntax check, and `golangci-lint`.
 
 ```bash
 task test    # go vet, go test, and a syntax check of the page's modules
+task test-db # the tests that need Postgres too, on a throwaway one (needs Docker)
 task lint    # golangci-lint
 task build
 ```
@@ -68,6 +69,53 @@ mosquitto_pub -t telemetry/<VIN>/v/Location -m '{"latitude":47.6,"longitude":-12
 - **Comments:** explain why, not what.
 - **Tests:** logic with a branch, a parser, or a money or security path gets a test.
 
+## Page layout
+
+The page follows a few rules, so a new control lands where the others like it are.
+
+- A tab is made of parts under a heading, and a part holds its readings together
+  with the controls that change them: the cabin temperature sits with the climate
+  controls, the charge port with start and stop charging.
+- What belongs to the whole tab is a button across from the tab's title
+  (`tabAction` in `web/js/ui.js`): Recent alerts on Car, Save or load on Plan.
+- One value and a Set button stay in the tab. Anything with more than one field,
+  and anything that adds to or edits a list, opens in the shared dialog
+  (`openSheet`): a schedule, the time to leave, saved trips, PIN settings.
+- A list that is fetched from Tesla on demand is folded (`moreFrom`) and says
+  when it has nothing.
+- No new tabs.
+
+## Data growth
+
+The car sends a few thousand readings a day and nothing deletes them, so the `readings`
+table reaches millions of rows. The site runs in 256 MB of memory, so what a request
+reads must not depend on how long the car has been recorded.
+
+- **Every query on `readings` has a lower bound on `ts` or a `LIMIT`.** A test
+  (`growth_test.go`) reads all SQL in the code and fails on one that has neither. The
+  few exceptions are listed there with a reason.
+- **The newest value of a field comes from `latest`** in `stats.go`, which looks up one
+  row per field. `DISTINCT ON (field)` reads the whole history to find the same rows.
+- **Finished drives and days are stored.** `summaries.go` keeps each finished drive in
+  `drive_summaries` and each finished day's battery estimate in `health_days`. For a
+  range that can be long, call `summaries`; it returns drives without their tracks.
+  Names, addresses and labels are not stored. They are filled in for each request, so
+  changing one never makes a stored drive wrong.
+- **Raise `summaryFormat` when you change how drives or days are worked out**, or what
+  is stored of them. Every site then builds its rows again at its next start. A test
+  fails if the results change and the number does not.
+- **Long ranges are streamed.** Over 32 days, `/api/drives` and share links send thinned
+  tracks, one drive at a time. A GPX export has every point and is written a month at a
+  time (`monthly`). There is no limit on the range a person can choose.
+- **Lists on the page are drawn in parts** with `inParts` in `web/js/ui.js`, as the
+  reader scrolls.
+
+Readings that arrive late, and readings from a restored backup, make the site work out
+the drives after them again. It cannot notice readings that you delete or change by
+hand. After doing that, empty the stored rows with
+`TRUNCATE summarized, drive_summaries, health_days`. They are built again at the next
+request.
+
 ## Releases
 
 Every push to `master` is tagged and released by the `AutoTag` and `release`
@@ -79,3 +127,9 @@ workflows. The commit message picks the version:
 | `#minor` | `1.0.0` to `1.1.0` |
 | `#major` | `1.0.0` to `2.0.0` |
 | `#none` | no tag and no release |
+
+A push that changes only documentation or the workflows is not tagged. Release
+notes are built from the subjects of `feat`, `fix` and `perf` commits, so write
+each subject as a line a user of the site would read. A commit that carries several
+changes can list each on its own `feat:`, `fix:` or `perf:` line in the body; every
+such line becomes an entry.

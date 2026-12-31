@@ -1,5 +1,6 @@
 import { $, getJSON, reason, state, sum } from "./core.js";
 import { t } from "./lang.js";
+import { sentryExport, sentryRow } from "./overlays.js";
 import { openPlace } from "./place.js";
 import { T } from "./theme.js";
 import { chart, el, empty, heading, more, row, sparkline, stat, stats } from "./ui.js";
@@ -97,12 +98,14 @@ function week(states) {
 }
 
 function sentry(events) {
-  return list(t("insights.sentry"), events.map((e) => {
-    const line = row(e.kind === "alarm" ? t("insights.alarm") : t("insights.noticed"), dayLabel(e.at) + " " + time(e.at) + (e.place ? " · " + e.place : ""));
+  const out = list(t("insights.sentry"), events.map((e) => {
+    const line = sentryRow(e);
     if (!e.lat) return line;
     line.classList.add("link");
     line.tabIndex = 0;
     line.addEventListener("click", () => openPlace({ name: e.place || "", address: "", lat: e.lat, lon: e.lon, saved: false }));
     return line;
   }), t("insights.noSentry"));
+  if (events.length) out.push(sentryExport());
+  return out;
 }

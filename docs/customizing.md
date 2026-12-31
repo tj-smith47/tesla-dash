@@ -29,15 +29,19 @@ The files other than English were translated by machine. Corrections are welcome
 
 ## Themes and car drawings
 
-Five themes are included, and the map is recolored to match the one in use. Settings
-has a color editor that saves a sixth, your own, for every device. A theme is ten
-colors in the `THEMES` table in `web/js/theme.js`. To add one, add an entry there and
-its name to each file in `web/lang/`.
+The themes are Tesla's paint colors since 2021, and the map is recolored to match the
+one in use. A device that has not picked one starts on the paint nearest the car's own.
+Settings has a color editor that saves one more, your own, for every device.
+
+Each paint theme is one line in the `PAINTS` table in `web/js/theme.js`: its name and
+the paint as a `#rrggbb`. The ten colors of the theme are worked out from that.
 
 ```js
-ember: { name: t("theme.ember"), bg: "#120b09", panel: "#1b110e", row: "#2a1a15", line: "#43291f",
-         text: "#f7ebe4", dim: "#bd9d8d", accent: "#ff7a45", live: "#ffd166", ink: "#1a0a04", warn: "#ffd166" },
+"ultra-red": ["Ultra Red", "#d51f30", "#ffd166"],
 ```
+
+The optional third color is for live things, such as the car's marker, where the usual
+teal would sit too close to the paint.
 
 The car is drawn in its own shape for Model S, 3, X, Y and Cybertruck, chosen from the
 model the car reports, in the paint color it reports. The shapes are the `CARS` table in

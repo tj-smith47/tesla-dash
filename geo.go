@@ -219,9 +219,16 @@ func cell(lat, lon float64) (int, int) {
 	return int(math.Round(lat * 1e4)), int(math.Round(lon * 1e4))
 }
 
-// known loads every stored address.
-func (g *geocoder) known(ctx context.Context) (map[[2]int]string, error) {
-	rows, err := g.db.Query(ctx, `SELECT lat_e4, lon_e4, label FROM addresses`)
+// known loads the stored addresses of where drives start and end.
+func (g *geocoder) known(ctx context.Context, drives []Drive) (map[[2]int]string, error) {
+	var lats, lons []int
+	for _, d := range drives {
+		for _, end := range []End{d.From, d.To} {
+			a, b := cell(end.Lat, end.Lon)
+			lats, lons = append(lats, a), append(lons, b)
+		}
+	}
+	rows, err := g.db.Query(ctx, `SELECT lat_e4, lon_e4, label FROM addresses WHERE (lat_e4, lon_e4) IN (SELECT * FROM unnest($1::int[], $2::int[]))`, lats, lons)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +293,7 @@ func (g *geocoder) address(ctx context.Context, drives []Drive) {
 	if g == nil {
 		return
 	}
-	known, err := g.known(ctx)
+	known, err := g.known(ctx, drives)
 	if err != nil {
 		return
 	}

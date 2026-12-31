@@ -176,13 +176,13 @@ func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	drives, err := a.drives(r.Context(), from, to)
-	if err != nil {
-		http.Error(w, "database error", http.StatusInternalServerError)
+	if r.URL.Query().Get("format") == "gpx" {
+		a.writeGPX(w, r, from, to)
 		return
 	}
-	if r.URL.Query().Get("format") == "gpx" {
-		writeGPX(w, drives)
+	drives, err := a.summaries(r.Context(), from, to)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -194,11 +194,8 @@ func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 		if d.EnergyUsed != nil {
 			energy = fmt.Sprintf("%.1f", *d.EnergyUsed)
 		}
-		for _, p := range d.Track {
-			if int(p[3])&1 != 0 {
-				estimated = "yes"
-				break
-			}
+		if d.Estimated {
+			estimated = "yes"
 		}
 		_ = out.Write([]string{
 			d.Start.Format(time.RFC3339), d.End.Format(time.RFC3339),
@@ -210,21 +207,39 @@ func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 	out.Flush()
 }
 
-// writeGPX writes each drive as one GPX track.
-func writeGPX(w http.ResponseWriter, drives []Drive) {
-	w.Header().Set("Content-Type", "application/gpx+xml")
-	w.Header().Set("Content-Disposition", `attachment; filename="drives.gpx"`)
-	_, _ = fmt.Fprint(w, xml.Header, `<gpx version="1.1" creator="tesla-dash" xmlns="http://www.topografix.com/GPX/1/1">`+"\n")
-	for _, d := range drives {
-		var name strings.Builder
-		_ = xml.EscapeText(&name, []byte(d.From.Name+" to "+d.To.Name))
-		_, _ = fmt.Fprintf(w, "<trk><name>%s</name><trkseg>\n", name.String())
-		for _, p := range d.Track {
-			_, _ = fmt.Fprintf(w, `<trkpt lat="%.6f" lon="%.6f"><time>%s</time></trkpt>`+"\n", p[1], p[2], time.Unix(int64(p[0]), 0).UTC().Format(time.RFC3339))
+// writeGPX writes each drive between from and to as one GPX track, every
+// recorded point included.
+func (a *api) writeGPX(w http.ResponseWriter, r *http.Request, from, to time.Time) {
+	began := false
+	begin := func() {
+		if !began {
+			began = true
+			w.Header().Set("Content-Type", "application/gpx+xml")
+			w.Header().Set("Content-Disposition", `attachment; filename="drives.gpx"`)
+			_, _ = fmt.Fprint(w, xml.Header, `<gpx version="1.1" creator="tesla-dash" xmlns="http://www.topografix.com/GPX/1/1">`+"\n")
 		}
-		_, _ = fmt.Fprint(w, "</trkseg></trk>\n")
 	}
-	_, _ = fmt.Fprint(w, "</gpx>\n")
+	err := a.monthly(r.Context(), from, to, func(drives []Drive) error {
+		begin()
+		for _, d := range drives {
+			var name strings.Builder
+			_ = xml.EscapeText(&name, []byte(d.From.Name+" to "+d.To.Name))
+			_, _ = fmt.Fprintf(w, "<trk><name>%s</name><trkseg>\n", name.String())
+			for _, p := range d.Track {
+				_, _ = fmt.Fprintf(w, `<trkpt lat="%.6f" lon="%.6f"><time>%s</time></trkpt>`+"\n", p[1], p[2], time.Unix(int64(p[0]), 0).UTC().Format(time.RFC3339))
+			}
+			_, _ = fmt.Fprint(w, "</trkseg></trk>\n")
+		}
+		return nil
+	})
+	switch {
+	case err != nil && began:
+		cutShort("GPX export", err)
+	case err != nil:
+		http.Error(w, "database error", http.StatusInternalServerError)
+	default:
+		_, _ = fmt.Fprint(w, "</gpx>\n")
+	}
 }
 
 // settings are the owner's switches, each stored as "true" or "false".
@@ -332,6 +347,36 @@ func (a *api) askModel(ctx context.Context) {
 		slog.Error("store model", "err", err)
 	}
 	a.setModel(answer)
+}
+
+// modelYear reads the model year from the tenth character of a VIN, or
+// returns 0 when that character is not a year code.
+func modelYear(vin string) int {
+	if len(vin) != 17 {
+		return 0
+	}
+	if i := strings.IndexByte("ABCDEFGHJKLMNPRSTVWXY", vin[9]); i >= 0 {
+		return 2010 + i
+	}
+	return 0
+}
+
+// badge is the model as shown beside the car's name, led by its model year
+// in the form CAR_YEAR asks for: "short" for '26 (the default), "full" for
+// 2026, "off" for none. A model given in CAR_MODEL is shown as written.
+func (a *api) badge() string {
+	m := a.model.Load()
+	if m == nil {
+		return ""
+	}
+	year, form := modelYear(a.vin), os.Getenv("CAR_YEAR")
+	if year == 0 || form == "off" || (a.cars[0] == a && os.Getenv("CAR_MODEL") != "") {
+		return *m
+	}
+	if form == "full" {
+		return strconv.Itoa(year) + " " + *m
+	}
+	return fmt.Sprintf("'%02d %s", year%100, *m)
 }
 
 // setModel takes the sender's "model|color" answer. CAR_MODEL and CAR_COLOR

@@ -30,13 +30,17 @@ export const state = {
   places: [],     // the saved places
   car: null,      // the car's latest readings
   plan: [],       // the planned trip's stops, in order
+  saving: 0,      // changes to the plan on their way to the server
+  picking: false, // the next click on the map adds a stop there
   // Which overlays are drawn; the owner's choice is kept between visits.
   chargers: !SHARED && localStorage.getItem("layer.chargers") !== "off",
+  sentry: !SHARED && localStorage.getItem("layer.sentry") !== "off",
   vehicle: localStorage.getItem("layer.vehicle") !== "off",
   // Off until asked for: the map stays clean by default.
   businesses: !SHARED && localStorage.getItem("layer.businesses") === "on",
   playing: false,
   playSet: [],    // the drives the player runs over
+  reach: {},      // how far each long list has been drawn, by its name
   sel: null,      // the selected drive, when one is picked from the feed
   place: null,    // the place shown in the place view
   now: null,      // where the car is

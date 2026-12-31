@@ -71,29 +71,96 @@ func (g *geocoder) places(ctx context.Context, q string, near *[2]float64, view 
 		args = append(args, w)
 		where[i] = fmt.Sprintf("search ~ $%d", len(args))
 	}
-	rows, err := g.db.Query(ctx, `SELECT name, address, city, region, phone, website, category, lat, lon,
+	// Twice what is shown, so that folding records of one address together
+	// still leaves a full list.
+	rows, err := g.db.Query(ctx, `SELECT name, address, city, region, phone, website, category, lat, lon, confidence,
 			lon BETWEEN $3 AND $5 AND lat BETWEEN $4 AND $6 AS shown
 		FROM businesses WHERE `+strings.Join(where, " AND ")+`
-		ORDER BY shown DESC, (lat - $1) ^ 2 + ((lon - $2) * cos(radians($1))) ^ 2 LIMIT 12`, args...)
+		ORDER BY shown DESC, (lat - $1) ^ 2 + ((lon - $2) * cos(radians($1))) ^ 2 LIMIT 24`, args...)
 	if err != nil {
 		return nil, nil
 	}
 	defer rows.Close()
+	var found []business
 	for rows.Next() {
-		var h Hit
-		var address, city, region string
-		var shown bool
-		if rows.Scan(&h.Name, &address, &city, &region, &h.Phone, &h.Website, &h.Category, &h.Lat, &h.Lon, &shown) != nil {
-			return inView, beyond
+		var b business
+		var city, region string
+		if rows.Scan(&b.Name, &b.address, &city, &region, &b.Phone, &b.Website, &b.Category, &b.Lat, &b.Lon, &b.confidence, &b.shown) != nil {
+			break
 		}
-		h.Detail = joined(address, city, region)
-		if shown {
-			inView = append(inView, h)
+		b.Detail = joined(b.address, city, region)
+		found = append(found, b)
+	}
+	for i, b := range onePerAddress(found, typed) {
+		if i == 12 {
+			break
+		}
+		if b.shown {
+			inView = append(inView, b.Hit)
 		} else {
-			beyond = append(beyond, h)
+			beyond = append(beyond, b.Hit)
 		}
 	}
 	return inView, beyond
+}
+
+// business is a search hit with what choosing between records of one
+// address needs.
+type business struct {
+	Hit
+	address    string
+	confidence float32
+	shown      bool
+}
+
+// sameAddressMeters is how far apart two records with one street address
+// can be placed and still be one business. Overture's sources put the same
+// storefront as much as two kilometers apart.
+const sameAddressMeters = 3000
+
+// addressKey is a street address's house number and first street word,
+// which is as far as sources agree: "16918 Meridian Ave E" and
+// "16918 MERIDIAN E" are one address. Without a leading house number there
+// is no key.
+func addressKey(address string) string {
+	words := strings.Fields(norm(address))
+	if len(words) < 2 || !unicode.IsDigit([]rune(words[0])[0]) {
+		return ""
+	}
+	return words[0] + " " + words[1]
+}
+
+// onePerAddress folds records that share a street address into one, in the
+// place of the first. Overture lists a business once per source and lists
+// a counter inside a store as a business of its own. The record kept is the
+// one whose name is what was typed, then the one Overture is surest of.
+func onePerAddress(found []business, typed string) []business {
+	better := func(a, b business) bool {
+		if x, y := norm(a.Name) == typed, norm(b.Name) == typed; x != y {
+			return x
+		}
+		return a.confidence > b.confidence
+	}
+	var out []business
+next:
+	for _, b := range found {
+		if key := addressKey(b.address); key != "" {
+			for i, kept := range out {
+				if addressKey(kept.address) == key && meters(kept.Lat, kept.Lon, b.Lat, b.Lon) <= sameAddressMeters {
+					if better(b, kept) {
+						// Shown in the view if any record of it is.
+						b.shown = b.shown || kept.shown
+						out[i] = b
+					} else {
+						out[i].shown = kept.shown || b.shown
+					}
+					continue next
+				}
+			}
+		}
+		out = append(out, b)
+	}
+	return out
 }
 
 // businessAt names the business a parked car is at, if Overture is sure of

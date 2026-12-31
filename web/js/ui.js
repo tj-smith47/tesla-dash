@@ -1,4 +1,4 @@
-import { reason } from "./core.js";
+import { reason, state } from "./core.js";
 import { t } from "./lang.js";
 
 // The component kit. Each function builds one kind of control and returns its
@@ -116,6 +116,32 @@ export function moreFrom(summary, load) {
   return node;
 }
 
+// Fills a box with a list that can be thousands of rows long: a part of it
+// now, and the next part each time the reader gets to the end. rows is a
+// generator that adds one row to the box between two yields. A list drawn
+// again under the same name comes back as long as it had become.
+const PART = 60;
+export function inParts(box, rows, name) {
+  const end = el(`<div aria-hidden="true"></div>`);
+  let drawn = 0;
+  const watch = new IntersectionObserver((seen) => {
+    if (!end.isConnected) watch.disconnect(); else if (seen.some((s) => s.isIntersecting)) draw(drawn + PART);
+  });
+  const draw = (until) => {
+    end.remove();
+    // Observing it anew reports on it again when it is still in view.
+    watch.unobserve(end);
+    while (drawn < until) {
+      if (rows.next().done) return watch.disconnect();
+      drawn++;
+    }
+    if (name) state.reach[name] = drawn;
+    box.append(end);
+    watch.observe(end);
+  };
+  draw((name && state.reach[name]) || PART);
+}
+
 // A name on the left and a value or control on the right. A control with an
 // id gets the name as its label.
 export function pick(label, control) {
@@ -187,4 +213,22 @@ export function segments(options, value, onPick, label) {
     box.append(b);
   }
   return box;
+}
+
+// A dialog for what is looked at now and then: a title and what goes under
+// it. One is open at a time.
+const sheet = document.getElementById("sheet");
+document.getElementById("sheet-close").addEventListener("click", () => sheet.close());
+sheet.addEventListener("click", (e) => { if (e.target === sheet) sheet.close(); });
+export function openSheet(title, ...nodes) {
+  document.getElementById("sheet-title").textContent = title;
+  document.getElementById("sheet-body").replaceChildren(...nodes);
+  if (!sheet.open) sheet.showModal();
+}
+export function closeSheet() { sheet.close(); }
+// A button across from a tab's title, for what belongs to the whole tab.
+export function tabAction(label, onClick, kind) {
+  const b = chip(label, onClick, kind);
+  document.getElementById("tab-actions").append(b);
+  return b;
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,18 +89,44 @@ func (a *api) places(ctx context.Context) ([]Place, error) {
 	return places, rows.Err()
 }
 
-// drives loads the readings between from and to and splits them into drives.
-// The last gear and destination before from are included so the state at the
-// start of the range is known.
-//
-// ponytail: a drive that crosses from or to is cut at the boundary, and every
-// call segments from raw readings. Store drives in a table if a year of data
-// makes search slow.
+// drives works out the drives between from and to from the readings, with
+// their whole tracks. It holds every position of the range in memory: a
+// range over longRange goes through summaries or monthly instead.
 func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
-	places, err := a.places(ctx)
+	drives, err := a.cut(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
+	return drives, a.dress(ctx, drives)
+}
+
+// dress gives drives what can change after they are made: the names and
+// addresses of their ends, and their labels.
+func (a *api) dress(ctx context.Context, drives []Drive) error {
+	if len(drives) == 0 {
+		return nil
+	}
+	places, err := a.places(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range drives {
+		drives[i].name(places)
+	}
+	a.geo.address(ctx, drives)
+	return a.label(ctx, drives)
+}
+
+// cut loads the readings between from and to and splits them into drives
+// with no names. The last gear and destination before from are included so
+// the state at the start of the range is known.
+//
+// ponytail: a drive that crosses from or to is cut at the boundary.
+func (a *api) cut(ctx context.Context, from, to time.Time) ([]Drive, error) {
+	// Two positions of a destination matter from before the range: the last
+	// one, which the next name may go with, and the one that went with the
+	// last name. A position can also follow its name by some seconds, past
+	// the end of the range.
 	rows, err := a.db.Query(ctx, `
 		SELECT ts, field, value FROM readings
 		WHERE ts >= $1 AND ts < $2 AND field IN ('Location', 'Gear', 'DestinationName', 'DestinationLocation', 'SelfDrivingMilesSinceReset')
@@ -108,9 +135,15 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 		UNION ALL
 		(SELECT ts, field, value FROM readings WHERE field = 'DestinationName' AND ts < $1 ORDER BY ts DESC LIMIT 1)
 		UNION ALL
-		(SELECT ts, field, value FROM readings WHERE field = 'DestinationLocation' AND ts < $1 ORDER BY ts DESC LIMIT 1)		UNION ALL
+		(SELECT ts, field, value FROM readings WHERE field = 'DestinationLocation' AND ts < $1 ORDER BY ts DESC LIMIT 1)
+		UNION ALL
+		(SELECT ts, field, value FROM readings WHERE field = 'DestinationLocation' AND ts < $1
+		 AND ts <= (SELECT ts FROM readings WHERE field = 'DestinationName' AND ts < $1 ORDER BY ts DESC LIMIT 1) + make_interval(secs => $3) ORDER BY ts DESC LIMIT 1)
+		UNION ALL
+		(SELECT ts, field, value FROM readings WHERE field = 'DestinationLocation' AND ts >= $2 AND ts <= $2 + make_interval(secs => $3))
+		UNION ALL
 		(SELECT ts, field, value FROM readings WHERE field = 'SelfDrivingMilesSinceReset' AND ts < $1 ORDER BY ts DESC LIMIT 1)
-		ORDER BY ts`, from, to)
+		ORDER BY ts`, from, to, destinationLag.Seconds())
 	if err != nil {
 		return nil, err
 	}
@@ -159,9 +192,8 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	nameDestinations(dests, targets, places)
-	drives := segment(points, gears, dests, counters, places)
-	a.geo.address(ctx, drives)
+	placeDestinations(dests, targets)
+	drives := segment(points, gears, dests, counters, nil)
 	if len(drives) > 0 {
 		readings, err := a.series(ctx, drives[0].Start, drives[len(drives)-1].End.Add(time.Second), "VehicleSpeed", "BatteryLevel", "EnergyRemaining", "OutsideTemp")
 		if err != nil {
@@ -171,7 +203,7 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 			drives[i].detail(readings)
 		}
 	}
-	return drives, a.label(ctx, drives)
+	return drives, nil
 }
 
 // timeRange reads from and to, RFC 3339 instants. Without them the range
@@ -191,20 +223,16 @@ func timeRange(w http.ResponseWriter, r *http.Request) (from, to time.Time, ok b
 	return from, to, true
 }
 
-// nameDestinations replaces a navigation destination's name, which the car
-// gives as an address, with the name of the saved place it points at. The
-// car sends a destination's name and position as two readings moments
-// apart, so the position is the latest one up to a few seconds after the
-// name.
-func nameDestinations(dests []Destination, targets []Point, places []Place) {
+// placeDestinations tells each navigation destination where it is. The car
+// sends a destination's name and position as two readings moments apart, so
+// the position is the latest one up to a few seconds after the name.
+func placeDestinations(dests []Destination, targets []Point) {
 	for i := range dests {
 		for j := len(targets) - 1; j >= 0; j-- {
-			if targets[j].T.After(dests[i].T.Add(5 * time.Second)) {
+			if targets[j].T.After(dests[i].T.Add(destinationLag)) {
 				continue
 			}
-			if name := placeName(places, targets[j].Lat, targets[j].Lon); name != "" && dests[i].Name != "" {
-				dests[i].Name = name
-			}
+			dests[i].At = &position{Lat: targets[j].Lat, Lon: targets[j].Lon}
 			break
 		}
 	}
@@ -237,31 +265,33 @@ func (a *api) handleSeries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// handleDrives serves GET /api/drives?from=&to=&q=. from and to are RFC 3339
-// instants; without them the whole history is searched, which is what a name
-// search wants.
+// handleDrives serves GET /api/drives?from=&to=. from and to are RFC 3339
+// instants; without them the range is the whole history. brief=1 leaves out
+// the tracks, and with it q keeps the drives whose label or ends contain it
+// and limit the newest so many of them. Over longRange the tracks are
+// thinned.
 func (a *api) handleDrives(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	from, to, ok := timeRange(w, r)
 	if !ok {
 		return
 	}
-	drives, err := a.drives(r.Context(), from, to)
+	if q.Get("brief") == "" {
+		a.writeDrives(w, r, from, to, func(d *Drive) {})
+		return
+	}
+	drives, err := a.summaries(r.Context(), from, to)
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
-	out := []Drive{}
-	for _, d := range drives {
-		// A search across the whole history wants the list, not every track.
-		if q.Get("brief") != "" {
-			d.Track = [][4]float64{}
-		}
-		if name := strings.TrimSpace(q.Get("q")); name == "" || d.matches(name) {
-			out = append(out, d)
-		}
+	if name := strings.TrimSpace(q.Get("q")); name != "" {
+		drives = slices.DeleteFunc(drives, func(d Drive) bool { return !d.matches(name) })
 	}
-	writeJSON(w, out)
+	if most, err := strconv.Atoi(q.Get("limit")); err == nil && most >= 0 {
+		drives = drives[max(0, len(drives)-most):]
+	}
+	writeJSON(w, drives)
 }
 
 // Now is where the car is and what it is doing.
@@ -320,25 +350,18 @@ type Charging struct {
 // charging reports the charge under way, if the car's last word on the
 // matter is that it is charging.
 func (a *api) charging(ctx context.Context) *Charging {
-	rows, err := a.db.Query(ctx, `SELECT DISTINCT ON (field) field, value FROM readings WHERE field = ANY($1) AND jsonb_typeof(value) <> 'null' ORDER BY field, ts DESC`,
-		[]string{"DetailedChargeState", "ACChargingPower", "DCChargingPower", "BatteryLevel", "ChargeLimitSoc", "TimeToFullCharge"})
+	last, err := a.latest(ctx, false, "DetailedChargeState", "ACChargingPower", "DCChargingPower", "BatteryLevel", "ChargeLimitSoc", "TimeToFullCharge")
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
 	var state string
 	num := map[string]*float64{}
-	for rows.Next() {
-		var field string
-		var raw []byte
-		if rows.Scan(&field, &raw) != nil {
-			continue
-		}
+	for _, rd := range last {
 		var v float64
-		if field == "DetailedChargeState" {
-			_ = json.Unmarshal(raw, &state)
-		} else if json.Unmarshal(raw, &v) == nil {
-			num[field] = &v
+		if rd.Field == "DetailedChargeState" {
+			_ = json.Unmarshal(rd.Value, &state)
+		} else if json.Unmarshal(rd.Value, &v) == nil {
+			num[rd.Field] = &v
 		}
 	}
 	if state != "DetailedChargeStateCharging" && state != "DetailedChargeStateStarting" {
@@ -365,9 +388,7 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 		if name := car.name.Load(); name != nil {
 			ref.Name = *name
 		}
-		if model := car.model.Load(); model != nil {
-			ref.Model = *model
-		}
+		ref.Model = car.badge()
 		now.Cars = append(now.Cars, ref)
 	}
 	if name := a.name.Load(); name != nil {
@@ -382,8 +403,7 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	if color := a.color.Load(); color != nil {
 		now.Color = *color
 	}
-	if model := a.model.Load(); model != nil {
-		now.Model = *model
+	if now.Model = a.badge(); now.Model != "" {
 	} else if last := a.modelAsked.Load(); time.Now().Unix()-last > 900 && a.awake(ctx) && a.modelAsked.CompareAndSwap(last, time.Now().Unix()) {
 		// A sleeping car does not answer and the request is still billed.
 		go a.askModel(context.WithoutCancel(ctx))
@@ -437,7 +457,7 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	// The car parked at its last shift into park, and the current drive
 	// began at the first gear reading after that.
 	var parked, left *time.Time
-	_ = a.db.QueryRow(ctx, `SELECT max(ts) FROM readings WHERE field = 'Gear' AND value = '"ShiftStateP"'`).Scan(&parked)
+	_ = a.db.QueryRow(ctx, `SELECT ts FROM readings WHERE field = 'Gear' AND value = '"ShiftStateP"' ORDER BY ts DESC LIMIT 1`).Scan(&parked)
 	if now.Driving && parked != nil {
 		_ = a.db.QueryRow(ctx, `SELECT min(ts) FROM readings WHERE field = 'Gear' AND ts > $1`, *parked).Scan(&left)
 		now.Since = left
@@ -565,7 +585,7 @@ type Setup struct {
 func (a *api) handleSetup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	out := Setup{Sender: a.sender != "", Geocoder: a.geo != nil, Router: a.router != "", Alerts: a.alertURL != "", PublicURL: os.Getenv("PUBLIC_URL") != ""}
-	_ = a.db.QueryRow(ctx, `SELECT max(ts) FROM readings`).Scan(&out.LastReading)
+	_ = a.db.QueryRow(ctx, `SELECT ts FROM readings ORDER BY ts DESC LIMIT 1`).Scan(&out.LastReading)
 	_ = a.db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM places WHERE home)`).Scan(&out.Home)
 	_ = a.db.QueryRow(ctx, `SELECT to_regclass('businesses') IS NOT NULL`).Scan(&out.Businesses)
 	writeJSON(w, out)
@@ -618,7 +638,7 @@ func (a *api) handleVisits(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	drives, err := a.drives(r.Context(), time.Unix(0, 0), time.Now().Add(time.Hour))
+	drives, err := a.summaries(r.Context(), time.Unix(0, 0), time.Now().Add(time.Hour))
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return

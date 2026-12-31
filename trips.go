@@ -41,6 +41,19 @@ type GearChange struct {
 type Destination struct {
 	T    time.Time
 	Name string
+	// At is where it is, when the car said.
+	At *position
+}
+
+// name is what to call the destination: the saved place it points at, else
+// the name the car gives it, which is an address.
+func (d Destination) name(places []Place) string {
+	if d.At != nil {
+		if name := placeName(places, d.At.Lat, d.At.Lon); name != "" {
+			return name
+		}
+	}
+	return d.Name
 }
 
 // Place is a spot the user has named.
@@ -92,12 +105,20 @@ type Drive struct {
 	OutsideTemp  *float64 `json:"outsideTemp,omitempty"`
 	// Label is the owner's own tag for the drive, such as "Work".
 	Label string `json:"label"`
+	// Estimated reports that some of the track is.
+	Estimated bool `json:"-"`
+	// Heading is the navigation destination that was set when the drive
+	// ended, which names its end when no saved place does.
+	Heading *Destination `json:"-"`
 }
 
 const (
 	// The car reports a position only when it moves, so a silence this long
 	// means it stopped, even when no gear change was recorded.
 	stopGap = 5 * time.Minute
+	// The position of a navigation destination follows its name by up to this
+	// long.
+	destinationLag = 5 * time.Second
 	// Shorter movements are GPS drift or a shuffle in the driveway.
 	minDriveMeters = 150
 	// A movement shorter than this that ends where it began is the car
@@ -168,7 +189,7 @@ func newDrive(pts []Point, dests []Destination, counters []Counter, places []Pla
 		}
 		flags := 0.0
 		if p.Estimated {
-			flags = flagEstimated
+			flags, d.Estimated = flagEstimated, true
 		}
 		d.Track[i] = [4]float64{float64(p.T.Unix()), p.Lat, p.Lon, flags}
 	}
@@ -193,23 +214,30 @@ func newDrive(pts []Point, dests []Destination, counters []Counter, places []Pla
 	if d.Meters < repositionMeters && meters(first.Lat, first.Lon, last.Lat, last.Lon) <= placeRadiusMeters {
 		return Drive{}, false
 	}
-	d.From, d.To = endAt(places, first.Lat, first.Lon), endAt(places, last.Lat, last.Lon)
-	if d.To.Name == "" {
-		// The navigation destination names the arrival only if it was still
-		// set when the car stopped; the car clears it on arrival, so take the
-		// last one set before the end of the drive.
-		for _, dest := range dests {
-			if dest.T.After(last.T) {
-				break
-			}
-			if dest.Name != "" {
-				d.To.Name = dest.Name
-			} else if dest.T.Before(first.T) {
-				d.To.Name = ""
-			}
+	// The navigation destination names the arrival only if it was still
+	// set when the car stopped; the car clears it on arrival, so take the
+	// last one set before the end of the drive.
+	for i := range dests {
+		if dests[i].T.After(last.T) {
+			break
+		}
+		if dests[i].Name != "" {
+			d.Heading = &dests[i]
+		} else if dests[i].T.Before(first.T) {
+			d.Heading = nil
 		}
 	}
+	d.From, d.To = End{Lat: first.Lat, Lon: first.Lon}, End{Lat: last.Lat, Lon: last.Lon}
+	d.name(places)
 	return d, true
+}
+
+// name gives the ends of a drive the names they have now.
+func (d *Drive) name(places []Place) {
+	d.From, d.To = endAt(places, d.From.Lat, d.From.Lon), endAt(places, d.To.Lat, d.To.Lon)
+	if d.To.Name == "" && d.Heading != nil {
+		d.To.Name = d.Heading.name(places)
+	}
 }
 
 // placeAt returns the named place nearest a position, or nil when none is
@@ -217,6 +245,11 @@ func newDrive(pts []Point, dests []Destination, counters []Counter, places []Pla
 func placeAt(places []Place, lat, lon float64) *Place {
 	best, found := float64(placeRadiusMeters), (*Place)(nil)
 	for i, p := range places {
+		// 0.002 degrees of latitude is 222 m, so this rules most places out
+		// without the trigonometry.
+		if math.Abs(lat-p.Lat) > 0.002 {
+			continue
+		}
 		if m := meters(lat, lon, p.Lat, p.Lon); m <= best {
 			best, found = m, &places[i]
 		}

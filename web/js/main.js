@@ -9,9 +9,25 @@ import { refreshVitals } from "./vitals.js";
 
 Object.assign(page, { openPlace, closePlace, load, render, refreshNow });
 
-$("expand").addEventListener("click", () => {
-  const open = $("side").toggleAttribute("data-open");
-  $("expand").setAttribute("aria-expanded", open);
+// On a phone the panel is a sheet with three heights: closed, open and
+// full. The arrow closes and opens it; the handle steps through all three,
+// by a tap or by a swipe up or down.
+const HEIGHTS = [null, "", "full"];
+function sheetHeight(step) {
+  const side = $("side"), to = HEIGHTS[Math.max(0, Math.min(2, step))];
+  if (to == null) side.removeAttribute("data-open"); else side.setAttribute("data-open", to);
+  $("expand").setAttribute("aria-expanded", to != null);
+}
+const heightNow = () => HEIGHTS.indexOf($("side").getAttribute("data-open"));
+$("expand").addEventListener("click", () => sheetHeight(heightNow() ? 0 : 1));
+let pressedAt = null;
+$("sheet-handle").addEventListener("pointerdown", (e) => { pressedAt = e.clientY; });
+$("sheet-handle").addEventListener("pointerup", (e) => {
+  if (pressedAt == null) return;
+  const moved = e.clientY - pressedAt, at = heightNow();
+  pressedAt = null;
+  // A tap goes one taller, and from full back to closed.
+  sheetHeight(moved < -24 ? at + 1 : moved > 24 ? at - 1 : at === 2 ? 0 : at + 1);
 });
 
 document.addEventListener("keydown", (e) => {

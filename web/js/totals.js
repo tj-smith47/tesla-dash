@@ -1,5 +1,5 @@
-import { $, CAR, NEAR_METERS, RECENT_DAYS, addDays, bounds, call, choose, getJSON, groupBy, json, startOfDay, state, sum } from "./core.js";
-import { apart, efficiency, meters, seconds, selfShare, title, tripsOf } from "./drives.js";
+import { $, CAR, RECENT_DAYS, addDays, bounds, call, choose, getJSON, groupBy, json, startOfDay, state, sum } from "./core.js";
+import { efficiency, meters, near, seconds, selfShare, title, tripsOf } from "./drives.js";
 import { t } from "./lang.js";
 import { openPlace } from "./place.js";
 import { chip, chipRow, download, el, heading, spotRow, stat, stats } from "./ui.js";
@@ -23,7 +23,7 @@ export function renderTotals() {
   // Arrivals grouped by spot, most visited first.
   const spots = [];
   for (const x of d) {
-    const spot = spots.find((o) => apart(o.end, x.to) <= NEAR_METERS);
+    const spot = spots.find((o) => near(o.end, x.to));
     if (spot) spot.n++; else spots.push({ end: x.to, n: 1 });
   }
   if (spots.length) list.append(heading(t("totals.visited")));

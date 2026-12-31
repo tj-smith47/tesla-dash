@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -22,8 +23,16 @@ type Share struct {
 	Expires time.Time `json:"expires"`
 }
 
+// dropExpired deletes the car's links that no longer work.
+func (a *api) dropExpired(ctx context.Context) {
+	if _, err := a.db.Exec(ctx, `DELETE FROM shares WHERE expires <= now()`); err != nil {
+		slog.Error("expired links", "err", err)
+	}
+}
+
 // handleShares serves GET /api/shares: the links that still work.
 func (a *api) handleShares(w http.ResponseWriter, r *http.Request) {
+	a.dropExpired(r.Context())
 	rows, err := a.db.Query(r.Context(), `SELECT token, from_ts, to_ts, expires FROM shares WHERE expires > now() ORDER BY expires`)
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
@@ -57,6 +66,7 @@ func (a *api) handleShare(w http.ResponseWriter, r *http.Request) {
 	if now := time.Now(); in.To.After(now) {
 		in.To = now
 	}
+	a.dropExpired(r.Context())
 	raw := make([]byte, 24)
 	rand.Read(raw)
 	s := Share{Token: hex.EncodeToString(raw), From: in.From, To: in.To, Expires: time.Now().AddDate(0, 0, in.Days)}
@@ -95,16 +105,8 @@ func (g garage) shared(pages fs.FS, maps *tiles) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		drives, err := a.drives(r.Context(), s.From, s.To)
-		if err != nil {
-			http.Error(w, "database error", http.StatusInternalServerError)
-			return
-		}
-		for i := range drives {
-			// A label is the owner's note to self, not part of the route.
-			drives[i].Label = ""
-		}
-		writeJSON(w, drives)
+		// A label is the owner's note to self, not part of the route.
+		a.writeDrives(w, r, s.From, s.To, func(d *Drive) { d.Label = "" })
 	})
 	inner.HandleFunc("GET /api/", http.NotFound)
 	inner.HandleFunc("GET /tiles/{z}/{x}/{y}", maps.handle)

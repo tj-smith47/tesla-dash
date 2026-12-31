@@ -10,6 +10,12 @@ on:
   push:
     branches:
       - master
+    # A push that changes only documentation or the workflows is not a release.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/**"
+      - "LICENSE"
 
 permissions:
   contents: write

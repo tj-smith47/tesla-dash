@@ -4,7 +4,8 @@ import { t } from "./lang.js";
 import { drop, map, pinButton, ready, viewBox } from "./map.js";
 import { openPlace } from "./place.js";
 import { T, mix, swatches, themeName } from "./theme.js";
-import { el, result } from "./ui.js";
+import { download, el, openSheet, result, row } from "./ui.js";
+import { dayLabel, time } from "./units.js";
 
 // What an overlay shows in the part of the map in view, or nothing when it is
 // off or the map is zoomed too far out. A slower, older answer comes back as
@@ -36,7 +37,29 @@ async function loadBusinesses() {
   const found = await inView("businesses", 14);
   if (found) map.getSource("businesses").setData({ type: "FeatureCollection", features: found.map((h) => ({ type: "Feature", geometry: { type: "Point", coordinates: [h.lon, h.lat] }, properties: h })) });
 }
-const load = { chargers: loadChargers, businesses: loadBusinesses };
+// Where Sentry saw something: one pin for each spot, with how often. A pin
+// opens what happened there.
+const EYE = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 7 C3 3.5 5 2.5 7 2.5 S11 3.5 13 7 C11 10.5 9 11.5 7 11.5 S3 10.5 1 7 Z"/><circle cx="7" cy="7" r="1.8" fill="currentColor"/></svg>';
+export const sentryRow = (e) => row(e.kind === "alarm" ? t("insights.alarm") : t("insights.noticed"), dayLabel(e.at) + " " + time(e.at) + (e.place ? " · " + e.place : ""));
+export const sentryExport = () => download(t("insights.sentryExport"), "api/sentry?format=csv", "sentry.csv");
+let sentryPins = [];
+async function loadSentry() {
+  sentryPins.forEach((m) => m.remove());
+  sentryPins = [];
+  if (!state.sentry) return;
+  const spots = new Map();
+  // About a hundred meters apart counts as the same spot.
+  for (const e of await getJSON("api/sentry").catch(() => [])) {
+    if (!e.lat) continue;
+    const key = e.lat.toFixed(3) + "," + e.lon.toFixed(3);
+    spots.set(key, [...(spots.get(key) || []), e]);
+  }
+  sentryPins = [...spots.values()].map((events) => {
+    const title = events[0].place || t("insights.sentry"), alarm = events.some((e) => e.kind === "alarm");
+    return pinButton("sentry-pin" + (alarm ? " alarm" : ""), title + ", " + events.length, events[0], () => openSheet(title, ...events.map(sentryRow), sentryExport()), EYE + (events.length > 1 ? `<b>${events.length}</b>` : ""));
+  });
+}
+const load = { chargers: loadChargers, businesses: loadBusinesses, sentry: loadSentry };
 
 ready.then(() => {
   map.addSource("businesses", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
@@ -55,6 +78,7 @@ ready.then(() => {
   let listed = null;
   map.on("click", (e) => {
     listed?.remove();
+    if (state.picking) return;
     const r = 16, seen = new Set(), here = { lat: e.lngLat.lat, lon: e.lngLat.lng };
     const under = map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ["businesses", "business-dots"] })
       .map((f) => f.properties)
@@ -71,7 +95,8 @@ ready.then(() => {
     map.on("mouseleave", id, () => { map.getCanvas().style.cursor = ""; });
   }
   for (const [key, draw] of Object.entries(load)) {
-    map.on("moveend", () => { if (state[key]) draw(); });
+    // Sentry events do not depend on the part of the map in view.
+    if (key !== "sentry") map.on("moveend", () => { if (state[key]) draw(); });
     draw();
   }
 });
@@ -83,6 +108,7 @@ $("layers").addEventListener("click", () => {
   const open = $("layer-menu").hidden;
   $("layer-menu").hidden = !open;
   $("layers").setAttribute("aria-expanded", open);
+  if (open) $("themes").querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
 });
 document.querySelectorAll("[data-layer]").forEach((b) => {
   const key = b.dataset.layer;

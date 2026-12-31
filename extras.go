@@ -54,7 +54,7 @@ func (a *api) read(ctx context.Context, path string, timeout time.Duration) ([]b
 // keep is how long an answer from Tesla is reused before asking again.
 // Schedules are not kept: they are read only when the owner asks, and must
 // show a change just made.
-var keep = map[string]time.Duration{"alerts": 10 * time.Minute, "notes": 6 * time.Hour, "drivers": 6 * time.Hour, "service": 6 * time.Hour}
+var keep = map[string]time.Duration{"alerts": 10 * time.Minute, "notes": 6 * time.Hour, "drivers": 6 * time.Hour, "me": 24 * time.Hour, "service": 6 * time.Hour}
 
 type kept struct {
 	at  time.Time
@@ -85,16 +85,10 @@ func (a *api) awake(ctx context.Context) bool {
 // serveRead answers with one of the sender's records, cut down to what the
 // page shows by reduce.
 func serveRead[T any](a *api, w http.ResponseWriter, r *http.Request, what string, timeout time.Duration, reduce func([]byte) (T, error)) {
-	var raw []byte
-	if had, ok := a.kept.Load(what); ok && time.Since(had.(kept).at) < keep[what] {
-		raw = had.(kept).raw
-	} else {
-		var why *words
-		if raw, why = a.read(r.Context(), "/read/"+what, timeout); why != nil {
-			a.refuse(w, r, http.StatusBadGateway, why)
-			return
-		}
-		a.kept.Store(what, kept{time.Now(), raw})
+	raw, why := a.record(r.Context(), what, timeout)
+	if why != nil {
+		a.refuse(w, r, http.StatusBadGateway, why)
+		return
 	}
 	out, err := reduce(raw)
 	if err != nil {
@@ -103,6 +97,19 @@ func serveRead[T any](a *api, w http.ResponseWriter, r *http.Request, what strin
 		return
 	}
 	writeJSON(w, out)
+}
+
+// record gives one of Tesla's records as the sender passes it on, from the
+// answer kept for it while that is recent enough.
+func (a *api) record(ctx context.Context, what string, timeout time.Duration) ([]byte, *words) {
+	if had, ok := a.kept.Load(what); ok && time.Since(had.(kept).at) < keep[what] {
+		return had.(kept).raw, nil
+	}
+	raw, why := a.read(ctx, "/read/"+what, timeout)
+	if why == nil {
+		a.kept.Store(what, kept{time.Now(), raw})
+	}
+	return raw, why
 }
 
 // Schedule is a time the car charges, or has its cabin ready, by itself.
@@ -238,30 +245,128 @@ func (a *api) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	serveRead(a, w, r, "alerts", 20*time.Second, parseAlerts)
 }
 
-// parseDrivers keeps the names. Tesla's record also holds account ids and
-// keys, which stay on the server.
-func parseDrivers(raw []byte) ([]string, error) {
-	var in struct {
-		Response []struct {
-			First string `json:"driver_first_name"`
-			Last  string `json:"driver_last_name"`
+// Driver is someone who may drive the car.
+type Driver struct {
+	Name string `json:"name"`
+	// Keys is how many phone keys of theirs the car holds.
+	Keys int `json:"keys"`
+	// Owner marks the account the car belongs to, which Tesla leaves out of
+	// its list of drivers.
+	Owner bool `json:"owner,omitempty"`
+}
+
+// Profile is the Tesla account the site is signed in with.
+type Profile struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	// Picture says a profile picture can be had from /api/profile/picture.
+	Picture bool `json:"picture"`
+	picture string
+}
+
+// profile reads the account from Tesla, or reports false when the login
+// may not read it.
+func (a *api) profile(ctx context.Context) (Profile, bool) {
+	raw, why := a.record(ctx, "me", 20*time.Second)
+	if why != nil {
+		return Profile{}, false
+	}
+	var me struct {
+		Response struct {
+			Name    string `json:"full_name"`
+			Email   string `json:"email"`
+			Picture string `json:"profile_image_url"`
 		} `json:"response"`
 	}
-	out := []string{}
+	_ = json.Unmarshal(raw, &me)
+	p := Profile{Name: strings.TrimSpace(me.Response.Name), Email: me.Response.Email}
+	// The picture is fetched by the site, so only Tesla's own hosts count.
+	if u, err := url.Parse(me.Response.Picture); err == nil && u.Scheme == "https" && strings.HasSuffix(u.Hostname(), ".tesla.com") {
+		p.picture, p.Picture = me.Response.Picture, true
+	}
+	return p, true
+}
+
+// handleProfile serves GET /api/profile.
+func (a *api) handleProfile(w http.ResponseWriter, r *http.Request) {
+	p, ok := a.profile(r.Context())
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	writeJSON(w, p)
+}
+
+// handlePicture serves GET /api/profile/picture, fetched here so the
+// browser asks Tesla for nothing.
+func (a *api) handlePicture(w http.ResponseWriter, r *http.Request) {
+	p, _ := a.profile(r.Context())
+	picture := p.picture
+	if picture == "" {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, picture, nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		http.Error(w, "no picture", http.StatusBadGateway)
+		return
+	}
+	defer func() { _ = res.Body.Close() }()
+	kind := res.Header.Get("Content-Type")
+	if res.StatusCode != http.StatusOK || !strings.HasPrefix(kind, "image/") {
+		http.Error(w, "no picture", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	_, _ = io.Copy(w, io.LimitReader(res.Body, 2<<20))
+}
+
+// parseDrivers keeps the names and counts the keys. Tesla's record also
+// holds account ids and the keys themselves, which stay on the server.
+func parseDrivers(raw []byte) ([]Driver, error) {
+	var in struct {
+		Response []struct {
+			First string   `json:"driver_first_name"`
+			Last  string   `json:"driver_last_name"`
+			Keys  []string `json:"active_pubkeys"`
+		} `json:"response"`
+	}
+	out := []Driver{}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return out, err
 	}
 	for _, d := range in.Response {
 		if name := strings.TrimSpace(d.First + " " + d.Last); name != "" {
-			out = append(out, name)
+			out = append(out, Driver{Name: name, Keys: len(d.Keys)})
 		}
 	}
 	return out, nil
 }
 
-// handleDrivers serves GET /api/drivers: who may drive the car, by name.
+// handleDrivers serves GET /api/drivers: the owner, then who else may drive
+// the car. The owner's name needs a login that may read the profile; without
+// it the owner is listed unnamed.
 func (a *api) handleDrivers(w http.ResponseWriter, r *http.Request) {
-	serveRead(a, w, r, "drivers", 20*time.Second, parseDrivers)
+	raw, why := a.record(r.Context(), "drivers", 20*time.Second)
+	if why != nil {
+		a.refuse(w, r, http.StatusBadGateway, why)
+		return
+	}
+	shared, err := parseDrivers(raw)
+	if err != nil {
+		slog.Error("read", "what", "drivers", "err", err)
+		a.refuse(w, r, http.StatusBadGateway, say("sender.noAnswer"))
+		return
+	}
+	owner := Driver{Owner: true}
+	if p, ok := a.profile(r.Context()); ok {
+		owner.Name = p.Name
+	}
+	writeJSON(w, append([]Driver{owner}, shared...))
 }
 
 // Service is whether the car is in for service, and what Tesla says of it.

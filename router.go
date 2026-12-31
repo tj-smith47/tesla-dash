@@ -205,7 +205,7 @@ func (a *api) usage(ctx context.Context) (perMeter, level, limit float64, ok boo
 		limit = 80
 	}
 	whPerMile := defaultWhPerMile
-	if drives, err := a.drives(ctx, time.Now().AddDate(0, 0, -30), time.Now()); err == nil {
+	if drives, err := a.cut(ctx, time.Now().AddDate(0, 0, -30), time.Now()); err == nil {
 		var wh, m float64
 		for _, d := range drives {
 			if d.EnergyUsed != nil && *d.EnergyUsed > 0 && d.Meters > 800 {

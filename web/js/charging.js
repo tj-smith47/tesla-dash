@@ -5,9 +5,19 @@ import { t } from "./lang.js";
 import { openPlace } from "./place.js";
 import { schedules } from "./schedules.js";
 import { T } from "./theme.js";
-import { chart, chip, chipRow, download, el, empty, moreFrom, row, sliderRow, sparkline, spotRow, statusLine } from "./ui.js";
+import { chart, chip, chipRow, download, el, empty, inParts, moreFrom, row, sliderRow, sparkline, spotRow, statusLine } from "./ui.js";
 import { date, dayLabel, dots, duration, kwh, money, percent, time } from "./units.js";
 import { number } from "./vitals.js";
+
+// One button for the charge port, saying what a press does now.
+function port(open) {
+  const b = chip("", async () => {
+    if (await command(b.closest(".charge-control").querySelector("[role=status]"), { action: "port", on: !open }, open ? t("body.portClosed") : t("body.portOpened"))) show(open = !open);
+  }, "needs-commands");
+  const show = () => { b.textContent = open ? t("body.closePort") : t("body.openPort"); };
+  show();
+  return b;
+}
 
 // The charge limit, the current and the schedules, sent to the car. What is shown
 // is the car's last report.
@@ -19,6 +29,7 @@ function chargeControl() {
   const buttons = chipRow([
     chip(t("charging.start"), () => command(status, { action: "start" }, t("charging.started"))),
     chip(t("charging.stop"), () => command(status, { action: "stop" }, t("charging.stopped"))),
+    port(r.ChargePortDoorOpen === true),
   ]);
   // The charging current, up to what the charger and cable allow.
   const allowed = number(r, "ChargeCurrentRequestMax"), most = allowed >= 5 ? Math.round(allowed) : 48;
@@ -60,6 +71,11 @@ export function renderCharges() {
   $("count").textContent = c.length ? t("count.charges", { n: c.length }) : t("charging.none");
   $("totals").textContent = c.length ? dots(t("charging.added", { energy: kwh(sum(c, (x) => x.added)) }), c.some((x) => x.cost != null) && money(sum(c, (x) => x.cost || 0))) : t("range.nothing");
   list.append(chargeControl(), el(`<div class="charge-control needs-sender"></div>`, moreFrom(t("receipts.title"), receipts)));
+  if (!c.length) return list.append(empty(t("charging.empty")));
+  inParts(list, sessions(c, list), "charging");
+}
+
+function* sessions(c, list) {
   let lastDay = "";
   for (const x of [...c].reverse()) {
     if (dayLabel(x.start) !== lastDay) list.append(el(`<div class="day mono dim"></div>`, lastDay = dayLabel(x.start)));
@@ -68,6 +84,6 @@ export function renderCharges() {
       dots("+" + kwh(x.added), x.batteryStart != null && x.batteryEnd != null && percent(x.batteryStart) + " → " + percent(x.batteryEnd), x.power && (x.fast ? t("charging.fast") + " · " : "") + Math.round(x.power) + " kW", x.cost != null && (x.billed ? "" : "~") + money(x.cost)));
     line.setAttribute("aria-expanded", false);
     list.append(line);
+    yield;
   }
-  if (!c.length) list.append(empty(t("charging.empty")));
 }

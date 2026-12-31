@@ -1,4 +1,4 @@
-import { state, SHARED, sum } from "./core.js";
+import { NEAR_METERS, state, SHARED, sum } from "./core.js";
 import { perDistance } from "./units.js";
 
 // What to call a spot: the user's name for it, else its street address
@@ -9,6 +9,9 @@ export function apart(a, b) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
   return 12742000 * Math.asin(Math.sqrt(h));
 }
+// Whether two spots are one place. Most pairs are far apart, and 0.002
+// degrees of latitude, 222 m, rules those out cheaply.
+export function near(a, b) { return Math.abs(a.lat - b.lat) < 0.002 && apart(a, b) <= NEAR_METERS; }
 
 export function meters(drives) { return sum(drives, (d) => d.meters); }
 export function seconds(d) { return (new Date(d.end) - new Date(d.start)) / 1000; }

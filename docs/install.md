@@ -25,6 +25,21 @@ Everything except Postgres, MQTT and the recorder is optional: without the geoco
 stops show as coordinates, without the router there are no drive times, and without
 the sender the site is read-only.
 
+## Try it without a car
+
+`demo.yaml` runs the site and Postgres with five weeks of made-up drives and charges
+around Seattle. It needs no Tesla account, broker or sender, and has no controls.
+
+```bash
+cd deploy/compose
+docker compose -f demo.yaml up -d      # http://127.0.0.1:8080
+docker compose -f demo.yaml down -v    # stop it and delete its data
+```
+
+The first start downloads map tiles for the area, so the map fills in over a few
+minutes. The drives are dated back from the first start; `down -v` and `up` makes them
+recent again. Outside Compose, set `DEMO=1` and give it an empty database of its own.
+
 ## What you need
 
 - A Tesla on a recent software version, and a Tesla developer account with a Fleet API app.
@@ -57,6 +72,29 @@ The telemetry server needs the certificate for the public name your car connects
 as `certs/tls.crt` and `certs/tls.key`; Tesla's fleet-telemetry guide covers issuing it
 and pointing the car at it. Photon and OSRM are optional. Give their addresses in `.env` if you
 run them.
+
+## Checking your setup
+
+`tesla-dash check` reads the same environment as the site, tests each part and exits
+with 1 if any of them failed. It changes nothing.
+
+```console
+$ docker compose exec site /tesla-dash check
+ok    environment      required variables are set
+ok    database         connected, schema present
+FAIL  telemetry        nothing received from VIN ending 0001 yet: is the car paired and its telemetry configured?
+ok    mqtt             connected to tcp://broker:1883
+ok    sender           reachable; commands, charging and navigation allowed
+skip  geocoder         GEOCODER_URL not set: stops show as coordinates
+ok    router           reachable
+ok    tiles            /tiles is writable
+skip  public link      PUBLIC_URL not set: on-my-way messages carry no link
+skip  notifications    ALERT_URL not set: none are sent
+```
+
+On Kubernetes: `kubectl -n tesla-dash exec deploy/tesla-dash -- /tesla-dash check`.
+`skip` marks an optional part that is not set up, and what goes without it. A car that
+has been offline for a day also fails the telemetry check.
 
 ## Kubernetes
 

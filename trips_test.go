@@ -133,13 +133,14 @@ func TestVisits(t *testing.T) {
 	}
 }
 
-func TestNameDestinationsPrefersASavedPlace(t *testing.T) {
+func TestDestinationNamePrefersASavedPlace(t *testing.T) {
 	t0 := time.Date(2026, 12, 29, 15, 35, 49, 0, time.UTC)
 	dests := []Destination{{T: t0, Name: "19010 107th St E"}, {T: t0.Add(time.Hour), Name: "1 Elsewhere Rd"}, {T: t0.Add(2 * time.Hour), Name: ""}}
 	targets := []Point{{T: t0.Add(time.Second), Lat: 47.700028, Lon: -122.200077}, {T: t0.Add(time.Hour), Lat: 47.5, Lon: -122.0}, {T: t0.Add(2 * time.Hour), Lat: 47.700028, Lon: -122.200077}}
-	nameDestinations(dests, targets, []Place{{ID: 1, Name: "Sam's", Lat: 47.70004, Lon: -122.20008}})
-	if dests[0].Name != "Sam's" || dests[1].Name != "1 Elsewhere Rd" || dests[2].Name != "" {
-		t.Errorf("names = %q, %q, %q", dests[0].Name, dests[1].Name, dests[2].Name)
+	placeDestinations(dests, targets)
+	places := []Place{{ID: 1, Name: "Sam's", Lat: 47.70004, Lon: -122.20008}}
+	if a, b := dests[0].name(places), dests[1].name(places); a != "Sam's" || b != "1 Elsewhere Rd" {
+		t.Errorf("names = %q, %q", a, b)
 	}
 }
 

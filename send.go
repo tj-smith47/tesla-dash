@@ -15,11 +15,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -157,6 +159,7 @@ type sender struct {
 	state    string
 	seed     string
 	client   *http.Client
+	usage    meter
 
 	mu      sync.Mutex
 	access  string
@@ -170,14 +173,21 @@ type savedToken struct {
 	Refresh string `json:"refresh"`
 }
 
-// vins reads VIN, which names one car or several separated by commas.
-func vins() []string {
+// parseVINs splits a list of VINs separated by commas, leaving out what is
+// not one.
+func parseVINs(list string) []string {
 	var out []string
-	for _, v := range strings.Split(env("VIN"), ",") {
+	for _, v := range strings.Split(list, ",") {
 		if v = strings.TrimSpace(v); validVIN.MatchString(v) && !slices.Contains(out, v) {
 			out = append(out, v)
 		}
 	}
+	return out
+}
+
+// vins reads VIN, which names one car or several separated by commas.
+func vins() []string {
+	out := parseVINs(env("VIN"))
 	if len(out) == 0 {
 		log.Fatal("VIN must be a VIN, or several separated by commas")
 	}
@@ -229,6 +239,15 @@ func runSender() {
 		}
 		s.client.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}
 	}
+	s.usage.load(filepath.Join(filepath.Dir(s.state), "usage.json"))
+	stopped, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-stopped.Done()
+		// Counts wait up to a minute to be written.
+		s.usage.save()
+		os.Exit(0)
+	}()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /command", s.handleCommand)
 	mux.HandleFunc("GET /nearby", s.handleNearby)
@@ -237,12 +256,14 @@ func runSender() {
 	mux.HandleFunc("GET /name", s.handleName)
 	mux.HandleFunc("GET /model", s.handleModel)
 	mux.HandleFunc("GET /can", s.handleCan)
+	mux.HandleFunc("GET /usage", s.usage.handle)
 	mux.HandleFunc("GET /invoices", s.handleInvoices)
 	mux.HandleFunc("GET /read/{what}", s.handleRead)
 	mux.HandleFunc("GET /invoice/{id}", s.handleInvoice)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok")) })
-	log.Print("sender listening on :8081")
-	log.Fatal((&http.Server{Addr: ":8081", Handler: s.forCar(mux), ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
+	addr := cmp.Or(os.Getenv("LISTEN"), ":8081")
+	log.Printf("sender listening on %s", addr)
+	log.Fatal((&http.Server{Addr: addr, Handler: s.forCar(mux), ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }
 
 func (s *sender) handle(w http.ResponseWriter, r *http.Request) {
@@ -428,6 +449,8 @@ var reads = map[string]string{
 	"alerts":  "/api/1/vehicles/%s/recent_alerts",
 	"notes":   "/api/1/vehicles/%s/release_notes",
 	"drivers": "/api/1/vehicles/%s/drivers",
+	// The account, not a car.
+	"me":      "/api/1/users/me",
 	"service": "/api/1/vehicles/%s/service_data",
 	// The car answers this one itself, so it has to be awake.
 	"schedules": "/api/1/vehicles/%s/vehicle_data?endpoints=charge_schedule_data%%3Bpreconditioning_schedule_data",
@@ -440,7 +463,9 @@ func (s *sender) handleRead(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	path = fmt.Sprintf(path, s.car(r.Context()))
+	if strings.Contains(path, "%s") {
+		path = fmt.Sprintf(path, s.car(r.Context()))
+	}
 	if r.PathValue("what") != "schedules" {
 		s.pass(w, r, path, "application/json")
 		return
@@ -862,6 +887,7 @@ func (s *sender) requestAt(ctx context.Context, base, method, path string, body 
 		return 0, nil, err
 	}
 	defer func() { _ = res.Body.Close() }()
+	s.usage.count(method, path, res.StatusCode)
 	text, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer))
 	return res.StatusCode, text, err
 }

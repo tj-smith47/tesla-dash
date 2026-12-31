@@ -18,29 +18,42 @@ async function showDrive(found) {
   if (d) selectDrive(d);
 }
 
+const section = (label, rows) => (rows.length ? [el(`<span class="mono dim"></span>`, label), ...rows] : []);
+const middle = () => { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; };
+// How far a result is from the car, or from the middle of the map while the
+// car's position is not known.
+export function away(spot) { return miles(apart(state.now && state.now.lat ? state.now : middle(), spot)); }
+
+export function savedMatching(q) { return state.places.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())); }
+export function findAddresses(q) {
+  const { lat, lon } = middle();
+  return getJSON("api/search?" + new URLSearchParams({ q, lat, lon, view: viewBox() }));
+}
+// The rows of a result list: saved places, what belongs between, and the
+// addresses found. row draws one place.
+export function resultRows(mine, found, row, { between = [], failed, loading, far = t("search.far"), none = t("search.nothing") }) {
+  const out = [...section(t("search.places"), mine.map(row)), ...between], c = middle(), near = 80000;
+  // A plain word when no result is near the middle of the map: the map data
+  // is OpenStreetMap, which lacks some businesses, and a far-off namesake is
+  // otherwise all that shows.
+  if (found.length && found.every((h) => apart(c, h) > near)) out.push(empty(far));
+  out.push(...section(t("search.addresses"), found.map(row)));
+  // Until the search answers, empty rows hold its place.
+  if (loading) out.push(...[0, 1, 2].map(() => el(`<div class="result skeleton" aria-hidden="true"><b></b><span></span></div>`)));
+  else if (!out.length) out.push(empty(failed ? t("search.unavailable") : none));
+  return out;
+}
+
 function showResults(mine, found, failed, drives, loading) {
-  const box = $("results"), out = [];
-  const section = (label, entries) => { if (entries.length) out.push(el(`<span class="mono dim"></span>`, label), ...entries); };
-  const place = (it, detail) => result(it.name, detail, () => {
+  const box = $("results");
+  const place = (it) => result(it.name, it.saved ? it.detail : dots(it.detail, away(it)), () => {
     $("q").value = it.name;
     drop.setLngLat([it.lon, it.lat]).addTo(map);
     openPlace({ name: it.saved ? it.name : "", address: it.saved ? "" : [it.name, it.detail].filter(Boolean).join(", "), lat: it.lat, lon: it.lon, saved: !!it.saved, category: it.category, phone: it.phone, website: it.website });
   });
-  section(t("search.places"), mine.map((p) => place(p, p.detail)));
-  section(t("search.drives"), drives.map((d) => result(title(d.from) + " → " + title(d.to), dots(weekday(d.start) + " " + time(d.start), miles(d.meters), d.label), () => { closeResults(); showDrive(d); })));
-  // How far each result is from the middle of the map, and a plain word
-  // when none is near: the map data is OpenStreetMap, which lacks some
-  // businesses, and a far-off namesake is otherwise all that shows.
-  const c = map.getCenter(), middle = { lat: c.lat, lon: c.lng }, near = 80000;
-  // Distances are from the car; "near here" is about the map in view.
-  const car = state.now && state.now.lat ? state.now : middle;
-  if (found.length && found.every((h) => apart(middle, h) > near)) out.push(empty(t("search.far")));
-  section(t("search.addresses"), found.map((h) => place(h, dots(h.detail, miles(apart(car, h))))));
-  // Until the search answers, empty rows hold its place.
-  if (loading) out.push(...[0, 1, 2].map(() => el(`<div class="result skeleton" aria-hidden="true"><b></b><span></span></div>`)));
-  else if (!out.length) out.push(empty(failed ? t("search.unavailable") : t("search.nothing")));
+  const between = section(t("search.drives"), drives.map((d) => result(title(d.from) + " → " + title(d.to), dots(weekday(d.start) + " " + time(d.start), miles(d.meters), d.label), () => { closeResults(); showDrive(d); })));
   box.setAttribute("aria-busy", !!loading);
-  box.replaceChildren(...out);
+  box.replaceChildren(...resultRows(mine, found, place, { between, failed, loading }));
   box.hidden = false;
   $("q").setAttribute("aria-expanded", "true");
 }
@@ -51,15 +64,14 @@ $("q").addEventListener("input", (e) => {
   const q = e.target.value.trim();
   if (q.length < 2) return closeResults();
   typing = setTimeout(async () => {
-    const mine = state.places.filter((p) => p.name.toLowerCase().includes(q.toLowerCase())).map((p) => ({ ...p, detail: t("search.savedPlace"), saved: true }));
+    const mine = savedMatching(q).map((p) => ({ ...p, detail: t("search.savedPlace"), saved: true }));
     let failed = false;
-    const c = map.getCenter();
     // A list already open keeps its rows while the next answer comes.
     if ($("results").hidden) showResults(mine, [], false, [], true);
     const [found, drives] = await Promise.all([
-      getJSON("api/search?" + new URLSearchParams({ q, lat: c.lat, lon: c.lng, view: viewBox() })).catch(() => { failed = true; return []; }),
+      findAddresses(q).catch(() => { failed = true; return []; }),
       // Drives whose label, start or end matches, newest first.
-      getJSON("api/drives?" + new URLSearchParams({ q, brief: 1 })).then((r) => r.reverse().slice(0, 6)).catch(() => []),
+      getJSON("api/drives?" + new URLSearchParams({ q, brief: 1, limit: 6 })).then((r) => r.reverse()).catch(() => []),
     ]);
     if ($("q").value.trim() === q) showResults(mine, found, failed, drives);
   }, 250);

@@ -1,0 +1,41 @@
+# tesla-dash with a made-up car, to look around without a Tesla:
+#
+#   docker compose -f demo.yaml up -d      # http://127.0.0.1:8080
+#   docker compose -f demo.yaml down -v    # stop it and delete its data
+name: tesla-dash-demo
+services:
+  site:
+    image: ${IMAGE:-ghcr.io/tj-smith47/tesla-dash:latest}
+    build: ../..
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DEMO: "1"
+      DATABASE_URL: postgres://dash:demo@db:5432/dash
+      TILES_DIR: /tiles
+      # The made-up car drives around Seattle.
+      TZ: America/Los_Angeles
+    volumes:
+      - tiles:/tiles
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+
+  # Reachable only by the site, and holds nothing real.
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dash
+      POSTGRES_PASSWORD: demo
+      POSTGRES_DB: dash
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dash"]
+      interval: 5s
+      retries: 12
+
+volumes:
+  db:
+  tiles:

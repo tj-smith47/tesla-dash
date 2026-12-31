@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -142,7 +143,7 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	added, err := tx.Exec(ctx, `INSERT INTO readings (vin, ts, field, value) SELECT vin, ts, field, value FROM incoming i WHERE NOT EXISTS (SELECT FROM readings r WHERE r.vin = i.vin AND r.field = i.field AND r.ts = i.ts)`)
+	added, err := restored(ctx, tx)
 	if err == nil {
 		err = tx.Commit(ctx)
 	}
@@ -150,11 +151,41 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 		return
 	}
-	done := say("backup.done", "readings", fmt.Sprint(added.RowsAffected()))
+	done := say("backup.done", "readings", fmt.Sprint(added))
 	if other > 0 {
-		done = say("backup.doneAlso", "readings", fmt.Sprint(added.RowsAffected()), "other", fmt.Sprint(other))
+		done = say("backup.doneAlso", "readings", fmt.Sprint(added), "other", fmt.Sprint(other))
 	}
 	_, _ = fmt.Fprint(w, done.in(a.lang(ctx)))
+}
+
+// restored moves the incoming readings that are new into place and drops
+// what was stored about the time they are from, saying how many there were.
+func restored(ctx context.Context, tx pgx.Tx) (added int, err error) {
+	type part struct {
+		VIN   string
+		First time.Time
+		Count int
+	}
+	rows, err := tx.Query(ctx, `WITH added AS (INSERT INTO readings (vin, ts, field, value) SELECT vin, ts, field, value FROM incoming i
+			WHERE NOT EXISTS (SELECT FROM readings r WHERE r.vin = i.vin AND r.field = i.field AND r.ts = i.ts) RETURNING vin, ts)
+		SELECT vin, min(ts), count(*) FROM added GROUP BY vin`)
+	if err != nil {
+		return 0, err
+	}
+	parts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[part])
+	if err != nil || len(parts) == 0 {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `LOCK TABLE summarized IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return 0, err
+	}
+	for _, p := range parts {
+		added += p.Count
+		if err := forget(ctx, tx, p.VIN, p.First); err != nil {
+			return 0, err
+		}
+	}
+	return added, nil
 }
 
 // tableRow is one row of a small table, as a backup carries it.

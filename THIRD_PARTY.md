@@ -10,6 +10,12 @@ Bundled in this repository, under `web/`:
 | Noto Sans (map labels) | `web/fonts/` | SIL Open Font License 1.1 |
 | Inter, Space Grotesk, JetBrains Mono | `web/uifonts/` | SIL Open Font License 1.1 |
 
+Under `demo/`:
+
+| What | Where | License |
+|---|---|---|
+| Routes around Seattle for the demo, from OpenStreetMap through OSRM | `demo/routes.json` | ODbL |
+
 Downloaded or run at your site, not included here:
 
 | What | Used for | License |

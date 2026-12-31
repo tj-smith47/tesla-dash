@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"encoding/json"
@@ -95,9 +96,36 @@ CREATE TABLE IF NOT EXISTS heads_up (
 	message    text NOT NULL,
 	link       boolean NOT NULL DEFAULT false
 );
+CREATE TABLE IF NOT EXISTS signal_counts (
+	month   text PRIMARY KEY,
+	signals bigint NOT NULL,
+	since   timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS labels (
 	start timestamptz PRIMARY KEY,
 	label text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS summarized (
+	vin    text PRIMARY KEY,
+	format text NOT NULL,
+	seen   bigint NOT NULL
+);
+CREATE TABLE IF NOT EXISTS drive_summaries (
+	vin       text NOT NULL,
+	start     timestamptz NOT NULL,
+	stop      timestamptz NOT NULL,
+	estimated boolean NOT NULL,
+	heading   jsonb,
+	drive     jsonb NOT NULL,
+	track     json NOT NULL,
+	PRIMARY KEY (vin, start)
+);
+CREATE TABLE IF NOT EXISTS health_days (
+	vin      text NOT NULL,
+	day      date NOT NULL,
+	range    double precision,
+	capacity double precision,
+	PRIMARY KEY (vin, day)
 );
 `
 
@@ -113,13 +141,36 @@ func env(key string) string {
 	return v
 }
 
+// errDemoVIN refuses a demo of a real car.
+var errDemoVIN = errors.New("DEMO=1 shows a made-up car, so it cannot be used together with VIN: unset one of them")
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "sender" {
 		runSender()
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "check" {
+		if !runCheck(context.Background(), os.Stdout) {
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	demo := os.Getenv("DEMO") == "1"
+	senderURL, cover := os.Getenv("SENDER_URL"), os.Getenv("TILES_COVER")
+	var fleet []string
+	if demo {
+		if os.Getenv("VIN") != "" {
+			slog.Error(errDemoVIN.Error())
+			os.Exit(2)
+		}
+		// Nothing a visitor of the demo does may reach a real car.
+		fleet, senderURL, cover = []string{demoVIN}, "", cmp.Or(cover, demoCover)
+	} else {
+		fleet = vins()
+	}
 
 	db, err := pgxpool.New(ctx, env("DATABASE_URL"))
 	if err != nil {
@@ -130,6 +181,13 @@ func main() {
 	if _, err := db.Exec(ctx, schema); err != nil {
 		slog.Error("database schema", "err", err)
 		os.Exit(1)
+	}
+
+	if demo {
+		if err := seedDemo(ctx, db); err != nil {
+			slog.Error("demo data", "err", err)
+			os.Exit(1)
+		}
 	}
 
 	// Trips were first counted from the place named Home; mark it once, so
@@ -150,23 +208,28 @@ func main() {
 		os.Exit(1)
 	}
 
-	coverHistory(ctx, db, maps)
-	if box := os.Getenv("TILES_COVER"); box != "" {
-		go maps.coverBox(box)
+	// Reads every position ever recorded, so the site does not wait for it.
+	go coverHistory(ctx, db, maps)
+	if cover != "" {
+		go maps.coverBox(cover)
 	}
 
-	fleet := vins()
 	if err := carViews(ctx, db, fleet); err != nil {
 		slog.Error("database views", "err", err)
 		os.Exit(1)
 	}
+	go func() {
+		if err := timeIndex(ctx, db); err != nil {
+			slog.Error("index readings by time", "err", err)
+		}
+	}()
 	var geo *geocoder
 	if base := os.Getenv("GEOCODER_URL"); base != "" {
 		geo = newGeocoder(base, db)
 	}
 	var g garage
 	for _, vin := range fleet {
-		g = append(g, &api{vin: vin, db: carDB{db, vin}, pool: db, geo: geo, maps: maps, sender: os.Getenv("SENDER_URL"), alertURL: os.Getenv("ALERT_URL"), router: strings.TrimRight(os.Getenv("ROUTER_URL"), "/")})
+		g = append(g, &api{vin: vin, db: carDB{db, vin}, pool: db, geo: geo, maps: maps, sender: senderURL, alertURL: os.Getenv("ALERT_URL"), router: strings.TrimRight(os.Getenv("ROUTER_URL"), "/")})
 	}
 	for _, a := range g {
 		a.cars = g
@@ -183,14 +246,30 @@ func main() {
 			}
 		}
 	}
+	// Done ahead of the first visit, which would otherwise wait for it.
+	go func() {
+		for _, a := range g {
+			began := time.Now()
+			if err := a.summarize(ctx); err != nil {
+				slog.Error("store drives", "err", err)
+				continue
+			}
+			slog.Info("drives stored", "took", time.Since(began).Round(time.Millisecond))
+		}
+	}()
 	// CAR_MODEL and CAR_COLOR describe the first car.
 	for key, into := range map[string]*atomic.Pointer[string]{"CAR_MODEL": &g[0].model, "CAR_COLOR": &g[0].color} {
 		if v := os.Getenv(key); v != "" {
 			into.Store(&v)
 		}
 	}
-	client := subscribe(ctx, g, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"))
-	defer client.Disconnect(250)
+	if !demo {
+		if err := g[0].startSignalCount(ctx); err != nil {
+			slog.Error("signal count", "err", err)
+		}
+		client := subscribe(ctx, g, maps, env("MQTT_URL"), env("MQTT_USER"), env("MQTT_PASSWORD"))
+		defer client.Disconnect(250)
+	}
 	pages, _ := fs.Sub(web, "web")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/drives", g.each((*api).handleDrives))
@@ -221,6 +300,8 @@ func main() {
 	}))
 	mux.HandleFunc("PUT /api/places/{id}/price", g.each((*api).handlePlacePrice))
 	mux.HandleFunc("GET /api/setup", g.each((*api).handleSetup))
+	// Tesla bills the account, so this one is not about a car.
+	mux.HandleFunc("GET /api/usage", g.each((*api).handleUsage))
 	mux.HandleFunc("GET /api/headsup", g.each((*api).handleHeadsUps))
 	mux.HandleFunc("POST /api/headsup", g.each((*api).handleSaveHeadsUp))
 	mux.HandleFunc("DELETE /api/headsup/{id}", g.each((*api).handleDropHeadsUp))
@@ -228,6 +309,7 @@ func main() {
 	mux.HandleFunc("GET /api/backup", g.each((*api).handleBackup))
 	mux.HandleFunc("POST /api/backup", g.each((*api).handleRestore))
 	mux.HandleFunc("GET /api/insights", g.each((*api).handleInsights))
+	mux.HandleFunc("GET /api/sentry", g.each((*api).handleSentry))
 	mux.HandleFunc("GET /api/prefs", g.each((*api).handlePrefs))
 	mux.HandleFunc("PUT /api/prefs", g.each((*api).handlePrefs))
 	mux.HandleFunc("POST /api/command", g.each(func(a *api, w http.ResponseWriter, r *http.Request) {
@@ -237,6 +319,8 @@ func main() {
 	mux.HandleFunc("GET /api/schedules", g.each((*api).handleSchedules))
 	mux.HandleFunc("GET /api/alerts", g.each((*api).handleAlerts))
 	mux.HandleFunc("GET /api/drivers", g.each((*api).handleDrivers))
+	mux.HandleFunc("GET /api/profile/picture", g.each((*api).handlePicture))
+	mux.HandleFunc("GET /api/profile", g.each((*api).handleProfile))
 	mux.HandleFunc("GET /api/service", g.each((*api).handleService))
 	mux.HandleFunc("GET /api/notes", g.each((*api).handleNotes))
 	mux.HandleFunc("GET /api/curve", g.each((*api).handleCurve))
@@ -266,7 +350,7 @@ func main() {
 		}
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	srv := &http.Server{Addr: ":8080", Handler: (&login{password: os.Getenv("PASSWORD"), lang: g[0].lang}).guard(http.NewCrossOriginProtection().Handler(mux)), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: cmp.Or(os.Getenv("LISTEN"), ":8080"), Handler: (&login{password: os.Getenv("PASSWORD"), lang: g[0].lang}).guard(http.NewCrossOriginProtection().Handler(compressed(mux))), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -296,16 +380,10 @@ func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandl
 	}
 	// What the car last said, so alerts work from the start and not only
 	// after each value next changes. Nothing is announced from old readings.
-	if rows, err := db.Query(ctx, `SELECT DISTINCT ON (field) field, value, ts FROM readings WHERE field IN ('Gear', 'Locked', 'LocatedAtHome', 'DetailedChargeState', 'BatteryLevel', 'ChargeLimitSoc', 'SoftwareUpdateVersion') ORDER BY field, ts DESC`); err == nil {
-		for rows.Next() {
-			var field string
-			var value []byte
-			var at time.Time
-			if rows.Scan(&field, &value, &at) == nil {
-				car.reading(field, value, at)
-			}
+	if last, err := a.latest(ctx, true, "Gear", "Locked", "LocatedAtHome", "DetailedChargeState", "BatteryLevel", "ChargeLimitSoc", "SoftwareUpdateVersion"); err == nil {
+		for _, rd := range last {
+			car.reading(rd.Field, rd.Value, rd.TS)
 		}
-		rows.Close()
 	}
 	// Alerts that come due with time rather than with a reading.
 	go func() {
@@ -349,7 +427,7 @@ func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandl
 		if field == "VehicleName" {
 			a.setName(m.Payload())
 		}
-		if _, err := db.Exec(ctx, `INSERT INTO readings (field, value) VALUES ($1, $2)`, field, m.Payload()); err != nil {
+		if _, err := db.Exec(ctx, storeSignal, field, m.Payload(), time.Now().UTC().Format(monthForm)); err != nil {
 			slog.Error("store reading", "field", field, "err", err)
 		}
 		// Where the car is and where it is headed both need street-level

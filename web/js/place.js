@@ -2,9 +2,9 @@ import { $, ask, getJSON, json, page, reason, SHARED, state } from "./core.js";
 import { offerClimate } from "./command.js";
 import { title } from "./drives.js";
 import { t } from "./lang.js";
-import { drop, flyTo, map, padding, ring } from "./map.js";
+import { drop, flyTo, map, ring } from "./map.js";
 import { closePlayer } from "./playback.js";
-import { el, empty, say } from "./ui.js";
+import { el, empty, inParts, say } from "./ui.js";
 import { dayLabel, dots, duration, money, time } from "./units.js";
 
 export async function openPlace(spot) {
@@ -20,7 +20,7 @@ export async function openPlace(spot) {
   $("side").setAttribute("data-open", "");
   renderPlace();
   ring.setLngLat([spot.lon, spot.lat]).addTo(map);
-  flyTo(spot, 14, { padding: padding() });
+  flyTo(spot, 14);
   $("visits").replaceChildren(empty(t("place.loadingVisits")));
   const at = new URLSearchParams({ lat: spot.lat, lon: spot.lon });
   const current = () => state.place?.lat === spot.lat && state.place?.lon === spot.lon;
@@ -77,11 +77,13 @@ function renderPlace() {
 function renderVisits(visits) {
   $("visits-title").textContent = visits.length ? t("count.visits", { n: visits.length }) : t("place.visits");
   if (!visits.length) return $("visits").replaceChildren(empty(t("place.noVisits")));
-  $("visits").replaceChildren(...visits.map((v) => {
+  const visit = (v) => {
     const a = v.arrive, l = v.leave;
     const when = a && l ? time(a) + " – " + time(l) + " · " + duration((new Date(l) - new Date(a)) / 1000) : a ? t("place.stillHere", { time: time(a) }) : t("place.left", { time: time(l) });
     return el(`<div class="visit"></div>`, el(`<b></b>`, dayLabel(a || l) + " · " + when), el(`<span></span>`, dots(v.from && t("place.from", { place: title(v.from) }), v.to && t("place.thenTo", { place: title(v.to) }))));
-  }));
+  };
+  $("visits").replaceChildren();
+  inParts($("visits"), function* () { for (const v of visits) { $("visits").append(visit(v)); yield; } }());
 }
 
 export function closePlace() {
@@ -173,9 +175,12 @@ $("place-price").addEventListener("change", async () => {
   }
 });
 
-// The car searches for an address it is sent, so only one with a house number
-// goes along; any other place is sent by its position alone.
-export function streetAddress(p) { return /^\d/.test(p.address || "") ? p.address : ""; }
+// The car searches for the text it is sent and shows what it finds, so a
+// street address goes along, alone or after a business's name; the car then
+// shows the business where a bare position shows as coordinates. Text with
+// no house number could match anywhere, so that place is sent by its
+// position alone.
+export function streetAddress(p) { return /(^|,\s*)\d+\s+\S/.test(p.address || "") ? p.address : ""; }
 $("send").addEventListener("click", async () => {
   const p = state.place, status = $("send-status");
   $("send").disabled = true;
@@ -193,7 +198,7 @@ $("send").addEventListener("click", async () => {
 // --- dropping a pin -------------------------------------------------------
 
 function dropPin(lngLat) {
-  if (SHARED) return;
+  if (SHARED || state.picking) return;
   drop.setLngLat(lngLat).addTo(map);
   openPlace({ name: "", address: "", lat: lngLat.lat, lon: lngLat.lng, saved: false });
 }
