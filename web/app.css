@@ -396,6 +396,10 @@ body.playing-open .vitals { display: none; }
 .grip::after { content: ""; position: absolute; top: 50%; left: 5px; width: 4px; height: 44px; margin-top: -22px; border-radius: 2px; background: var(--line); transition: background 0.15s; }
 .grip:hover::after, .grip:focus-visible::after, .grip.dragging::after { background: var(--blue); }
 @media (max-width: 760px) { .grip { display: none; } }
+/* iOS enlarges the whole page when a field with smaller text is tapped, and
+   leaves it enlarged. A double tap does the same outside the map. */
+html { touch-action: manipulation; }
+@media (pointer: coarse) { input, select, textarea { font-size: 16px !important; } }
 .place-bar { display: flex; align-items: center; justify-content: space-between; }
 .place-bar .round { width: 32px; height: 32px; color: var(--dim); }
 .biz-pop .maplibregl-popup-content { padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; color: var(--text); overflow: hidden; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }

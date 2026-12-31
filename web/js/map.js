@@ -183,12 +183,19 @@ document.addEventListener("wheel", (e) => {
   e.preventDefault();
   if (!e.target.closest("#map")) map.zoomTo(map.getZoom() - e.deltaY / 100, { duration: 0 });
 }, { passive: false });
-// Safari reports a trackpad pinch as gesture events, with no touches.
+// Safari reports a trackpad pinch as gesture events, with no touches. A page
+// that is enlarged all the same keeps its own pinch, the only way back.
+const enlarged = () => window.visualViewport?.scale > 1.01;
 let pinchFrom = null, fingers = 0;
 for (const t of ["touchstart", "touchend", "touchcancel"]) document.addEventListener(t, (e) => { fingers = e.touches.length; }, { passive: true });
-document.addEventListener("gesturestart", (e) => { e.preventDefault(); pinchFrom = map.getZoom(); });
-document.addEventListener("gesturechange", (e) => {
+document.addEventListener("gesturestart", (e) => {
+  if (enlarged()) return;
   e.preventDefault();
-  if (pinchFrom != null && (!fingers || !e.target.closest("#map"))) map.zoomTo(pinchFrom + Math.log2(e.scale), { duration: 0 });
+  pinchFrom = map.getZoom();
 });
-document.addEventListener("gestureend", (e) => { e.preventDefault(); pinchFrom = null; });
+document.addEventListener("gesturechange", (e) => {
+  if (pinchFrom == null) return;
+  e.preventDefault();
+  if (!fingers || !e.target.closest("#map")) map.zoomTo(pinchFrom + Math.log2(e.scale), { duration: 0 });
+});
+document.addEventListener("gestureend", () => { pinchFrom = null; });
