@@ -192,7 +192,8 @@ func (a *api) handleSendAll(w http.ResponseWriter, r *http.Request) {
 	a.handlePlan(w, r)
 }
 
-// reached is the stop a car parked at this position has arrived at, or nil. A
+// reached is the stop a car that has stopped at this position has arrived
+// at, or nil. A
 // stop counts however the car was told to go there, by this site, on its own
 // screen or not at all. Only a trip set to leave later waits: being at its
 // first stop today does not begin it.
@@ -213,8 +214,8 @@ func started(stops []PlanStop) bool {
 	return slices.ContainsFunc(stops, func(s PlanStop) bool { return s.SentAt != nil })
 }
 
-// advancePlan runs when the car parks. The stop it parked at is marked
-// reached, and on a trip started from the site the next one goes to the car.
+// advancePlan runs when the car parks, or stops without park for long enough
+// to count. The stop it is at is marked reached, and on a trip started from the site the next one goes to the car.
 func (a *api) advancePlan(ctx context.Context, at position) {
 	stops, err := a.plan(ctx)
 	if err != nil {

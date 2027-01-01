@@ -83,7 +83,7 @@ type End struct {
 	Home bool `json:"home"`
 }
 
-// Drive is one continuous trip, from pulling away to parking.
+// Drive is one continuous trip, from pulling away to the next stop.
 type Drive struct {
 	Start  time.Time `json:"start"`
 	End    time.Time `json:"end"`
@@ -116,6 +116,12 @@ const (
 	// The car reports a position only when it moves, so a silence this long
 	// means it stopped, even when no gear change was recorded.
 	stopGap = 5 * time.Minute
+	// A car that stays within this distance of a spot has not moved on: a
+	// drive-through lane or a pick-up bay is this long.
+	dwellMeters = 75
+	// Staying this long at the spot the navigation is set to is an arrival,
+	// with or without a shift into park.
+	arrivalWait = time.Minute
 	// The position of a navigation destination follows its name by up to this
 	// long.
 	destinationLag = 5 * time.Second
@@ -142,6 +148,71 @@ func meters(lat1, lon1, lat2, lon2 float64) float64 {
 	return 2 * r * math.Asin(math.Sqrt(a))
 }
 
+// stopWait is how long the car must stay at a spot before that counts as a
+// stop although it was never put in park. Right at the navigation's
+// destination a short wait is enough; a red light down the street from it is
+// not there yet. Anywhere else it takes as long as the silence that
+// already ends a drive, so a red light or a queue of traffic is not a stop.
+func stopWait(lat, lon float64, dest *position) time.Duration {
+	if dest != nil && meters(lat, lon, dest.Lat, dest.Lon) <= dwellMeters {
+		return arrivalWait
+	}
+	return stopGap
+}
+
+// stops finds where the car stayed at one spot for long enough to have
+// stopped there, as index ranges of pts: the first and the last position at
+// the spot.
+func stops(pts []Point, dests []Destination) [][2]int {
+	var out [][2]int
+	var dest *position
+	d := 0
+	for i := 0; i < len(pts); i++ {
+		for ; d < len(dests) && !dests[d].T.After(pts[i].T); d++ {
+			dest = nil
+			if dests[d].Name != "" {
+				dest = dests[d].At
+			}
+		}
+		j := i
+		for j+1 < len(pts) && meters(pts[i].Lat, pts[i].Lon, pts[j+1].Lat, pts[j+1].Lon) <= dwellMeters {
+			j++
+		}
+		if pts[j].T.Sub(pts[i].T) >= stopWait(pts[i].Lat, pts[i].Lon, dest) {
+			out = append(out, [2]int{i, j})
+			i = j
+		}
+	}
+	return out
+}
+
+// legs cuts one stretch out of park at the stops made along it. A stop only
+// counts when the car came from somewhere else and clearly drove on after
+// it: waiting at the start, or creeping through a car park before parking,
+// belongs to the one drive.
+func legs(pts []Point, dests []Destination) [][]Point {
+	gone := func(part []Point, from Point) bool {
+		return slices.ContainsFunc(part, func(p Point) bool { return meters(p.Lat, p.Lon, from.Lat, from.Lon) > leftMeters })
+	}
+	var out [][]Point
+	from := 0
+	for _, s := range stops(pts, dests) {
+		at := pts[s[0]]
+		if !gone(pts[s[1]:], at) {
+			continue
+		}
+		if gone(pts[from:s[0]], at) {
+			out = append(out, pts[from:s[0]+1])
+			from = s[1]
+		} else if len(out) > 0 {
+			// Still at the stop before: the queue moved up. The next
+			// drive begins when the car leaves for good.
+			from = s[1]
+		}
+	}
+	return append(out, pts[from:])
+}
+
 // segment splits recorded positions into drives. All inputs must be sorted by
 // time. gears and dests may start before the first point so the state at the
 // start of the range is known.
@@ -149,14 +220,17 @@ func segment(points []Point, gears []GearChange, dests []Destination, counters [
 	var drives []Drive
 	var cur []Point
 	flush := func() {
-		if d, ok := newDrive(cur, dests, counters, places); ok {
-			drives = append(drives, d)
+		for _, leg := range legs(cur, dests) {
+			if d, ok := newDrive(leg, dests, counters, places); ok {
+				drives = append(drives, d)
+			}
 		}
 		cur = nil
 	}
 	g, parked := 0, false
 	for _, p := range points {
-		// Going into park ends a drive and coming out of it starts one.
+		// Going into park ends a drive and coming out of it starts one. A
+		// stop made without park is found afterwards, from the positions.
 		// Positions reported while parked are kept as a candidate of their
 		// own: GPS drift is too short to count as a drive, and real movement
 		// means the shift out of park was never recorded, which must not

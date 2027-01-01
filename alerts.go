@@ -61,6 +61,43 @@ func (w *watcher) parked(places []Place) *words {
 	return nil
 }
 
+// lingering notices, as readings arrive, that the car has stopped somewhere
+// without being put in park: at a drive-through, or to let someone out. It
+// uses the rule the drive history is cut by.
+type lingering struct {
+	at    position
+	since time.Time
+	// dest is where the navigation is set to, nil when it is off.
+	dest *position
+	// told is set once the stop at this spot has been reported.
+	told bool
+	// parked is set while the car is in park, which is a stop already.
+	parked bool
+}
+
+// moved takes a new position. Leaving the spot starts the wait again.
+func (l *lingering) moved(p position, now time.Time) {
+	if l.since.IsZero() || meters(l.at.Lat, l.at.Lon, p.Lat, p.Lon) > dwellMeters {
+		l.at, l.since, l.told = p, now, false
+	}
+}
+
+// shifted takes a gear change. Time spent in park does not count towards a
+// stop made out of it.
+func (l *lingering) shifted(parked bool, now time.Time) {
+	l.since, l.told, l.parked = now, false, parked
+}
+
+// stopped reports, once for each spot, that the car has now been there for
+// long enough to have stopped.
+func (l *lingering) stopped(now time.Time) bool {
+	if l.told || l.parked || l.since.IsZero() || now.Sub(l.since) < stopWait(l.at.Lat, l.at.Lon, l.dest) {
+		return false
+	}
+	l.told = true
+	return true
+}
+
 // post sends a message to a notification address. One body serves the
 // common receivers: Home Assistant and automation tools read message, the
 // Apprise API reads title and body, and ntfy reads topic, title and message.

@@ -461,6 +461,12 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	if now.Driving && parked != nil {
 		_ = a.db.QueryRow(ctx, `SELECT min(ts) FROM readings WHERE field = 'Gear' AND ts > $1`, *parked).Scan(&left)
 		now.Since = left
+		// A stop made without park began a new drive as well.
+		if left != nil {
+			if drives, err := a.cut(ctx, *left, time.Now()); err == nil && len(drives) > 0 && drives[len(drives)-1].Start.After(*left) {
+				now.Since = &drives[len(drives)-1].Start
+			}
+		}
 	} else {
 		now.Since = parked
 	}

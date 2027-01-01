@@ -29,7 +29,7 @@ const (
 	// summaryFormat goes up with any change to how readings are cut into
 	// drives or days, or to what is stored of them. Rows stored under
 	// another number are dropped and made again.
-	summaryFormat = 1
+	summaryFormat = 2
 	// A drive is stored once it is this old. Readings are stamped as they
 	// arrive, so by then all of its own are in.
 	settled = time.Hour

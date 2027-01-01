@@ -371,7 +371,7 @@ func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandl
 	prefix := "telemetry/" + a.vin + "/v/"
 	// The broker client delivers messages one at a time, in order, so the
 	// watcher needs no lock.
-	watch := &watcher{}
+	watch, still := &watcher{}, &lingering{}
 	car, out := &carState{}, &leaving{}
 	tell := func(al *alert) {
 		if al != nil && a.alertURL != "" && a.setting(ctx, al.key) {
@@ -383,6 +383,9 @@ func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandl
 	if last, err := a.latest(ctx, true, "Gear", "Locked", "LocatedAtHome", "DetailedChargeState", "BatteryLevel", "ChargeLimitSoc", "SoftwareUpdateVersion"); err == nil {
 		for _, rd := range last {
 			car.reading(rd.Field, rd.Value, rd.TS)
+			if rd.Field == "Gear" {
+				still.parked = string(rd.Value) == `"ShiftStateP"`
+			}
 		}
 	}
 	// Alerts that come due with time rather than with a reading.
@@ -451,10 +454,31 @@ func (a *api) watch(ctx context.Context, maps *tiles) (string, mqtt.MessageHandl
 		} else if field == "DestinationName" && string(m.Payload()) == "null" {
 			go a.hold(ctx, nil, watch.prev)
 		}
+		parked := string(m.Payload()) == `"ShiftStateP"`
+		now := time.Now()
+		switch p, ok := parsePosition(m.Payload()); {
+		case field == "Location" && ok:
+			still.moved(p, now)
+		case field == "DestinationLocation" && ok:
+			still.dest = &p
+		case field == "DestinationName" && string(m.Payload()) == "null":
+			still.dest = nil
+		case field == "Gear":
+			still.shifted(parked, now)
+		}
+		// Any reading can be the one that shows the wait is over: a car
+		// standing still reports no positions.
+		if still.stopped(now) {
+			go a.advancePlan(ctx, still.at)
+			if places, err := a.places(ctx); err == nil {
+				if msg := watch.parked(places); msg != nil {
+					go a.notify(ctx, msg)
+				}
+			}
+		}
 		if field != "Location" && field != "Gear" {
 			return
 		}
-		parked := string(m.Payload()) == `"ShiftStateP"`
 		if field == "Gear" && parked && watch.prev != nil {
 			// Sending can wait on a sleeping car, and must not hold up the
 			// readings behind it.
