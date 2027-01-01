@@ -1,5 +1,5 @@
 import { $, CAR, getJSON, reason, state, sum } from "./core.js";
-import { command } from "./command.js";
+import { command, commandToggle } from "./command.js";
 import { title } from "./drives.js";
 import { t } from "./lang.js";
 import { openPlace } from "./place.js";
@@ -9,16 +9,6 @@ import { chart, chip, chipRow, download, el, empty, inParts, moreFrom, row, slid
 import { date, dayLabel, dots, duration, kwh, money, percent, time } from "./units.js";
 import { number } from "./vitals.js";
 
-// One button for the charge port, saying what a press does now.
-function port(open) {
-  const b = chip("", async () => {
-    if (await command(b.closest(".charge-control").querySelector("[role=status]"), { action: "port", on: !open }, open ? t("body.portClosed") : t("body.portOpened"))) show(open = !open);
-  }, "needs-commands");
-  const show = () => { b.textContent = open ? t("body.closePort") : t("body.openPort"); };
-  show();
-  return b;
-}
-
 // The charge limit, the current and the schedules, sent to the car. What is shown
 // is the car's last report.
 function chargeControl() {
@@ -27,9 +17,10 @@ function chargeControl() {
     if (await command(status, { action: "limit", percent: v }, t("charging.limitSet", { limit: percent(v) }))) state.limit = v;
   });
   const buttons = chipRow([
-    chip(t("charging.start"), () => command(status, { action: "start" }, t("charging.started"))),
-    chip(t("charging.stop"), () => command(status, { action: "stop" }, t("charging.stopped"))),
-    port(r.ChargePortDoorOpen === true),
+    commandToggle(status, (r) => ["DetailedChargeStateCharging", "DetailedChargeStateStarting"].includes(r.DetailedChargeState),
+      [t("charging.start"), { action: "start" }, t("charging.started")], [t("charging.stop"), { action: "stop" }, t("charging.stopped")]),
+    commandToggle(status, (r) => r.ChargePortDoorOpen === true,
+      [t("body.openPort"), { action: "port", on: true }, t("body.portOpened")], [t("body.closePort"), { action: "port", on: false }, t("body.portClosed")], "needs-commands"),
   ]);
   // The charging current, up to what the charger and cable allow.
   const allowed = number(r, "ChargeCurrentRequestMax"), most = allowed >= 5 ? Math.round(allowed) : 48;

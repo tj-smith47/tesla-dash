@@ -40,6 +40,7 @@ export async function refreshVitals() {
   try { car = await getJSON("api/car"); } catch (err) { return; }
   const r = car.readings, num = (k) => number(r, k), cells = [];
   state.car = r;
+  for (const b of document.querySelectorAll("[data-follows]")) b.follow();
   const limit = num("ChargeLimitSoc"), battery = num("BatteryLevel");
   if (limit != null) state.limit = Math.round(limit);
   if (battery != null) cells.push(vital("Battery", t("readings.battery"), percent(battery), num("RatedRange") != null ? far(num("RatedRange")) : "", { warn: battery < 20 }));

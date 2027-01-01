@@ -1,5 +1,5 @@
 import { $, getJSON, page, reason, state } from "./core.js";
-import { command, commandSwitch } from "./command.js";
+import { command, commandSwitch, commandToggle } from "./command.js";
 import { t } from "./lang.js";
 import { schedules } from "./schedules.js";
 import { chip, chipRow, el, empty, fieldLabel, heading, inputRow, more, moreFrom, openSheet, pick, row, say, segments, sliderRow, stat, stats, statusLine, switchRow, tabAction } from "./ui.js";
@@ -89,6 +89,8 @@ function seatControl(r, status) {
   return cabin;
 }
 
+const WINDOWS = ["FdWindow", "FpWindow", "RdWindow", "RpWindow"];
+
 // Locks, sentry, trunks, windows, lights and horn. The ones that open the car ask
 // first.
 function bodyControl() {
@@ -100,11 +102,11 @@ function bodyControl() {
   const buttons = [
     [t("body.openTrunk"), { action: "trunk", which: "rear" }, t("body.trunkOpened"), t("body.askTrunk")],
     [t("body.openFrunk"), { action: "trunk", which: "front" }, t("body.frunkOpened"), t("body.askFrunk")],
-    [t("body.ventWindows"), { action: "windows", on: true }, t("body.windowsVented"), t("body.askVent")],
-    [t("body.closeWindows"), { action: "windows", on: false }, t("body.windowsClosed")],
     [t("body.flash"), { action: "flash" }, t("body.flashed")],
     [t("body.honk"), { action: "honk" }, t("body.honked")],
   ].map(([label, body, done, ask]) => chip(label, () => { if (!ask || confirm(ask)) command(status, body, done); }));
+  buttons.splice(2, 0, commandToggle(status, (r) => WINDOWS.some((k) => r[k] && r[k] !== "WindowStateClosed"),
+    [t("body.ventWindows"), { action: "windows", on: true }, t("body.windowsVented"), t("body.askVent")], [t("body.closeWindows"), { action: "windows", on: false }, t("body.windowsClosed")]));
   const r = state.car || {};
   buttons.push(chip(t("remote.start"), () => { if (confirm(t("remote.ask"))) command(status, { action: "remote_start" }, t("remote.started")); }));
   if (r.HomelinkNearby === true) {
@@ -247,7 +249,7 @@ function openings(r) {
   const block = (title, pairs) => el(`<div class="stat wide"></div>`, el(`<span class="mono dim"></span>`, title), el(`<div class="tires"></div>`, ...pairs.map(([label, value, open]) =>
     el(`<span></span>`, el(`<span class="dim"></span>`, label), el(`<span${open ? ` class="low"` : ""}></span>`, value || "–")))));
   const sides = [t("openings.driver"), t("openings.passenger"), t("openings.rearDriver"), t("openings.rearPassenger")];
-  const doors = ["DriverFront", "PassengerFront", "DriverRear", "PassengerRear", "TrunkFront", "TrunkRear"], windows = ["FdWindow", "FpWindow", "RdWindow", "RpWindow"];
+  const doors = ["DriverFront", "PassengerFront", "DriverRear", "PassengerRear", "TrunkFront", "TrunkRear"], windows = WINDOWS;
   const window = { WindowStateClosed: t("openings.closed"), WindowStatePartiallyOpen: t("openings.partly"), WindowStateOpened: t("openings.open") };
   // The driver's belt comes as yes or no, the passenger's as a named state.
   const belt = { true: t("belts.on"), false: t("belts.off"), BuckleStatusLatched: t("belts.on"), BuckleStatusUnlatched: t("belts.off"), BuckleStatusFaulted: t("belts.fault") };
