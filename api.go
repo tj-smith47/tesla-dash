@@ -114,7 +114,25 @@ func (a *api) dress(ctx context.Context, drives []Drive) error {
 		drives[i].name(places)
 	}
 	a.geo.address(ctx, drives)
+	carry(drives)
 	return a.label(ctx, drives)
+}
+
+// carry describes the start of a drive as the end of the drive before it
+// when the car had not left that spot. Moving across a car park is too
+// short to be a drive, and the business nearest the new parking space is
+// not where the car had been.
+func carry(drives []Drive) {
+	for i := 1; i < len(drives); i++ {
+		to, from := drives[i-1].To, &drives[i].From
+		if meters(to.Lat, to.Lon, from.Lat, from.Lon) > placeRadiusMeters {
+			continue
+		}
+		from.Address = to.Address
+		if from.Name == "" {
+			from.Name = to.Name
+		}
+	}
 }
 
 // cut loads the readings between from and to and splits them into drives

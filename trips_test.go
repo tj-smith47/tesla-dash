@@ -258,3 +258,23 @@ func TestPickChargerTakesTheFarthestInReach(t *testing.T) {
 		t.Error("a charger 55 km away was picked with 4 km of range to spare")
 	}
 }
+
+func TestDriveStartsWhereTheLastOneEnded(t *testing.T) {
+	drives := []Drive{
+		{To: End{Lat: 47.168014, Lon: -122.154385, Name: "KFC", Address: "KFC, Elhi Hill Road"}},
+		// 45 m across the same car park, next to another business.
+		{From: End{Lat: 47.167844, Lon: -122.153778, Address: "Car Wash, Elhi Hill Road"}, To: End{Lat: 47.159317, Lon: -122.176163, Address: "107th St E"}},
+		{From: End{Lat: 47.159317, Lon: -122.176163, Name: "Saved", Address: "107th St E"}},
+		{From: End{Lat: 47.2, Lon: -122.2, Address: "Elsewhere"}},
+	}
+	carry(drives)
+	if f := drives[1].From; f.Name != "KFC" || f.Address != "KFC, Elhi Hill Road" {
+		t.Errorf("start across the car park = %q, %q, want the end before it", f.Name, f.Address)
+	}
+	if f := drives[2].From; f.Name != "Saved" {
+		t.Errorf("a saved place lost its name: %q", f.Name)
+	}
+	if f := drives[3].From; f.Name != "" || f.Address != "Elsewhere" {
+		t.Errorf("a start far from the last end = %q, %q, want its own", f.Name, f.Address)
+	}
+}
