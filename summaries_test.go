@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -26,6 +27,11 @@ func testCars(t *testing.T, vins ...string) garage {
 	address := os.Getenv("TEST_DATABASE_URL")
 	if address == "" {
 		t.Skip("TEST_DATABASE_URL is not set: run task test-db")
+	}
+	// An address without a host makes the client fall back to PGHOST, which
+	// can be a real server.
+	if u, err := url.Parse(address); err != nil || u.Hostname() == "" {
+		t.Fatal("TEST_DATABASE_URL names no host")
 	}
 	ctx := context.Background()
 	config, err := pgxpool.ParseConfig(address)
