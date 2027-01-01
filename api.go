@@ -114,18 +114,34 @@ func (a *api) dress(ctx context.Context, drives []Drive) error {
 		drives[i].name(places)
 	}
 	a.geo.address(ctx, drives)
-	carry(drives)
+	var before End
+	if last, ok := a.arrival(ctx, drives[0].Start); ok {
+		last.name(places)
+		a.geo.address(ctx, []Drive{last})
+		before = last.To
+	}
+	carry(before, drives)
 	return a.label(ctx, drives)
 }
 
-// carry describes the start of a drive as the end of the drive before it
-// when the car had not left that spot. Moving across a car park is too
-// short to be a drive, and the business nearest the new parking space is
-// not where the car had been.
-func carry(drives []Drive) {
-	for i := 1; i < len(drives); i++ {
-		to, from := drives[i-1].To, &drives[i].From
-		if meters(to.Lat, to.Lon, from.Lat, from.Lon) > placeRadiusMeters {
+// sameStop reports whether a position is still at the stop a drive ended
+// at. Moving across a car park is too short to be a drive, and the business
+// nearest the new parking space is not where the car had stopped: a stop
+// keeps the name it got when the car arrived.
+func sameStop(to End, lat, lon float64) bool {
+	return (to.Lat != 0 || to.Lon != 0) && meters(to.Lat, to.Lon, lat, lon) <= placeRadiusMeters
+}
+
+// carry describes the start of each drive as the end of the drive before
+// it when the car had not left that stop. before is the end of the drive
+// before the first one, if there was any.
+func carry(before End, drives []Drive) {
+	for i := range drives {
+		to, from := before, &drives[i].From
+		if i > 0 {
+			to = drives[i-1].To
+		}
+		if !sameStop(to, from.Lat, from.Lon) {
 			continue
 		}
 		from.Address = to.Address
@@ -133,6 +149,34 @@ func carry(drives []Drive) {
 			from.Name = to.Name
 		}
 	}
+}
+
+// arrival is the end of the last drive that ended by at, as a drive that
+// starts and ends there, without names. ok is false when there was none.
+func (a *api) arrival(ctx context.Context, at time.Time) (last Drive, ok bool) {
+	if a.summarize(ctx) != nil {
+		return Drive{}, false
+	}
+	var stop time.Time
+	ok = a.db.QueryRow(ctx, `SELECT drive, stop, heading FROM drive_summaries WHERE stop <= $1 ORDER BY stop DESC LIMIT 1`, at).Scan(&last, &stop, &last.Heading) == nil
+	// Drives too new to be stored yet.
+	if newer, err := a.cut(ctx, stop.Add(time.Microsecond), at); err == nil {
+		for _, d := range newer {
+			if !d.End.After(at) {
+				last, ok = d, true
+			}
+		}
+	}
+	return Drive{From: last.To, To: last.To, Heading: last.Heading}, ok
+}
+
+// settled is the spot to name a parked car's position by: where it arrived
+// at this stop, if p is still there, else p itself.
+func (a *api) settled(ctx context.Context, p position, at time.Time) position {
+	if last, ok := a.arrival(ctx, at); ok && sameStop(last.To, p.Lat, p.Lon) {
+		return position{Lat: last.To.Lat, Lon: last.To.Lon}
+	}
+	return p
 }
 
 // cut loads the readings between from and to and splits them into drives
@@ -488,11 +532,15 @@ func (a *api) handleNow(w http.ResponseWriter, r *http.Request) {
 	} else {
 		now.Since = parked
 	}
-	here := endAt(places, p.Lat, p.Lon)
+	spot := p
+	if !now.Driving {
+		spot = a.settled(ctx, p, time.Now())
+	}
+	here := endAt(places, spot.Lat, spot.Lon)
 	now.Name, now.Home = here.Name, here.Home
 	if !now.Driving {
 		now.Charge = a.charging(ctx)
-		now.Address = a.geo.at(ctx, p.Lat, p.Lon)
+		now.Address = a.geo.at(ctx, spot.Lat, spot.Lon)
 		if now.Name == "" {
 			// The car knows its own work and favorite spots, though not what
 			// they are called.

@@ -531,3 +531,36 @@ func TestAnswersAreCompressedWhenAsked(t *testing.T) {
 		}
 	}
 }
+
+func TestAStopKeepsTheNameItArrivedWith(t *testing.T) {
+	a := testCars(t, "CARA")[0]
+	ctx := context.Background()
+	now := time.Now()
+	// Two days ago the car drove to a navigation destination, and today it
+	// leaves from a parking space 44 m from where it had stopped.
+	first, second := now.AddDate(0, 0, -2), now.Add(-time.Hour)
+	a.put(t, at(first.Add(-3*time.Second), "DestinationName", `"KFC"`))
+	a.put(t, trip(first, 47, 20, true)...)
+	a.put(t, at(second.Add(-3*time.Second), "DestinationName", `""`))
+	a.put(t, trip(second, 47.0194, 20, true)...)
+	for _, list := range []func(context.Context, time.Time, time.Time) ([]Drive, error){a.drives, a.summaries} {
+		// The list begins after the first drive.
+		got, err := list(ctx, now.Add(-2*time.Hour), now)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("%d drives, %v, want the second one alone", len(got), err)
+		}
+		if got[0].From.Name != "KFC" {
+			t.Errorf("the drive starts at %q, want the stop the car arrived at", got[0].From.Name)
+		}
+	}
+	end := position{Lat: 47.0384, Lon: -122}
+	if got := a.settled(ctx, position{Lat: 47.0381, Lon: -122}, now); meters(got.Lat, got.Lon, end.Lat, end.Lon) > 1 {
+		t.Errorf("33 m from where a drive too new to be stored ended, the car is at %v, want that end", got)
+	}
+	if got := a.settled(ctx, position{Lat: 47.0381, Lon: -122}, second.Add(-time.Minute)); got.Lat != 47.0381 {
+		t.Errorf("before the second drive the car is at %v, want its own position: the first drive ended elsewhere", got)
+	}
+	if got := a.settled(ctx, position{Lat: 47.05, Lon: -122}, now); got.Lat != 47.05 {
+		t.Errorf("far from the last stop the car is at %v, want its own position", got)
+	}
+}

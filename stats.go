@@ -199,7 +199,8 @@ func (a *api) charges(ctx context.Context, from, to time.Time) ([]Charge, error)
 			continue
 		}
 		if p, ok := parsePosition(raw); ok {
-			out[i].Place = End{Name: placeName(places, p.Lat, p.Lon), Address: a.geo.at(ctx, p.Lat, p.Lon), Lat: p.Lat, Lon: p.Lon}
+			spot := a.settled(ctx, p, out[i].Start)
+			out[i].Place = End{Name: placeName(places, spot.Lat, spot.Lon), Address: a.geo.at(ctx, spot.Lat, spot.Lon), Lat: p.Lat, Lon: p.Lon}
 		}
 	}
 	return out, nil
