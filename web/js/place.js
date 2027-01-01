@@ -96,9 +96,12 @@ export function closePlace() {
 $("back").addEventListener("click", closePlace);
 $("place-close").addEventListener("click", closePlace);
 
-export function closeResults() {
+// Closes the result list and, unless the search is to stay open for more
+// typing, the search that fills a phone's screen.
+export function closeResults(stay = false) {
   $("results").hidden = true;
   $("q").setAttribute("aria-expanded", "false");
+  if (!stay) $("q").closest(".search-wrap").classList.remove("searching");
 }
 
 // --- saved places -----------------------------------------------------------

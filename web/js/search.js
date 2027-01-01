@@ -105,7 +105,7 @@ function showResults(q, mine, found, failed, drives, loading) {
 }
 
 const main = searchBox($("q"), $("results"), async (q) => {
-  if (q.length < 2) return closeResults;
+  if (q.length < 2) return () => closeResults(true);
   const mine = savedMatching(q).map((p) => ({ ...p, detail: t("search.savedPlace"), saved: true }));
   let failed = false;
   // A list already open keeps its rows while the next answer comes.
@@ -119,6 +119,10 @@ const main = searchBox($("q"), $("results"), async (q) => {
 });
 const close = () => { main.stop(); closeResults(); };
 $("q").addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+// On a phone the search fills the screen from the first tap until a result
+// is picked or it is cancelled: the list has room and no panel lies over it.
+$("q").addEventListener("focus", () => $("q").closest(".search-wrap").classList.add("searching"));
+$("q-cancel").addEventListener("click", close);
 document.addEventListener("click", (e) => { if (!e.target.closest(".search-wrap")) close(); });
 // An open result list follows the map: moving it shifts what is closest.
 map.on("moveend", () => { if (!$("results").hidden && $("q").value.trim().length >= 2) main.run(); });
