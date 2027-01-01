@@ -31,6 +31,9 @@ jobs:
       - uses: anothrNick/github-tag-action@1.75.0
         env:
           DEFAULT_BUMP: patch
+          # Only the newest commit decides. Reading every commit since the
+          # last release lets one old #none hold back all later pushes.
+          BRANCH_HISTORY: last
           GITHUB_TOKEN: ${{ github.token }}
           INITIAL_VERSION: 0.1.0
           RELEASE_BRANCHES: master
