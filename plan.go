@@ -134,7 +134,7 @@ func (a *api) handleSendNext(w http.ResponseWriter, r *http.Request) {
 	}
 	// Nothing sent yet means the trip is starting: its charging stops are
 	// worked out from the battery as it is now.
-	if !slices.ContainsFunc(stops, func(s PlanStop) bool { return s.SentAt != nil }) {
+	if !started(stops) {
 		a.addCharging(r.Context())
 		if stops, err = a.plan(r.Context()); err != nil {
 			a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
@@ -192,26 +192,47 @@ func (a *api) handleSendAll(w http.ResponseWriter, r *http.Request) {
 	a.handlePlan(w, r)
 }
 
-// advancePlan runs when the car parks. If it parked at the stop it was sent
-// to, the stop is marked reached and the next one goes to the car.
+// reached is the stop a car parked at this position has arrived at, or nil. A
+// stop counts however the car was told to go there, by this site, on its own
+// screen or not at all. Only a trip set to leave later waits: being at its
+// first stop today does not begin it.
+func reached(stops []PlanStop, at position, leaves *time.Time, now time.Time) *PlanStop {
+	s := next(stops)
+	if s == nil || meters(at.Lat, at.Lon, s.Lat, s.Lon) > arrivedMeters {
+		return nil
+	}
+	if !started(stops) && leaves != nil && now.Before(*leaves) {
+		return nil
+	}
+	return s
+}
+
+// started reports whether the site has put any of the stops on the car's
+// screen.
+func started(stops []PlanStop) bool {
+	return slices.ContainsFunc(stops, func(s PlanStop) bool { return s.SentAt != nil })
+}
+
+// advancePlan runs when the car parks. The stop it parked at is marked
+// reached, and on a trip started from the site the next one goes to the car.
 func (a *api) advancePlan(ctx context.Context, at position) {
 	stops, err := a.plan(ctx)
 	if err != nil {
 		slog.Error("plan", "err", err)
 		return
 	}
-	current := next(stops)
-	if current == nil || current.SentAt == nil || meters(at.Lat, at.Lon, current.Lat, current.Lon) > arrivedMeters {
+	now := time.Now()
+	current := reached(stops, at, a.depart(ctx), now)
+	if current == nil {
 		return
 	}
-	now := time.Now()
 	if _, err := a.db.Exec(ctx, `UPDATE plan_stops SET arrived_at = $1 WHERE id = $2`, now, current.ID); err != nil {
 		slog.Error("plan", "err", err)
 		return
 	}
 	current.ArrivedAt = &now
 	following := next(stops)
-	if following == nil {
+	if following == nil || !started(stops) {
 		return
 	}
 	message := say("plan.nextSent", "stop", following.Name)

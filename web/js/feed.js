@@ -68,6 +68,7 @@ export function render() {
 document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => {
   choose("tab", b.dataset.tab);
   render();
+  ready.then(() => { if ($("player").hidden) { drawRoutes(shown()); placeCar(); } });
 }));
 
 // --- the shown range --------------------------------------------------------

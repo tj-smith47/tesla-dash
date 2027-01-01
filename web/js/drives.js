@@ -47,6 +47,9 @@ export function tripsOf(d) {
 // all of its drives. The landing view shows the trip the car is out on, and
 // nothing but the car once it is back home.
 export function shown() {
+  // The plan is about the road ahead. Drives already made would lie under it,
+  // often on the same roads and in the same color.
+  if (!SHARED && state.tab === "plan") return [];
   if (SHARED || state.range !== "recent") return state.drives;
   const now = state.now;
   if (!now || (now.home && !now.driving)) return [];

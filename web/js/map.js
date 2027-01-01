@@ -39,7 +39,7 @@ export const ready = new Promise((resolve) => map.on("load", () => {
   for (const id of ["route", "done", "ahead", "plan"]) map.addSource(id, { type: "geojson", data: collection([]) });
   const round = { "line-cap": "round", "line-join": "round" };
   const kind = (k) => ["==", ["get", "kind"], k];
-  map.addLayer({ id: "route-glow", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: round, paint: { "line-color": ["case", kind("self"), T.live, T.accent], "line-opacity": 0.18, "line-width": 16 } });
+  map.addLayer({ id: "route-glow", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: round, paint: { "line-color": ["case", kind("self"), T.live, T.accent], "line-opacity": 0.24, "line-width": 16, "line-blur": 8 } });
   // A dashed line says "roughly this way": the car did not report these points.
   map.addLayer({ id: "route-estimated", type: "line", source: "route", filter: kind("estimated"), layout: { "line-join": "round" }, paint: { "line-color": T.accent, "line-opacity": 0.75, "line-width": 3, "line-dasharray": [1.5, 2] } });
   map.addLayer({ id: "route", type: "line", source: "route", filter: ["!=", ["get", "kind"], "estimated"], layout: round, paint: { "line-color": ["case", kind("self"), T.live, T.accent], "line-width": 4 } });
@@ -112,7 +112,14 @@ export function placeCar() {
   const [a, b] = track.slice(-2);
   car.setLngLat([now.lon, now.lat]).setRotation(b ? bearing({ lat: a[1], lon: a[2] }, { lat: b[1], lon: b[2] }, b[1]) : 0).addTo(map);
   if (now.dest) flag.setLngLat([now.dest.lon, now.dest.lat]).addTo(map); else flag.remove();
-  drawLine("ahead", now.route && now.route.map(([lat, lon]) => [lon, lat]));
+  drawAhead();
+}
+// The car's own route, left out where the plan already draws the way to the
+// same stop: the two differ a little and would show as a doubled line.
+let planned = [];
+function drawAhead() {
+  const now = state.now, drawn = now?.dest && planned.some((s) => near(s, now.dest));
+  drawLine("ahead", !drawn && now?.route && now.route.map(([lat, lon]) => [lon, lat]));
 }
 // Degrees from north. A degree of longitude is shorter by the cosine of the
 // latitude.
@@ -159,6 +166,8 @@ export function drawRoutes(drives) {
 let planPins = [];
 export function drawTrip(stops = [], lines = []) {
   map.getSource("plan")?.setData(collection(lines.map((l) => line(l.map(([lat, lon]) => [lon, lat])))));
+  planned = lines.length ? stops : [];
+  if ($("player").hidden) drawAhead();
   for (const pin of planPins) pin.remove();
   planPins = stops.map((s) => new maplibregl.Marker({ element: el(`<span class="plan-pin">${s.n}</span>`) }).setLngLat([s.lon, s.lat]).addTo(map));
   if (!stops.length) return;
