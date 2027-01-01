@@ -283,6 +283,10 @@ func TestDriveStartsWhereTheLastOneEnded(t *testing.T) {
 	if f := first[0].From; f.Name != "KFC" || f.Address != "KFC, Elhi Hill Road" {
 		t.Errorf("first drive of a list = %q, %q, want the end of the drive before the list", f.Name, f.Address)
 	}
+	carry(End{Lat: 47.168014, Lon: -122.154385}, first)
+	if f := first[0].From; f.Address != "KFC, Elhi Hill Road" {
+		t.Errorf("an end without an address took the start's away: %q", f.Address)
+	}
 	if f := drives[3].From; f.Name != "" || f.Address != "Elsewhere" {
 		t.Errorf("a start far from the last end = %q, %q, want its own", f.Name, f.Address)
 	}

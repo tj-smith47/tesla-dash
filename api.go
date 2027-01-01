@@ -116,9 +116,10 @@ func (a *api) dress(ctx context.Context, drives []Drive) error {
 	a.geo.address(ctx, drives)
 	var before End
 	if last, ok := a.arrival(ctx, drives[0].Start); ok {
-		last.name(places)
-		a.geo.address(ctx, []Drive{last})
-		before = last.To
+		stop := []Drive{last}
+		stop[0].name(places)
+		a.geo.address(ctx, stop)
+		before = stop[0].To
 	}
 	carry(before, drives)
 	return a.label(ctx, drives)
@@ -144,7 +145,10 @@ func carry(before End, drives []Drive) {
 		if !sameStop(to, from.Lat, from.Lon) {
 			continue
 		}
-		from.Address = to.Address
+		// An address not looked up yet is no reason to drop a known one.
+		if to.Address != "" {
+			from.Address = to.Address
+		}
 		if from.Name == "" {
 			from.Name = to.Name
 		}
