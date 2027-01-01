@@ -10,8 +10,10 @@ import (
 
 // The car's automatic navigation picks a destination of its own when the
 // driver gets in, and that replaces one sent earlier. The last destination
-// sent is therefore remembered until the car reaches it, and sent once more
-// if the car swaps it out before the drive is under way.
+// sent is therefore remembered until the car reaches it, and sent again each
+// time the car swaps it out before the drive is under way. A drive that is
+// broken off near its start (back inside for something forgotten) begins
+// again with the car picking its own destination, so one repeat is not enough.
 
 const (
 	sentKey = "lastSent"
@@ -23,15 +25,27 @@ const (
 	// sentNear is how close two positions are to count as the same place.
 	sentNear = 300
 	// driveStart is how far into a drive a changed destination is still
-	// taken for the car's doing. Later, the driver chose it.
+	// taken for the car's doing when it is not known where the car was when
+	// the destination was sent. Later, the driver chose it.
 	driveStart = 3 * time.Minute
+	// underWay is how far from where the destination was sent the car has
+	// to be before a changed destination is taken for the driver's choice.
+	underWay = 800
+	// maxResends stops a car and a site that keep replacing each other's
+	// destination; a driver who picks another one near the start gives up
+	// on the sent one this way too.
+	maxResends = 10
 )
 
-// sentRecord is the last destination sent and whether it has been repeated.
+// sentRecord is the last destination sent, where the car was then, and how
+// often it has been repeated.
 type sentRecord struct {
-	Req    SendRequest `json:"req"`
-	At     time.Time   `json:"at"`
-	Resent bool        `json:"resent"`
+	Req  SendRequest `json:"req"`
+	At   time.Time   `json:"at"`
+	From *position   `json:"from,omitempty"`
+	// Last is when it last went to the car, At until it is repeated.
+	Last    time.Time `json:"last,omitzero"`
+	Resends int       `json:"resends,omitempty"`
 }
 
 type holdAction int
@@ -54,12 +68,17 @@ func holdDecision(rec sentRecord, now time.Time, to, car *position, parked bool,
 		return holdForget
 	case to != nil && meters(to.Lat, to.Lon, rec.Req.Lat, rec.Req.Lon) <= sentNear:
 		return holdKeep
-	case now.Sub(rec.At) < sentSettle:
+	case now.Sub(rec.At) < sentSettle || now.Sub(rec.Last) < sentSettle:
 		return holdKeep
-	case rec.Resent:
-		// One repeat only: after that the car, or its driver, wins.
+	case rec.Resends >= maxResends:
 		return holdForget
-	case parked || now.Sub(gearAt) <= driveStart:
+	case parked:
+		return holdResend
+	case rec.From != nil && car != nil:
+		if meters(car.Lat, car.Lon, rec.From.Lat, rec.From.Lon) <= underWay {
+			return holdResend
+		}
+	case now.Sub(gearAt) <= driveStart:
 		return holdResend
 	}
 	return holdForget
@@ -69,7 +88,13 @@ var holdMu sync.Mutex
 
 // remember keeps a destination that was just sent.
 func (a *api) remember(ctx context.Context, req SendRequest) {
-	a.saveSent(ctx, &sentRecord{Req: req, At: time.Now()})
+	rec := sentRecord{Req: req, At: time.Now()}
+	var from position
+	var text string
+	if a.db.QueryRow(ctx, `SELECT value::text FROM readings WHERE field = 'Location' ORDER BY ts DESC LIMIT 1`).Scan(&text) == nil && json.Unmarshal([]byte(text), &from) == nil && (from.Lat != 0 || from.Lon != 0) {
+		rec.From = &from
+	}
+	a.saveSent(ctx, &rec)
 }
 
 func (a *api) saveSent(ctx context.Context, rec *sentRecord) {
@@ -103,11 +128,13 @@ func (a *api) hold(ctx context.Context, to, car *position) {
 	case holdForget:
 		a.saveSent(ctx, nil)
 	case holdResend:
-		rec.Resent = true
+		rec.Resends++
+		rec.Last = time.Now()
 		a.saveSent(ctx, &rec)
 		err := a.toSender(ctx, "/send", rec.Req)
-		slog.Info("sent a replaced destination again", "err", err)
-		if err == nil {
+		slog.Info("sent a replaced destination again", "times", rec.Resends, "err", err)
+		// Said once: a drive broken off and begun again would repeat it.
+		if err == nil && rec.Resends == 1 {
 			a.notify(ctx, say("alert.resent"))
 		}
 	}
