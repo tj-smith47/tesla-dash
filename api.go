@@ -101,7 +101,7 @@ func (a *api) drives(ctx context.Context, from, to time.Time) ([]Drive, error) {
 }
 
 // dress gives drives what can change after they are made: the names and
-// addresses of their ends, and their labels.
+// addresses of their ends, their labels and their drivers.
 func (a *api) dress(ctx context.Context, drives []Drive) error {
 	if len(drives) == 0 {
 		return nil
@@ -122,7 +122,10 @@ func (a *api) dress(ctx context.Context, drives []Drive) error {
 		before = stop[0].To
 	}
 	carry(before, drives)
-	return a.label(ctx, drives)
+	if err := a.label(ctx, drives); err != nil {
+		return err
+	}
+	return a.driver(ctx, drives)
 }
 
 // sameStop reports whether a position is still at the stop a drive ended
@@ -333,7 +336,7 @@ func (a *api) handleSeries(w http.ResponseWriter, r *http.Request) {
 
 // handleDrives serves GET /api/drives?from=&to=. from and to are RFC 3339
 // instants; without them the range is the whole history. brief=1 leaves out
-// the tracks, and with it q keeps the drives whose label or ends contain it
+// the tracks, and with it q keeps the drives whose label, driver or ends contain it
 // and limit the newest so many of them. Over longRange the tracks are
 // thinned.
 func (a *api) handleDrives(w http.ResponseWriter, r *http.Request) {

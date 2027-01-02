@@ -1,5 +1,5 @@
 import { $, choose, getJSON, page, startOfDay, state } from "./core.js";
-import { apart, title } from "./drives.js";
+import { driverOf, apart, title } from "./drives.js";
 import { t } from "./lang.js";
 import { drop, map, viewBox } from "./map.js";
 import { closePlace, closeResults, openPlace } from "./place.js";
@@ -97,7 +97,7 @@ function showResults(q, mine, found, failed, drives, loading) {
     drop.setLngLat([it.lon, it.lat]).addTo(map);
     openPlace({ name: it.saved ? it.name : "", address: it.saved ? "" : [it.name, it.detail].filter(Boolean).join(", "), lat: it.lat, lon: it.lon, saved: !!it.saved, category: it.category, phone: it.phone, website: it.website });
   });
-  const after = section(t("search.drives"), drives.map((d) => result(title(d.from) + " → " + title(d.to), dots(weekday(d.start) + " " + time(d.start), miles(d.meters), d.label), () => { closeResults(); showDrive(d); })));
+  const after = section(t("search.drives"), drives.map((d) => result(title(d.from) + " → " + title(d.to), dots(weekday(d.start) + " " + time(d.start), miles(d.meters), d.label, driverOf(d)), () => { closeResults(); showDrive(d); })));
   box.setAttribute("aria-busy", !!loading);
   box.replaceChildren(...resultRows(q, mine, found, place, { after, failed, loading }));
   box.hidden = false;
@@ -112,7 +112,7 @@ const main = searchBox($("q"), $("results"), async (q) => {
   if ($("results").hidden) showResults(q, mine, [], false, [], true);
   const [found, drives] = await Promise.all([
     findAddresses(q).catch(() => { failed = true; return []; }),
-    // Drives whose label, start or end matches, newest first.
+    // Drives whose label, driver, start or end matches, newest first.
     getJSON("api/drives?" + new URLSearchParams({ q, brief: 1, limit: 6 })).then((r) => r.reverse()).catch(() => []),
   ]);
   return () => showResults(q, mine, found, failed, drives);

@@ -105,8 +105,9 @@ func (g garage) shared(pages fs.FS, maps *tiles) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		// A label is the owner's note to self, not part of the route.
-		a.writeDrives(w, r, s.From, s.To, func(d *Drive) { d.Label = "" })
+		// A label is the owner's note to self, and who drove is the
+		// household's business: neither is part of the route.
+		a.writeDrives(w, r, s.From, s.To, func(d *Drive) { d.Label, d.Driver = "", "" })
 	})
 	inner.HandleFunc("GET /api/", http.NotFound)
 	inner.HandleFunc("GET /tiles/{z}/{x}/{y}", maps.handle)

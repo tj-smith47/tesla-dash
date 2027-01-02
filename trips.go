@@ -105,6 +105,9 @@ type Drive struct {
 	OutsideTemp  *float64 `json:"outsideTemp,omitempty"`
 	// Label is the owner's own tag for the drive, such as "Work".
 	Label string `json:"label"`
+	// Driver is who drove: the owner's correction, else the default driver,
+	// and empty when no drivers are named.
+	Driver string `json:"driver"`
 	// Estimated reports that some of the track is.
 	Estimated bool `json:"-"`
 	// Heading is the navigation destination that was set when the drive
@@ -348,11 +351,11 @@ func placeName(places []Place, lat, lon float64) string {
 	return ""
 }
 
-// matches reports whether a drive's label, or the name of where it starts
-// or ends, contains q, ignoring case.
+// matches reports whether a drive's label or driver, or the name of where it
+// starts or ends, contains q, ignoring case.
 func (d Drive) matches(q string) bool {
 	q = strings.ToLower(q)
-	return strings.Contains(strings.ToLower(d.To.Name), q) || strings.Contains(strings.ToLower(d.From.Name), q) || strings.Contains(strings.ToLower(d.Label), q)
+	return strings.Contains(strings.ToLower(d.To.Name), q) || strings.Contains(strings.ToLower(d.From.Name), q) || strings.Contains(strings.ToLower(d.Label), q) || strings.Contains(strings.ToLower(d.Driver), q)
 }
 
 // selfDriven returns the ranges of a drive, as distances from its start, that

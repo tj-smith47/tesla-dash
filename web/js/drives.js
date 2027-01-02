@@ -13,6 +13,9 @@ export function apart(a, b) {
 // degrees of latitude, 222 m, rules those out cheaply.
 export function near(a, b) { return Math.abs(a.lat - b.lat) < 0.002 && apart(a, b) <= NEAR_METERS; }
 
+// Who drove, which is worth saying only when more than one person drives.
+export function driverOf(d) { return state.drivers.length > 1 ? d.driver : ""; }
+
 export function meters(drives) { return sum(drives, (d) => d.meters); }
 export function seconds(d) { return (new Date(d.end) - new Date(d.start)) / 1000; }
 export function estimated(d) { return d.track.some((p) => p[3] & 1); }

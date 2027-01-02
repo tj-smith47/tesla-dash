@@ -1,5 +1,5 @@
 import { $, CAR, RECENT_DAYS, addDays, bounds, call, choose, getJSON, groupBy, json, startOfDay, state, sum } from "./core.js";
-import { efficiency, meters, near, seconds, selfShare, title, tripsOf } from "./drives.js";
+import { driverOf, efficiency, meters, near, seconds, selfShare, title, tripsOf } from "./drives.js";
 import { t } from "./lang.js";
 import { openPlace } from "./place.js";
 import { chip, chipRow, download, el, heading, spotRow, stat, stats } from "./ui.js";
@@ -29,8 +29,12 @@ export function renderTotals() {
   if (spots.length) list.append(heading(t("totals.visited")));
   for (const spot of spots.sort((a, b) => b.n - a.n).slice(0, 5)) list.append(spotRow(() => openPlace(spot.end), title(spot.end), t("count.visits", { n: spot.n })));
 
-  const byLabel = groupBy(d.filter((x) => x.label), (x) => x.label);
-  if (byLabel.size) list.append(heading(t("totals.byLabel")), stats(...[...byLabel].map(([label, drives]) => stat(label, miles(meters(drives)), t("count.drives", { n: drives.length })))));
+  const by = (title, key) => {
+    const groups = groupBy(d.filter(key), key);
+    if (groups.size) list.append(heading(title), stats(...[...groups].map(([name, drives]) => stat(name, miles(meters(drives)), t("count.drives", { n: drives.length })))));
+  };
+  by(t("totals.byLabel"), (x) => x.label);
+  by(t("totals.byDriver"), driverOf);
 
   if (state.range !== "day") list.append(heading(t("totals.byDay")), calendar(d, from, to));
   const file = "api/export?" + new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), ...(CAR ? { car: CAR } : {}) });

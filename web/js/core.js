@@ -28,6 +28,7 @@ export const state = {
   drives: [],     // every drive in the shown range, oldest first
   charges: [],    // charging sessions in the shown range
   places: [],     // the saved places
+  drivers: [],    // who drives, the default first
   car: null,      // the car's latest readings
   plan: [],       // the planned trip's stops, in order
   saving: 0,      // changes to the plan on their way to the server

@@ -225,7 +225,7 @@ func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="drives.csv"`)
 	out := csv.NewWriter(w)
-	_ = out.Write([]string{"start", "end", "from", "from_address", "to", "to_address", "miles", "minutes", "self_driven_miles", "energy_kwh", "partly_estimated", "label"})
+	_ = out.Write([]string{"start", "end", "from", "from_address", "to", "to_address", "miles", "minutes", "self_driven_miles", "energy_kwh", "partly_estimated", "label", "driver"})
 	for _, d := range drives {
 		energy, estimated := "", "no"
 		if d.EnergyUsed != nil {
@@ -238,7 +238,7 @@ func (a *api) handleExport(w http.ResponseWriter, r *http.Request) {
 			d.Start.Format(time.RFC3339), d.End.Format(time.RFC3339),
 			csvCell(d.From.Name), csvCell(d.From.Address), csvCell(d.To.Name), csvCell(d.To.Address),
 			fmt.Sprintf("%.1f", d.Meters/mile), fmt.Sprintf("%.0f", d.End.Sub(d.Start).Minutes()),
-			fmt.Sprintf("%.1f", d.SelfDrivenMeters/mile), energy, estimated, csvCell(d.Label),
+			fmt.Sprintf("%.1f", d.SelfDrivenMeters/mile), energy, estimated, csvCell(d.Label), csvCell(d.Driver),
 		})
 	}
 	out.Flush()

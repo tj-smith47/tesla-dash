@@ -99,7 +99,7 @@ reads must not depend on how long the car has been recorded.
 - **Finished drives and days are stored.** `summaries.go` keeps each finished drive in
   `drive_summaries` and each finished day's battery estimate in `health_days`. For a
   range that can be long, call `summaries`; it returns drives without their tracks.
-  Names, addresses and labels are not stored. They are filled in for each request, so
+  Names, addresses, labels and drivers are not stored. They are filled in for each request, so
   changing one never makes a stored drive wrong.
 - **Raise `summaryFormat` when you change how drives or days are worked out**, or what
   is stored of them. Every site then builds its rows again at its next start. A test

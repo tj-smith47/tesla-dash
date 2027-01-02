@@ -30,12 +30,30 @@ tiles, address search, routing and business listings run on your own hardware.
 - Speed and battery graphs for each drive
 - See how much of a drive was on Full Self-Driving
 - Group drives into home-to-home trips
+- Label a drive, and see totals by label
+- See who drove each drive, and totals by driver
 - Totals by day, week, month or custom range
 - Name a place and track visits to it
 - Share past drives with a link that expires after seven days
 - Export drives as GPX
 
 ![A drive selected on the map, with its playback bar, stats and speed and battery graphs](docs/images/drive.png)
+
+### Labels and drivers
+
+Select a drive to give it a label, such as "Work". To record who drove, name the
+drivers under Settings; the first is the default. With two or more names, each drive
+shows its driver and you can change it there. Share links show neither. The CSV
+export and the drive search include both.
+
+```bash
+curl -X POST localhost:8080/api/labels -d '{"start":"2026-12-29T08:00:00Z","label":"Work"}'
+curl -X PUT  localhost:8080/api/driver-names -d '{"drivers":["Alex","Robin"]}'
+curl -X POST localhost:8080/api/driver -d '{"start":"2026-12-29T08:00:00Z","driver":"Robin"}'
+```
+
+`start` is the drive's start as `GET /api/drives` gives it. An empty `label` or
+`driver` removes it. If the site has a login, these requests need it too.
 
 ### Charging
 

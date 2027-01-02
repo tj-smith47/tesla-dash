@@ -3,7 +3,7 @@ import { efficiency, seconds, shown, title } from "./drives.js";
 import { t } from "./lang.js";
 import { bearing, car, drawLine, drawRoutes, fit, flag, map, placeCar } from "./map.js";
 import { T } from "./theme.js";
-import { el, sparkline } from "./ui.js";
+import { el, pick, say, segments, sparkline, statusLine } from "./ui.js";
 import { dayLabel, duration, fast, kwh, miles, percent, temperature, time } from "./units.js";
 
 // One pass through any selection takes this long at 1×, whether it is a
@@ -83,10 +83,34 @@ async function showGraphs(d) {
   if (box.children.length) $("drive-stats").after(box);
 }
 
+// Who drove, changed by a tap on another name.
+function showDriver(d) {
+  const box = $("driver-pick");
+  box.hidden = !d || state.drivers.length < 2;
+  if (box.hidden) return;
+  const status = statusLine(), title = t("driver.title");
+  // A name since taken off the list stays on its drives.
+  const names = [...new Set([...state.drivers, d.driver])].filter(Boolean);
+  box.replaceChildren(pick(title, segments(names.map((name) => [name, name]), d.driver, async (driver) => {
+    if (driver === d.driver) return false;
+    try {
+      await ask("api/driver", json("POST", { start: d.start, driver }));
+    } catch (err) {
+      say(status, t("common.saveFailed"), true);
+      return false;
+    }
+    d.driver = driver;
+    say(status, t("common.saved"));
+    if (state.tab === "activity" || state.tab === "totals") { page.render(); markLegs(); }
+    return true;
+  }, title)), status);
+}
+
 // The figures for one drive, shown under the timeline.
 function showDriveStats(d) {
   const box = $("drive-stats");
   box.hidden = $("label-form").hidden = !d;
+  showDriver(d);
   if (!d) return;
   $("label").value = d.label || "";
   $("label-status").textContent = "";

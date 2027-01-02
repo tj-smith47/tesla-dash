@@ -189,7 +189,7 @@ ol.plan-stops { margin: 0; padding: 0; list-style: none; }
 .link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px; }
 .link input { flex: 1 1 160px; min-width: 0; height: 40px; padding: 0 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font: inherit; font-size: 13px; }
 .link .mono { flex: 1 1 100%; }
-.shared .search-wrap, .shared .now, .shared .tabs, .shared .ranges, .shared .datenav, .shared .custom, .shared #label-form, .shared .model { display: none !important; }
+.shared .search-wrap, .shared .now, .shared .tabs, .shared .ranges, .shared .datenav, .shared .custom, .shared #label-form, .shared #driver-pick, .shared .model { display: none !important; }
 /* The car's figures are one slim bar along the bottom of the map, clear of
    the feed. The layers button, bottom right, shows or hides it. */
 .vitals { position: fixed; left: calc(var(--side, 380px) + 48px); bottom: 24px; z-index: 1; max-width: calc(100vw - var(--side, 380px) - 132px); display: flex; align-items: center; height: 40px; padding: 0 6px; background: color-mix(in srgb, var(--panel) 82%, transparent); border: 1px solid var(--line); border-radius: 20px; backdrop-filter: blur(8px); overflow-x: auto; scrollbar-width: none; }
@@ -287,6 +287,13 @@ body.playing-open .vitals { display: none; }
 .label-form { order: 7; flex: 1 1 100%; display: flex; align-items: center; gap: 10px; padding: 0 6px 4px; }
 .label-form input { width: 220px; max-width: 100%; height: 36px; padding: 0 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font: inherit; }
 .label-form input:focus { border-color: var(--blue); outline: 0; }
+.driver-pick { order: 8; flex: 1 1 100%; padding: 0 6px 4px; }
+.driver-pick .seg { flex-wrap: wrap; }
+.driver-pick .seg button { flex: 1 0 auto; padding: 0 12px; }
+.driver-pick p { margin: 0; }
+.driver-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+.drivers .pick > :first-child { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .driver-pick .seg button, .drivers .chip, .drivers .name-form input, .drivers .name-form button { height: 44px; } }
 .chip[aria-pressed="true"] { border-color: var(--self); color: var(--self); }
 .export { align-self: flex-start; display: inline-flex; align-items: center; margin: 12px 4px 4px; color: var(--text); text-decoration: none; }
 

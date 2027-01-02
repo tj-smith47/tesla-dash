@@ -2,7 +2,7 @@ import { $, call, getJSON, json, SHARED, state } from "./core.js";
 import { LANGUAGES, t } from "./lang.js";
 import { findAddresses, searchBox } from "./search.js";
 import { T, THEMES, customTheme, paint, swatches, themeName } from "./theme.js";
-import { chip, chipRow, el, empty, heading, inputRow, more, pick, openSheet, result, row, rowButton, selectRow, stat, stats, statusLine, switchRow } from "./ui.js";
+import { chip, chipRow, el, empty, heading, iconButton, inputRow, more, pick, openSheet, result, row, rowButton, say, selectRow, stat, stats, statusLine, switchRow } from "./ui.js";
 import { dayTime } from "./units.js";
 
 const put = (url, v) => getJSON(url, json("PUT", v));
@@ -109,6 +109,33 @@ function notifications(setup, on) {
   ];
 }
 
+// The people who drive, the default first.
+function driverList(names) {
+  const box = el(`<div class="drivers"></div>`), status = statusLine();
+  const save = (list) => put("api/driver-names", { drivers: list }).then((r) => {
+    names = r.drivers;
+    dirty = true;
+    status.textContent = "";
+    draw();
+  }, () => say(status, t("common.invalid"), true));
+  const draw = () => {
+    const rows = names.map((name, i) => {
+      const remove = iconButton("remove", t("driver.remove", { name }), () => save(names.filter((n) => n !== name)));
+      const first = i ? chip(t("driver.makeDefault"), () => save([name, ...names.filter((n) => n !== name)])) : el(`<span class="mono dim"></span>`, t("driver.default"));
+      return pick(name, el(`<span class="driver-actions"></span>`, first, remove));
+    });
+    const form = el(`<form class="name-form"><input maxlength="40" required autocomplete="off"><button></button></form>`);
+    const [input, add] = form.children;
+    input.placeholder = t("driver.name");
+    input.setAttribute("aria-label", t("driver.name"));
+    add.textContent = t("driver.add");
+    form.addEventListener("submit", (e) => { e.preventDefault(); save([...names, input.value.trim()]); });
+    box.replaceChildren(...rows, names.length < 8 ? form : "", status, empty(t("driver.note")));
+  };
+  draw();
+  return box;
+}
+
 // Messages to a person when a drive begins: leaving one place, headed to
 // another, or both.
 function headsUps(setup) {
@@ -195,7 +222,8 @@ function usage(u) {
 // The settings, and the same sections one at a time for a new installation.
 export async function openSettings(wizard) {
   const dlg = $("settings"), body = $("settings-body");
-  const [setup, switches, used] = await Promise.all([getJSON("api/setup").catch(() => ({})), getJSON("api/settings").catch(() => ({})), wizard || SHARED ? null : getJSON("api/usage").catch(() => null)]);
+  const [setup, switches, used, drivers] = await Promise.all([getJSON("api/setup").catch(() => ({})), getJSON("api/settings").catch(() => ({})), wizard || SHARED ? null : getJSON("api/usage").catch(() => null),
+    wizard || SHARED ? null : getJSON("api/driver-names").catch(() => null)]);
   dirty = false;
   const section = (title, nodes) => el(`<section></section>`, heading(title), ...nodes);
   const sections = [
@@ -204,6 +232,7 @@ export async function openSettings(wizard) {
     section(t("units.title"), units(state.prefs || {})),
     section(t("theme.title"), theme()),
     section(t("notify.title"), notifications(setup, switches)),
+    drivers && section(t("drivers.title"), [driverList(drivers.drivers)]),
     !wizard && !SHARED && section(t("headsup.title"), headsUps(setup)),
     used?.lines?.length && section(t("usage.title"), usage(used)),
     !SHARED && section(wizard ? t("backup.elsewhere") : t("backup.title"), [backup(wizard)]),

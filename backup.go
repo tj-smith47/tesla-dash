@@ -22,7 +22,7 @@ import (
 
 // backupTables are the tables a backup carries besides the readings, each
 // with the serial column to move past the restored rows, if it has one.
-var backupTables = map[string]string{"places": "id", "settings": "", "labels": "", "saved_plans": ""}
+var backupTables = map[string]string{"places": "id", "settings": "", "labels": "", "drive_drivers": "", "saved_plans": ""}
 
 // handleBackup serves GET /api/backup: everything the site has recorded, as
 // gzipped JSON lines of {"table": ..., "row": {...}}.

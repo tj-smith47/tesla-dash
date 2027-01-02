@@ -269,5 +269,17 @@ func seedDemo(ctx context.Context, db *pgxpool.Pool) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('pref.setup', 'done'), ('pref.price', '0.14'), ('pref.priceFast', '0.42') ON CONFLICT DO NOTHING`); err != nil {
 		return err
 	}
+	// Two made-up drivers, the second taking the weekends.
+	if _, err := tx.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('drivers', '["Alex","Robin"]') ON CONFLICT DO NOTHING`); err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if day := r.TS.Weekday(); r.Field != "Gear" || string(r.Value) != `"ShiftStateD"` || (day != time.Saturday && day != time.Sunday) {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO drive_drivers (start, driver) VALUES ($1, 'Robin') ON CONFLICT DO NOTHING`, r.TS); err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }

@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS labels (
 	start timestamptz PRIMARY KEY,
 	label text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS drive_drivers (
+	start  timestamptz PRIMARY KEY,
+	driver text NOT NULL
+);
 CREATE TABLE IF NOT EXISTS summarized (
 	vin    text PRIMARY KEY,
 	format text NOT NULL,
@@ -284,6 +288,9 @@ func main() {
 	mux.HandleFunc("DELETE /api/places/{id}", g.each((*api).handleDeletePlace))
 	mux.HandleFunc("POST /api/send", g.each((*api).handleSend))
 	mux.HandleFunc("POST /api/labels", g.each((*api).handleLabel))
+	mux.HandleFunc("GET /api/driver-names", g.each((*api).handleDriverNames))
+	mux.HandleFunc("PUT /api/driver-names", g.each((*api).handleDriverNames))
+	mux.HandleFunc("POST /api/driver", g.each((*api).handleDriver))
 	mux.HandleFunc("GET /api/plan", g.each((*api).handlePlan))
 	mux.HandleFunc("GET /api/plan/legs", g.each((*api).handlePlanLegs))
 	mux.HandleFunc("PUT /api/plan", g.each((*api).handleSavePlan))

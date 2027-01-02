@@ -435,7 +435,7 @@ func TestSummaryFormatGoesWithTheFigures(t *testing.T) {
 	}
 	got := fmt.Sprintf("format %d: %s %s %.0f m, %.0f m self-driven, to %s, estimated %v, %.0f mph, %.0f to %.0f%%, %.0f kWh, %d points thinned to %d; %s", summaryFormat,
 		d.Start.Format(time.TimeOnly), d.End.Format(time.TimeOnly), d.Meters, d.SelfDrivenMeters, d.To.Name, d.Estimated, *d.MaxSpeed, *d.BatteryStart, *d.BatteryEnd, *d.EnergyUsed, len(d.Track), len(thin(d.Track)), strings.Join(kinds, " "))
-	if want := "format 2: 15:00:00 15:09:50 6984 m, 3203 m self-driven, to Coffee, estimated true, 40 mph, 70 to 65%, 4 kWh, 60 points thinned to 7; Start End Meters From To SelfDrivenMeters Track MaxSpeed BatteryStart BatteryEnd EnergyUsed OutsideTemp Label Estimated Heading"; got != want {
+	if want := "format 2: 15:00:00 15:09:50 6984 m, 3203 m self-driven, to Coffee, estimated true, 40 mph, 70 to 65%, 4 kWh, 60 points thinned to 7; Start End Meters From To SelfDrivenMeters Track MaxSpeed BatteryStart BatteryEnd EnergyUsed OutsideTemp Label Driver Estimated Heading"; got != want {
 		t.Errorf("\n got %s\nwant %s", got, want)
 	}
 }

@@ -2,7 +2,7 @@ import { $, SHARED, RECENT_DAYS, addDays, bounds, choose, getJSON, state, sum } 
 import { stopPicking } from "./addstop.js";
 import { renderCar } from "./car.js";
 import { renderCharges } from "./charging.js";
-import { estimated, isHome, meters, seconds, selfShare, shown, title, tripsOf } from "./drives.js";
+import { driverOf, estimated, isHome, meters, seconds, selfShare, shown, title, tripsOf } from "./drives.js";
 import { renderInsights } from "./insights.js";
 import { t } from "./lang.js";
 import { drawRoutes, drawTrip, fit, placeCar, ready } from "./map.js";
@@ -28,7 +28,8 @@ export async function load(quiet, onward) {
   try {
     // The charging log is extra: the drives still show if it fails.
     if (SHARED) drives = await getJSON("api/drives");
-    else [drives, sessions] = await Promise.all([getJSON("api/drives?" + (newest ? new URLSearchParams({ from: newest.start, to: to.toISOString() }) : range)), getJSON("api/charges?" + range).catch(() => [])]);
+    else [drives, sessions, state.drivers] = await Promise.all([getJSON("api/drives?" + (newest ? new URLSearchParams({ from: newest.start, to: to.toISOString() }) : range)), getJSON("api/charges?" + range).catch(() => []),
+      getJSON("api/driver-names").then((r) => r.drivers).catch(() => state.drivers)]);
   } catch (err) {
     if (mine === request && !quiet) {
       $("count").textContent = t("common.loadFailed");
@@ -183,7 +184,7 @@ function legRow(x) {
   // Everything else about the drive goes on a second line, so the first
   // never wraps.
   const share = x.meters ? Math.round((x.selfDrivenMeters / x.meters) * 100) : 0;
-  const rest = dots(estimated(x) && t("feed.estimated"), x.label);
+  const rest = dots(estimated(x) && t("feed.estimated"), x.label, driverOf(x));
   if (share > 0) lines.append(el(`<span class="mono"></span>`, el(`<span class="self"></span>`, t("feed.selfDriven", { share: percent(share) })), (rest && " · ") + rest));
   else if (rest) lines.append(el(`<span class="mono"></span>`, rest));
   const leg = el(`<button class="leg"></button>`, marker(), lines);
