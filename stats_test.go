@@ -50,13 +50,13 @@ func TestDriveDetail(t *testing.T) {
 }
 
 func TestWatcherAnnouncesArrivalsAndDepartures(t *testing.T) {
-	home := Place{ID: 1, Name: "Home", Lat: 47.6000, Lon: -122.3299, Alert: true}
-	quiet := Place{ID: 2, Name: "Shop", Lat: 47.2000, Lon: -122.3000}
+	home := Place{ID: 1, Name: "Home", Lat: 47.6000, Lon: -100.3299, Alert: true}
+	quiet := Place{ID: 2, Name: "Shop", Lat: 47.2000, Lon: -100.3000}
 	places := []Place{home, quiet}
 	w := &watcher{}
 	at := func(lat, lon float64) position { return position{Lat: lat, Lon: lon} }
 
-	if got := w.moved(at(47.6000, -122.3299), places); len(got) != 0 {
+	if got := w.moved(at(47.6000, -100.3299), places); len(got) != 0 {
 		t.Errorf("first position alerted: %v", got)
 	}
 	if got := w.parked(places); got == nil || got.Error() != "Arrived at Home" {
@@ -66,17 +66,17 @@ func TestWatcherAnnouncesArrivalsAndDepartures(t *testing.T) {
 		t.Errorf("parking again without leaving = %q", got)
 	}
 	// 200 m away is still the same street.
-	if got := w.moved(at(47.6018, -122.3299), places); len(got) != 0 {
+	if got := w.moved(at(47.6018, -100.3299), places); len(got) != 0 {
 		t.Errorf("nearby move alerted: %v", got)
 	}
-	if got := w.moved(at(47.6130, -122.3299), places); len(got) != 1 || got[0].Error() != "Left Home" {
+	if got := w.moved(at(47.6130, -100.3299), places); len(got) != 1 || got[0].Error() != "Left Home" {
 		t.Errorf("leaving home = %v", got)
 	}
-	w.moved(at(47.2000, -122.3000), places)
+	w.moved(at(47.2000, -100.3000), places)
 	if got := w.parked(places); got != nil {
 		t.Errorf("a place without alerts announced: %q", got)
 	}
-	w.moved(at(47.6000, -122.3299), places)
+	w.moved(at(47.6000, -100.3299), places)
 	if got := w.parked(places); got == nil || got.Error() != "Arrived at Home" {
 		t.Errorf("coming back home = %q", got)
 	}

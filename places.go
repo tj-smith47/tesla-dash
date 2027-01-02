@@ -108,8 +108,8 @@ type business struct {
 const sameAddressMeters = 3000
 
 // addressKey is a street address's house number and first street word,
-// which is as far as sources agree: "16918 Meridian Ave E" and
-// "16918 MERIDIAN E" are one address. Without a leading house number there
+// which is as far as sources agree: "400 Example Ave E" and
+// "400 EXAMPLE E" are one address. Without a leading house number there
 // is no key.
 func addressKey(address string) string {
 	words := strings.Fields(norm(address))

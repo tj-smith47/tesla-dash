@@ -34,7 +34,7 @@ func TestSenderWakesTheCarAndKeepsItsLogin(t *testing.T) {
 		default:
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body["lat"] != 47.5 || body["lon"] != -122.0 {
+			if body["lat"] != 47.5 || body["lon"] != -100.0 {
 				t.Errorf("body = %v", body)
 			}
 			_, _ = w.Write([]byte(`{"response":{"result":true,"reason":""}}`))
@@ -46,7 +46,7 @@ func TestSenderWakesTheCarAndKeepsItsLogin(t *testing.T) {
 	old := wakePause
 	wakePause = 0
 	defer func() { wakePause = old }()
-	if err := s.send(context.Background(), SendRequest{Lat: 47.5, Lon: -122.0}); err != nil {
+	if err := s.send(context.Background(), SendRequest{Lat: 47.5, Lon: -100.0}); err != nil {
 		t.Fatal(err)
 	}
 	want := "/token /api/1/vehicles/VIN/command/navigation_gps_request /api/1/vehicles/VIN/wake_up /api/1/vehicles/VIN/command/navigation_gps_request"
@@ -61,7 +61,7 @@ func TestSenderWakesTheCarAndKeepsItsLogin(t *testing.T) {
 
 func TestSendRequestValid(t *testing.T) {
 	for req, want := range map[SendRequest]bool{
-		{Lat: 47.5, Lon: -122}: true,
+		{Lat: 47.5, Lon: -100}: true,
 		{Lat: 0, Lon: 0}:       false,
 		{Lat: 91, Lon: 0}:      false,
 		{Lat: 47, Lon: -181}:   false,

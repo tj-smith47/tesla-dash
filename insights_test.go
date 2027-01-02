@@ -48,11 +48,11 @@ func TestStates(t *testing.T) {
 func TestPrice(t *testing.T) {
 	f := func(v float64) *float64 { return &v }
 	sessions := []Charge{
-		{Added: 40, Place: End{Lat: 47, Lon: -122}},
-		{Added: 50, Fast: true, Place: End{Lat: 45, Lon: -120}},
-		{Added: 10, Place: End{Lat: 46, Lon: -121}},
+		{Added: 40, Place: End{Lat: 47, Lon: -100}},
+		{Added: 50, Fast: true, Place: End{Lat: 45, Lon: -98}},
+		{Added: 10, Place: End{Lat: 46, Lon: -99}},
 	}
-	places := []Place{{ID: 1, Lat: 47, Lon: -122}, {ID: 2, Lat: 46, Lon: -121, Price: f(0)}}
+	places := []Place{{ID: 1, Lat: 47, Lon: -100}, {ID: 2, Lat: 46, Lon: -99, Price: f(0)}}
 	price(sessions, places, map[string]string{"price": "0.12", "priceFast": "0.45"})
 	if *sessions[0].Cost != 4.8 || *sessions[1].Cost != 22.5 || *sessions[2].Cost != 0 {
 		t.Errorf("costs: %v %v %v", *sessions[0].Cost, *sessions[1].Cost, *sessions[2].Cost)

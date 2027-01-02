@@ -86,7 +86,7 @@ func at(ts time.Time, field, value string) reading {
 func trip(start time.Time, lat float64, points int, parks bool) []reading {
 	out := []reading{at(start.Add(-time.Second), "Gear", `"ShiftStateD"`), at(start.Add(-2*time.Second), "BatteryLevel", "70")}
 	for i := range points {
-		out = append(out, at(start.Add(time.Duration(i)*10*time.Second), "Location", fmt.Sprintf(`{"latitude":%.4f,"longitude":-122}`, lat+float64(i)*0.001)))
+		out = append(out, at(start.Add(time.Duration(i)*10*time.Second), "Location", fmt.Sprintf(`{"latitude":%.4f,"longitude":-100}`, lat+float64(i)*0.001)))
 	}
 	if parks {
 		out = append(out, at(start.Add(time.Duration(points)*10*time.Second), "Gear", `"ShiftStateP"`))
@@ -179,7 +179,7 @@ func TestSummariesSayWhatTheReadingsSay(t *testing.T) {
 	// destination whose position arrives after the car is in park.
 	old := now.AddDate(0, -7, 0)
 	a.put(t, trip(old, 46, 30, true)...)
-	a.put(t, at(old.Add(289*time.Second), "DestinationName", `"1 Far Rd"`), at(old.Add(293*time.Second), "DestinationLocation", `{"latitude":46.2,"longitude":-122}`))
+	a.put(t, at(old.Add(289*time.Second), "DestinationName", `"1 Far Rd"`), at(old.Add(293*time.Second), "DestinationLocation", `{"latitude":46.2,"longitude":-100}`))
 	other.put(t, trip(now.AddDate(0, -2, 0), 40, 25, true)...)
 	for _, p := range demoPlaces {
 		if _, err := a.db.Exec(ctx, `INSERT INTO places (name, lat, lon, home) VALUES ($1, $2, $3, $4)`, p.Name, p.Lat, p.Lon, p.Home); err != nil {
@@ -212,7 +212,7 @@ func TestSummariesSayWhatTheReadingsSay(t *testing.T) {
 	if n := len(all("a drive under way")); n != len(first)+1 {
 		t.Errorf("%d drives with one under way, want %d", n, len(first)+1)
 	}
-	a.put(t, at(now, "Location", `{"latitude":47.75,"longitude":-122}`), at(now.Add(time.Millisecond), "Gear", `"ShiftStateP"`))
+	a.put(t, at(now, "Location", `{"latitude":47.75,"longitude":-100}`), at(now.Add(time.Millisecond), "Gear", `"ShiftStateP"`))
 	all("the drive over")
 
 	if _, err := a.db.Exec(ctx, `INSERT INTO labels VALUES ($1, 'Work')`, middle.Start); err != nil {
@@ -239,7 +239,7 @@ func TestSummariesSayWhatTheReadingsSay(t *testing.T) {
 	if renamed == 0 {
 		t.Error("no drive ends at a renamed place")
 	}
-	if _, err := a.db.Exec(ctx, `INSERT INTO places (name, lat, lon) VALUES ('Far', 46.2, -122)`); err != nil {
+	if _, err := a.db.Exec(ctx, `INSERT INTO places (name, lat, lon) VALUES ('Far', 46.2, -100)`); err != nil {
 		t.Fatal(err)
 	}
 	if got := all("a place at a destination")[0].To.Name; got != "Far" {
@@ -313,7 +313,7 @@ func TestNothingIsWorkedOutTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	marked := version()
-	a.put(t, at(now, "Location", `{"latitude":47,"longitude":-122}`))
+	a.put(t, at(now, "Location", `{"latitude":47,"longitude":-100}`))
 	if err := a.summarize(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +444,7 @@ func TestThinKeepsTheRoadAndTheFlags(t *testing.T) {
 	var track [][4]float64
 	for i := range 2000 {
 		x := float64(i) / 2000
-		p := [4]float64{float64(i), 47 + 0.05*x, -122 + 0.02*math.Sin(9*x), 0}
+		p := [4]float64{float64(i), 47 + 0.05*x, -100 + 0.02*math.Sin(9*x), 0}
 		if i > 700 && i <= 900 {
 			p[3] = flagEstimated
 		}
@@ -553,14 +553,14 @@ func TestAStopKeepsTheNameItArrivedWith(t *testing.T) {
 			t.Errorf("the drive starts at %q, want the stop the car arrived at", got[0].From.Name)
 		}
 	}
-	end := position{Lat: 47.0384, Lon: -122}
-	if got := a.settled(ctx, position{Lat: 47.0381, Lon: -122}, now); meters(got.Lat, got.Lon, end.Lat, end.Lon) > 1 {
+	end := position{Lat: 47.0384, Lon: -100}
+	if got := a.settled(ctx, position{Lat: 47.0381, Lon: -100}, now); meters(got.Lat, got.Lon, end.Lat, end.Lon) > 1 {
 		t.Errorf("33 m from where a drive too new to be stored ended, the car is at %v, want that end", got)
 	}
-	if got := a.settled(ctx, position{Lat: 47.0381, Lon: -122}, second.Add(-time.Minute)); got.Lat != 47.0381 {
+	if got := a.settled(ctx, position{Lat: 47.0381, Lon: -100}, second.Add(-time.Minute)); got.Lat != 47.0381 {
 		t.Errorf("before the second drive the car is at %v, want its own position: the first drive ended elsewhere", got)
 	}
-	if got := a.settled(ctx, position{Lat: 47.05, Lon: -122}, now); got.Lat != 47.05 {
+	if got := a.settled(ctx, position{Lat: 47.05, Lon: -100}, now); got.Lat != 47.05 {
 		t.Errorf("far from the last stop the car is at %v, want its own position", got)
 	}
 }

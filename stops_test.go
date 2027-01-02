@@ -11,7 +11,7 @@ import (
 func road(start time.Time, lat float64, n int) []Point {
 	pts := make([]Point, n)
 	for i := range pts {
-		pts[i] = Point{T: start.Add(time.Duration(i) * 3 * time.Second), Lat: lat + float64(i)*0.0004, Lon: -122}
+		pts[i] = Point{T: start.Add(time.Duration(i) * 3 * time.Second), Lat: lat + float64(i)*0.0004, Lon: -100}
 	}
 	return pts
 }
@@ -20,7 +20,7 @@ func road(start time.Time, lat float64, n int) []Point {
 func creep(start time.Time, lat float64, wait time.Duration) []Point {
 	var pts []Point
 	for at := time.Duration(0); at <= wait; at += 15 * time.Second {
-		pts = append(pts, Point{T: start.Add(at), Lat: lat + 0.0003*float64(at)/float64(wait), Lon: -122})
+		pts = append(pts, Point{T: start.Add(at), Lat: lat + 0.0003*float64(at)/float64(wait), Lon: -100})
 	}
 	return pts
 }
@@ -34,8 +34,8 @@ func TestAStopWithoutParkEndsTheDrive(t *testing.T) {
 		pts = append(pts, creep(pts[40].T.Add(3*time.Second), 47.016, wait)...)
 		return append(pts, road(pts[len(pts)-1].T.Add(3*time.Second), 47.0164, after)...)
 	}
-	there := []Destination{{T: t0, Name: "Burgers", At: &position{Lat: 47.0161, Lon: -122}}}
-	elsewhere := []Destination{{T: t0, Name: "Far", At: &position{Lat: 47.2, Lon: -122}}}
+	there := []Destination{{T: t0, Name: "Burgers", At: &position{Lat: 47.0161, Lon: -100}}}
+	elsewhere := []Destination{{T: t0, Name: "Far", At: &position{Lat: 47.2, Lon: -100}}}
 	for name, c := range map[string]struct {
 		pts   []Point
 		dests []Destination
@@ -65,13 +65,13 @@ func TestAStopWithoutParkEndsTheDrive(t *testing.T) {
 func TestLingeringReportsAStopOnce(t *testing.T) {
 	t0 := time.Date(2026, 5, 2, 15, 0, 0, 0, time.UTC)
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
-	spot, next := position{Lat: 47, Lon: -122}, position{Lat: 47.01, Lon: -122}
+	spot, next := position{Lat: 47, Lon: -100}, position{Lat: 47.01, Lon: -100}
 	l := &lingering{}
 	if l.stopped(at(0)) {
 		t.Error("a stop before any position")
 	}
 	l.moved(spot, at(0))
-	l.moved(position{Lat: 47.0002, Lon: -122}, at(200))
+	l.moved(position{Lat: 47.0002, Lon: -100}, at(200))
 	if l.stopped(at(299)) {
 		t.Error("a stop before the wait was over")
 	}

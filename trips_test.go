@@ -12,16 +12,16 @@ var t0 = time.Date(2026, 12, 29, 15, 0, 0, 0, time.UTC)
 func line(start time.Time, lat float64, n int) []Point {
 	pts := make([]Point, n)
 	for i := range pts {
-		pts[i] = Point{T: start.Add(time.Duration(i) * 10 * time.Second), Lat: lat + float64(i)*0.001, Lon: -122}
+		pts[i] = Point{T: start.Add(time.Duration(i) * 10 * time.Second), Lat: lat + float64(i)*0.001, Lon: -100}
 	}
 	return pts
 }
 
 func TestSegment(t *testing.T) {
-	home := Place{Name: "Home", Lat: 47, Lon: -122}
+	home := Place{Name: "Home", Lat: 47, Lon: -100}
 	out := line(t0, 47, 20)                          // leaves home
 	back := line(t0.Add(30*time.Minute), 47.019, 10) // later, from where it stopped
-	drift := []Point{{T: t0.Add(10 * time.Minute), Lat: 47.0191, Lon: -122}, {T: t0.Add(11 * time.Minute), Lat: 47.0192, Lon: -122}}
+	drift := []Point{{T: t0.Add(10 * time.Minute), Lat: 47.0191, Lon: -100}, {T: t0.Add(11 * time.Minute), Lat: 47.0192, Lon: -100}}
 	points := append(append(append([]Point{}, out...), drift...), back...)
 
 	gears := []GearChange{
@@ -112,15 +112,15 @@ func TestSelfDriven(t *testing.T) {
 }
 
 func TestVisits(t *testing.T) {
-	home := End{Lat: 47, Lon: -122}
-	shop := End{Lat: 47.1, Lon: -122}
+	home := End{Lat: 47, Lon: -100}
+	shop := End{Lat: 47.1, Lon: -100}
 	at := func(m int) time.Time { return t0.Add(time.Duration(m) * time.Minute) }
 	drives := []Drive{
 		{Start: at(0), End: at(10), From: home, To: shop},
 		{Start: at(30), End: at(40), From: shop, To: home},
 		{Start: at(90), End: at(100), From: home, To: shop},
 	}
-	got := visits(drives, 47, -122)
+	got := visits(drives, 47, -100)
 	if len(got) != 2 {
 		t.Fatalf("got %d visits to home, want 2", len(got))
 	}
@@ -128,17 +128,17 @@ func TestVisits(t *testing.T) {
 	if !got[0].Arrive.Equal(at(40)) || !got[0].Leave.Equal(at(90)) || got[1].Arrive != nil || !got[1].Leave.Equal(at(0)) {
 		t.Errorf("visits = %+v", got)
 	}
-	if last := visits(drives, 47.1, -122)[0]; last.Leave != nil {
+	if last := visits(drives, 47.1, -100)[0]; last.Leave != nil {
 		t.Error("the car is still at the shop, so the newest visit has no departure")
 	}
 }
 
 func TestDestinationNamePrefersASavedPlace(t *testing.T) {
 	t0 := time.Date(2026, 12, 29, 15, 35, 49, 0, time.UTC)
-	dests := []Destination{{T: t0, Name: "19010 107th St E"}, {T: t0.Add(time.Hour), Name: "1 Elsewhere Rd"}, {T: t0.Add(2 * time.Hour), Name: ""}}
-	targets := []Point{{T: t0.Add(time.Second), Lat: 47.700028, Lon: -122.200077}, {T: t0.Add(time.Hour), Lat: 47.5, Lon: -122.0}, {T: t0.Add(2 * time.Hour), Lat: 47.700028, Lon: -122.200077}}
+	dests := []Destination{{T: t0, Name: "1 Example St"}, {T: t0.Add(time.Hour), Name: "1 Elsewhere Rd"}, {T: t0.Add(2 * time.Hour), Name: ""}}
+	targets := []Point{{T: t0.Add(time.Second), Lat: 47.300028, Lon: -100.400077}, {T: t0.Add(time.Hour), Lat: 47.5, Lon: -100.0}, {T: t0.Add(2 * time.Hour), Lat: 47.300028, Lon: -100.400077}}
 	placeDestinations(dests, targets)
-	places := []Place{{ID: 1, Name: "Sam's", Lat: 47.70004, Lon: -122.20008}}
+	places := []Place{{ID: 1, Name: "Sam's", Lat: 47.30004, Lon: -100.40008}}
 	if a, b := dests[0].name(places), dests[1].name(places); a != "Sam's" || b != "1 Elsewhere Rd" {
 		t.Errorf("names = %q, %q", a, b)
 	}
@@ -152,7 +152,7 @@ func TestSelfDrivenNeverExceedsTheDrive(t *testing.T) {
 	var counters []Counter
 	for i := 0; i <= 60; i++ {
 		// About 290 m every 10 s, due north.
-		pts = append(pts, Point{T: t0.Add(time.Duration(i) * 10 * time.Second), Lat: 47 + float64(i)*0.0026, Lon: -122})
+		pts = append(pts, Point{T: t0.Add(time.Duration(i) * 10 * time.Second), Lat: 47 + float64(i)*0.0026, Lon: -100})
 	}
 	for i := 0; i <= 10; i++ {
 		// One mile on the counter per minute, while the track covers 1.08.
@@ -183,8 +183,8 @@ func TestRouteLine(t *testing.T) {
 	if routeLine("not base64!") != nil || routeLine("AAAA") != nil {
 		t.Error("garbage gave a route")
 	}
-	rest := ahead([][2]float64{{47.0, -122}, {47.1, -122}, {47.2, -122}}, 47.11, -122)
-	if len(rest) != 2 || rest[0] != [2]float64{47.11, -122} || rest[1] != [2]float64{47.2, -122} {
+	rest := ahead([][2]float64{{47.0, -100}, {47.1, -100}, {47.2, -100}}, 47.11, -100)
+	if len(rest) != 2 || rest[0] != [2]float64{47.11, -100} || rest[1] != [2]float64{47.2, -100} {
 		t.Errorf("ahead = %v", rest)
 	}
 }
@@ -194,7 +194,7 @@ func TestNearestPrefersABusinessRightThere(t *testing.T) {
 		var f photonFeature
 		f.Properties.Name, f.Properties.Key, f.Properties.Value = name, key, value
 		f.Properties.HouseNumber, f.Properties.Street = number, street
-		f.Geometry.Coordinates = [2]float64{-122, lat}
+		f.Geometry.Coordinates = [2]float64{-100, lat}
 		return f
 	}
 	house := feature("", "building", "house", "12", "Oak St", 47.00005)
@@ -202,13 +202,13 @@ func TestNearestPrefersABusinessRightThere(t *testing.T) {
 	shop := feature("Corner Cafe", "amenity", "cafe", "14", "Oak St", 47.0002)
 	far := feature("Big Store", "shop", "supermarket", "90", "Oak St", 47.001)
 
-	if f, _ := nearest([]photonFeature{house, lot, shop}, 47, -122); f.Properties.Name != "Corner Cafe" {
+	if f, _ := nearest([]photonFeature{house, lot, shop}, 47, -100); f.Properties.Name != "Corner Cafe" {
 		t.Errorf("with a cafe 22 m away got %+v", f.Properties)
 	}
-	if f, _ := nearest([]photonFeature{lot, house, far}, 47, -122); f.Properties.Street != "Oak St" || f.Properties.Name != "" {
+	if f, _ := nearest([]photonFeature{lot, house, far}, 47, -100); f.Properties.Street != "Oak St" || f.Properties.Name != "" {
 		t.Errorf("with the only business 110 m away got %+v", f.Properties)
 	}
-	if _, ok := nearest(nil, 47, -122); ok {
+	if _, ok := nearest(nil, 47, -100); ok {
 		t.Error("nothing around should give nothing")
 	}
 }
@@ -216,7 +216,7 @@ func TestNearestPrefersABusinessRightThere(t *testing.T) {
 func TestSpreadKeepsEveryPointOfTheRoad(t *testing.T) {
 	start := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
 	// Due north: the second stretch is three times the first.
-	got := spread([][2]float64{{47.0, -122}, {47.1, -122}, {47.4, -122}}, start, start.Add(40*time.Second))
+	got := spread([][2]float64{{47.0, -100}, {47.1, -100}, {47.4, -100}}, start, start.Add(40*time.Second))
 	if len(got) != 3 {
 		t.Fatalf("points = %d, want 3", len(got))
 	}
@@ -236,7 +236,7 @@ func TestSpreadKeepsEveryPointOfTheRoad(t *testing.T) {
 func TestTurningTheCarAroundIsNotADrive(t *testing.T) {
 	start := time.Date(2026, 12, 29, 18, 0, 0, 0, time.UTC)
 	// About 300 m up the street and back to the driveway.
-	loop := []Point{{T: start, Lat: 47.6000, Lon: -122.3300}, {T: start.Add(20 * time.Second), Lat: 47.6014, Lon: -122.3300}, {T: start.Add(40 * time.Second), Lat: 47.6027, Lon: -122.3300}, {T: start.Add(60 * time.Second), Lat: 47.6014, Lon: -122.3300}, {T: start.Add(80 * time.Second), Lat: 47.6001, Lon: -122.3300}}
+	loop := []Point{{T: start, Lat: 47.6000, Lon: -100.3300}, {T: start.Add(20 * time.Second), Lat: 47.6014, Lon: -100.3300}, {T: start.Add(40 * time.Second), Lat: 47.6027, Lon: -100.3300}, {T: start.Add(60 * time.Second), Lat: 47.6014, Lon: -100.3300}, {T: start.Add(80 * time.Second), Lat: 47.6001, Lon: -100.3300}}
 	if got := segment(loop, nil, nil, nil, nil); len(got) != 0 {
 		t.Errorf("a turnaround was recorded as %d drive(s)", len(got))
 	}
@@ -248,8 +248,8 @@ func TestTurningTheCarAroundIsNotADrive(t *testing.T) {
 
 func TestPickChargerTakesTheFarthestInReach(t *testing.T) {
 	// A road due north, about 111 km per degree, using 0.5% per km.
-	line := [][2]float64{{47.0, -122}, {47.5, -122}, {48.0, -122}, {48.5, -122}}
-	chargers := []Hit{{Name: "near", Lat: 47.5, Lon: -122.001}, {Name: "far", Lat: 48.0, Lon: -122.001}, {Name: "too far", Lat: 48.5, Lon: -122.001}, {Name: "off route", Lat: 47.5, Lon: -121.5}}
+	line := [][2]float64{{47.0, -100}, {47.5, -100}, {48.0, -100}, {48.5, -100}}
+	chargers := []Hit{{Name: "near", Lat: 47.5, Lon: -100.001}, {Name: "far", Lat: 48.0, Lon: -100.001}, {Name: "too far", Lat: 48.5, Lon: -100.001}, {Name: "off route", Lat: 47.5, Lon: -99.5}}
 	// 70% covers 120 km down to 10%: "far" at 111 km is in reach, the next is not.
 	if c, ok := pickCharger(line, chargers, 70, 0.0005); !ok || c.Name != "far" {
 		t.Errorf("picked %q %v, want far", c.Name, ok)
@@ -261,14 +261,14 @@ func TestPickChargerTakesTheFarthestInReach(t *testing.T) {
 
 func TestDriveStartsWhereTheLastOneEnded(t *testing.T) {
 	drives := []Drive{
-		{To: End{Lat: 47.168014, Lon: -122.154385, Name: "KFC", Address: "KFC, Elhi Hill Road"}},
+		{To: End{Lat: 47.368014, Lon: -100.254385, Name: "Corner Cafe", Address: "Corner Cafe, Example Hill Road"}},
 		// 45 m across the same car park, next to another business.
-		{From: End{Lat: 47.167844, Lon: -122.153778, Address: "Car Wash, Elhi Hill Road"}, To: End{Lat: 47.159317, Lon: -122.176163, Address: "107th St E"}},
-		{From: End{Lat: 47.159317, Lon: -122.176163, Name: "Saved", Address: "107th St E"}},
-		{From: End{Lat: 47.2, Lon: -122.2, Address: "Elsewhere"}},
+		{From: End{Lat: 47.367844, Lon: -100.253778, Address: "Car Wash, Example Hill Road"}, To: End{Lat: 47.359317, Lon: -100.276163, Address: "Elsewhere St E"}},
+		{From: End{Lat: 47.359317, Lon: -100.276163, Name: "Saved", Address: "Elsewhere St E"}},
+		{From: End{Lat: 47.2, Lon: -100.2, Address: "Elsewhere"}},
 	}
 	carry(End{}, drives)
-	if f := drives[1].From; f.Name != "KFC" || f.Address != "KFC, Elhi Hill Road" {
+	if f := drives[1].From; f.Name != "Corner Cafe" || f.Address != "Corner Cafe, Example Hill Road" {
 		t.Errorf("start across the car park = %q, %q, want the end before it", f.Name, f.Address)
 	}
 	if f := drives[2].From; f.Name != "Saved" {
@@ -278,13 +278,13 @@ func TestDriveStartsWhereTheLastOneEnded(t *testing.T) {
 		t.Errorf("with no drive before it, the first start = %q, %q, want its own", f.Name, f.Address)
 	}
 	first := []Drive{drives[1]}
-	first[0].From = End{Lat: 47.167844, Lon: -122.153778, Address: "Car Wash, Elhi Hill Road"}
+	first[0].From = End{Lat: 47.367844, Lon: -100.253778, Address: "Car Wash, Example Hill Road"}
 	carry(drives[0].To, first)
-	if f := first[0].From; f.Name != "KFC" || f.Address != "KFC, Elhi Hill Road" {
+	if f := first[0].From; f.Name != "Corner Cafe" || f.Address != "Corner Cafe, Example Hill Road" {
 		t.Errorf("first drive of a list = %q, %q, want the end of the drive before the list", f.Name, f.Address)
 	}
-	carry(End{Lat: 47.168014, Lon: -122.154385}, first)
-	if f := first[0].From; f.Address != "KFC, Elhi Hill Road" {
+	carry(End{Lat: 47.368014, Lon: -100.254385}, first)
+	if f := first[0].From; f.Address != "Corner Cafe, Example Hill Road" {
 		t.Errorf("an end without an address took the start's away: %q", f.Address)
 	}
 	if f := drives[3].From; f.Name != "" || f.Address != "Elsewhere" {

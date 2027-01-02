@@ -229,8 +229,7 @@ func (t *tiles) coverBox(box string) {
 const minFreeBytes = 1 << 30
 
 // coverRegion makes sure the middle zooms exist for the wide blocks around
-// a position: its own and the eight next to it, which from western
-// Washington is the whole state and its neighbors. Without them, zooming
+// a position: its own and the eight next to it. Without them, zooming
 // out from a street-level cell shows nothing between the cell's edge and
 // the whole-world archive's zoom. Blocks download one at a time.
 func (t *tiles) coverRegion(lat, lon float64) {

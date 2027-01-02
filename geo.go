@@ -99,7 +99,7 @@ func nearest(features []photonFeature, lat, lon float64) (photonFeature, bool) {
 }
 
 // label splits a result into the line that identifies it and the line that
-// places it: "19010 107th St E" and "Bonney Lake, Washington".
+// places it: "400 Broad St" and "Seattle, Washington".
 func (f photonFeature) label() (name, detail string) {
 	p := f.Properties
 	street := strings.TrimSpace(p.HouseNumber + " " + p.Street)

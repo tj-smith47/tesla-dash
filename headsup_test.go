@@ -7,13 +7,13 @@ import (
 
 func TestHeadsUp(t *testing.T) {
 	id := func(v int64) *int64 { return &v }
-	places := []Place{{ID: 1, Name: "Work", Lat: 47.6, Lon: -122.3}, {ID: 2, Name: "Home", Lat: 47.1, Lon: -122.4}}
+	places := []Place{{ID: 1, Name: "Work", Lat: 47.6, Lon: -100.3}, {ID: 2, Name: "Home", Lat: 47.1, Lon: -100.4}}
 	rule := HeadsUp{ID: 9, From: id(1), To: id(2), Message: "Leaving {from}, on my way {to}."}
 	at := time.Date(2026, 1, 5, 17, 0, 0, 0, time.Local)
-	work := &position{Lat: 47.6, Lon: -122.3}
+	work := &position{Lat: 47.6, Lon: -100.3}
 
 	l := &leaving{}
-	l.reading("DestinationLocation", []byte(`{"latitude":47.1,"longitude":-122.4}`), work, places, at)
+	l.reading("DestinationLocation", []byte(`{"latitude":47.1,"longitude":-100.4}`), work, places, at)
 	if !l.reading("Gear", []byte(`"ShiftStateD"`), work, places, at) {
 		t.Fatal("a drive has begun")
 	}
@@ -36,12 +36,12 @@ func TestHeadsUp(t *testing.T) {
 
 	// No arrival time ever comes: the message goes without one.
 	l = &leaving{}
-	l.reading("DestinationLocation", []byte(`{"latitude":47.1,"longitude":-122.4}`), work, places, at)
+	l.reading("DestinationLocation", []byte(`{"latitude":47.1,"longitude":-100.4}`), work, places, at)
 	l.reading("Gear", []byte(`"ShiftStateD"`), work, places, at)
 	if _, ok := l.due(rule, places, at.Add(3*time.Minute)); !ok {
 		t.Error("goes without an arrival time after the wait")
 	}
-	if l.reading("Location", []byte(`{"latitude":47.5,"longitude":-122.3}`), work, places, at.Add(11*time.Minute)) {
+	if l.reading("Location", []byte(`{"latitude":47.5,"longitude":-100.3}`), work, places, at.Add(11*time.Minute)) {
 		t.Error("too far into the drive to announce")
 	}
 
@@ -51,11 +51,11 @@ func TestHeadsUp(t *testing.T) {
 		rule  HeadsUp
 		want  bool
 	}{
-		"from elsewhere":            {&position{Lat: 45, Lon: -120}, `{"latitude":47.1,"longitude":-122.4}`, rule, false},
-		"headed elsewhere":          {work, `{"latitude":45,"longitude":-120}`, rule, false},
+		"from elsewhere":            {&position{Lat: 45, Lon: -98}, `{"latitude":47.1,"longitude":-100.4}`, rule, false},
+		"headed elsewhere":          {work, `{"latitude":45,"longitude":-98}`, rule, false},
 		"no destination":            {work, `null`, rule, false},
 		"leaving only":              {work, `null`, HeadsUp{ID: 1, From: id(1), Message: "x"}, true},
-		"headed home from anywhere": {&position{Lat: 45, Lon: -120}, `{"latitude":47.1,"longitude":-122.4}`, HeadsUp{ID: 2, To: id(2), Message: "x"}, true},
+		"headed home from anywhere": {&position{Lat: 45, Lon: -98}, `{"latitude":47.1,"longitude":-100.4}`, HeadsUp{ID: 2, To: id(2), Message: "x"}, true},
 		"neither place set":         {work, `null`, HeadsUp{ID: 3, Message: "x"}, false},
 	} {
 		l := &leaving{}

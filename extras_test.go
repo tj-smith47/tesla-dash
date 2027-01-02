@@ -38,10 +38,10 @@ func TestCommands(t *testing.T) {
 	}))
 	defer proxy.Close()
 	s := &sender{vins: []string{"VIN"}, api: proxy.URL, signed: proxy.URL, client: proxy.Client(), access: "a", expires: time.Now().Add(time.Hour)}
-	const at = `"lat":47.5,"lon":-122,`
+	const at = `"lat":47.5,"lon":-100,`
 	for _, c := range [][2]string{
-		{`{"action":"charge_schedule",` + at + `"on":true,"days":["TUES","MON"],"start":90}`, `add_charge_schedule {"days_of_week":"MON,TUES","enabled":true,"end_enabled":false,"lat":47.5,"lon":-122,"one_time":false,"start_enabled":true,"start_time":90}`},
-		{`{"action":"charge_schedule",` + at + `"id":7,"days":["SUN"],"end":0,"once":true}`, `add_charge_schedule {"days_of_week":"SUN","enabled":false,"end_enabled":true,"end_time":0,"id":7,"lat":47.5,"lon":-122,"one_time":true,"start_enabled":false}`},
+		{`{"action":"charge_schedule",` + at + `"on":true,"days":["TUES","MON"],"start":90}`, `add_charge_schedule {"days_of_week":"MON,TUES","enabled":true,"end_enabled":false,"lat":47.5,"lon":-100,"one_time":false,"start_enabled":true,"start_time":90}`},
+		{`{"action":"charge_schedule",` + at + `"id":7,"days":["SUN"],"end":0,"once":true}`, `add_charge_schedule {"days_of_week":"SUN","enabled":false,"end_enabled":true,"end_time":0,"id":7,"lat":47.5,"lon":-100,"one_time":true,"start_enabled":false}`},
 		{`{"action":"charge_schedule",` + at + `"days":["SUN"],"start":1440}`, ""},
 		{`{"action":"charge_schedule",` + at + `"days":["SUN"],"start":-1}`, ""},
 		{`{"action":"charge_schedule",` + at + `"days":["SUN"]}`, ""},
@@ -50,7 +50,7 @@ func TestCommands(t *testing.T) {
 		{`{"action":"charge_schedule","days":["SUN"],"start":90}`, ""},
 		{`{"action":"charge_schedule_remove","id":7}`, `remove_charge_schedule {"id":7}`},
 		{`{"action":"charge_schedule_remove"}`, ""},
-		{`{"action":"precondition_schedule",` + at + `"on":true,"days":["SAT"],"minutes":450}`, `add_precondition_schedule {"days_of_week":"SAT","enabled":true,"lat":47.5,"lon":-122,"one_time":false,"precondition_time":450}`},
+		{`{"action":"precondition_schedule",` + at + `"on":true,"days":["SAT"],"minutes":450}`, `add_precondition_schedule {"days_of_week":"SAT","enabled":true,"lat":47.5,"lon":-100,"one_time":false,"precondition_time":450}`},
 		{`{"action":"precondition_schedule",` + at + `"days":["SAT"],"minutes":1440}`, ""},
 		{`{"action":"precondition_schedule_remove","id":8}`, `remove_precondition_schedule {"id":8}`},
 		{`{"action":"schedule","on":true,"minutes":90}`, ""},
@@ -75,7 +75,7 @@ func TestCommands(t *testing.T) {
 		{`{"action":"guest","on":true}`, `guest_mode {"enable":true}`},
 		{`{"action":"bioweapon","on":true}`, `set_bioweapon_mode {"manual_override":true,"on":true}`},
 		{`{"action":"remote_start"}`, `remote_start_drive {}`},
-		{`{"action":"homelink",` + at + `"on":true}`, `trigger_homelink {"lat":47.5,"lon":-122}`},
+		{`{"action":"homelink",` + at + `"on":true}`, `trigger_homelink {"lat":47.5,"lon":-100}`},
 		{`{"action":"homelink"}`, ""},
 		{`{"action":"media","which":"previous"}`, `media_prev_track {}`},
 		{`{"action":"media","which":"loud"}`, ""},
@@ -126,15 +126,15 @@ func TestReadSchedulesWakesTheCar(t *testing.T) {
 }
 
 func TestParseSchedules(t *testing.T) {
-	got, err := parseSchedules([]byte(`{"response":{"charge_schedule_data":{"charge_schedules":[{"id":1700000001,"name":"","days_of_week":14,"start_enabled":true,"start_time":960,"end_enabled":false,"end_time":360,"one_time":false,"enabled":false,"latitude":47.61,"longitude":-122.33}]},
+	got, err := parseSchedules([]byte(`{"response":{"charge_schedule_data":{"charge_schedules":[{"id":1700000001,"name":"","days_of_week":14,"start_enabled":true,"start_time":960,"end_enabled":false,"end_time":360,"one_time":false,"enabled":false,"latitude":47.61,"longitude":-100.33}]},
 		"preconditioning_schedule_data":{"precondition_schedules":[{"id":1700000002,"days_of_week":62,"precondition_time":915,"one_time":true,"enabled":true,"latitude":40,"longitude":-100}]}}}`),
-		[]Place{{Name: "Home", Lat: 47.61, Lon: -122.33}})
+		[]Place{{Name: "Home", Lat: 47.61, Lon: -100.33}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	start, ready := 960, 915
 	want := Schedules{
-		Charge:       []Schedule{{ID: 1700000001, Days: []string{"MON", "TUES", "WED"}, Start: &start, Lat: 47.61, Lon: -122.33, Place: "Home"}},
+		Charge:       []Schedule{{ID: 1700000001, Days: []string{"MON", "TUES", "WED"}, Start: &start, Lat: 47.61, Lon: -100.33, Place: "Home"}},
 		Precondition: []Schedule{{ID: 1700000002, Days: []string{"MON", "TUES", "WED", "THURS", "FRI"}, On: true, Once: true, Ready: &ready, Lat: 40, Lon: -100}},
 	}
 	if !reflect.DeepEqual(got, want) {

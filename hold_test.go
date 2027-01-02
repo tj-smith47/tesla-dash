@@ -7,20 +7,20 @@ import (
 
 func TestHoldDecision(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	rec := sentRecord{Req: SendRequest{Lat: 47.25, Lon: -122.44}, At: now.Add(-10 * time.Minute)}
-	same, other, far := &position{Lat: 47.2501, Lon: -122.44}, &position{Lat: 47.30, Lon: -122.40}, &position{Lat: 47.60, Lon: -122.33}
+	rec := sentRecord{Req: SendRequest{Lat: 47.25, Lon: -100.44}, At: now.Add(-10 * time.Minute)}
+	same, other, far := &position{Lat: 47.2501, Lon: -100.44}, &position{Lat: 47.30, Lon: -100.40}, &position{Lat: 47.60, Lon: -100.33}
 	again := rec
 	again.Resends = 1
 	spent := rec
 	spent.Resends = maxResends
-	home := &position{Lat: 47.60, Lon: -122.33}
+	home := &position{Lat: 47.60, Lon: -100.33}
 	from := rec
 	from.From = home
 	from.Resends = 3
 	justResent := from
 	justResent.Last = now.Add(-5 * time.Second)
-	street := &position{Lat: 47.603, Lon: -122.33}
-	away := &position{Lat: 47.62, Lon: -122.33}
+	street := &position{Lat: 47.603, Lon: -100.33}
+	away := &position{Lat: 47.62, Lon: -100.33}
 	fresh := rec
 	fresh.At = now.Add(-5 * time.Second)
 	old := rec

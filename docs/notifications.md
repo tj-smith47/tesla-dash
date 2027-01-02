@@ -4,7 +4,7 @@ Choose which notifications are sent in Settings. Arrivals and departures are swi
 on per place. All of them are posted to one address, `ALERT_URL`, as JSON:
 
 ```json
-{"title": "Tesla Dash", "message": "Rosie has been unlocked for 10 minutes, away from home.", "body": "(the same text)", "topic": "(ALERT_TOPIC, when set)"}
+{"title": "Tesla Dash", "message": "The car has been unlocked for 10 minutes, away from home.", "body": "(the same text)", "topic": "(ALERT_TOPIC, when set)"}
 ```
 
 The common receivers accept that body as it is:
