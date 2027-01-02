@@ -277,7 +277,7 @@ func seedDemo(ctx context.Context, db *pgxpool.Pool) error {
 		if day := r.TS.Weekday(); r.Field != "Gear" || string(r.Value) != `"ShiftStateD"` || (day != time.Saturday && day != time.Sunday) {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO drive_drivers (start, driver) VALUES ($1, 'Robin') ON CONFLICT DO NOTHING`, r.TS); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO drive_drivers (vin, start, driver) VALUES ($1, $2, 'Robin') ON CONFLICT DO NOTHING`, demoVIN, r.TS); err != nil {
 			return err
 		}
 	}

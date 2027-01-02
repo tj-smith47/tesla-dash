@@ -284,7 +284,7 @@
   "driver.makeDefault": "Als standaard",
   "driver.default": "Standaard",
   "driver.remove": "{name} verwijderen",
-  "driver.note": "Bij twee of meer namen toont elke rit wie er reed. De standaardbestuurder wordt getoond tot je bij de rit een andere kiest.",
+  "driver.note": "Bij twee of meer namen toont elke rit wie er reed. De standaardbestuurder wordt getoond tot je bij de rit een andere kiest. Elke auto kan een eigen standaardbestuurder hebben.",
   "place.close": "Sluiten en speld verwijderen",
   "place.send": "Naar auto sturen",
   "place.sent": "Verstuurd. De bestemming verschijnt op het scherm.",

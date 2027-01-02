@@ -284,7 +284,7 @@
   "driver.makeDefault": "Par défaut",
   "driver.default": "Conducteur par défaut",
   "driver.remove": "Retirer {name}",
-  "driver.note": "À partir de deux noms, chaque trajet indique qui a conduit. Le conducteur par défaut est affiché tant que vous n'en choisissez pas un autre sur le trajet.",
+  "driver.note": "À partir de deux noms, chaque trajet indique qui a conduit. Le conducteur par défaut est affiché tant que vous n'en choisissez pas un autre sur le trajet. Chaque voiture peut avoir le sien.",
   "place.close": "Fermer et retirer le repère",
   "place.send": "Envoyer à la voiture",
   "place.sent": "Envoyé. La destination s'affichera à l'écran.",

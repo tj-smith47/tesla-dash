@@ -162,7 +162,7 @@ func (a *api) handleLabel(w http.ResponseWriter, r *http.Request) {
 	if in.Label == "" {
 		_, err = a.db.Exec(r.Context(), `DELETE FROM labels WHERE start = $1`, in.Start)
 	} else {
-		_, err = a.db.Exec(r.Context(), `INSERT INTO labels (start, label) VALUES ($1, $2) ON CONFLICT (start) DO UPDATE SET label = EXCLUDED.label`, in.Start, in.Label)
+		_, err = a.db.Exec(r.Context(), `INSERT INTO labels (start, label) VALUES ($1, $2) ON CONFLICT (vin, start) DO UPDATE SET label = EXCLUDED.label`, in.Start, in.Label)
 	}
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)

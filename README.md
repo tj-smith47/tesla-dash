@@ -43,8 +43,10 @@ tiles, address search, routing and business listings run on your own hardware.
 
 Select a drive to give it a label, such as "Work". To record who drove, name the
 drivers under Settings; the first is the default. With two or more names, each drive
-shows its driver and you can change it there. Share links show neither. The CSV
-export and the drive search include both.
+shows its driver and you can change it there. With several cars, the names are shared and
+each car can have its own default. A new default also applies to past drives whose driver
+was never changed by hand. Share links show neither. The CSV export and the drive search
+include both.
 
 ```bash
 curl -X POST localhost:8080/api/labels -d '{"start":"2026-12-29T08:00:00Z","label":"Work"}'

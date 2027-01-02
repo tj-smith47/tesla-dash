@@ -327,7 +327,7 @@
   "driver.makeDefault": "Make default",
   "driver.default": "Default",
   "driver.remove": "Remove {name}",
-  "driver.note": "With two or more names, each drive shows who drove. The default driver is shown until you pick another on the drive.",
+  "driver.note": "With two or more names, each drive shows who drove. The default driver is shown until you pick another on the drive. Each car can have its own default.",
   "place.close": "Close and remove the pin",
   "place.send": "Send to car",
   "place.sent": "Sent. It will show on the car's screen.",

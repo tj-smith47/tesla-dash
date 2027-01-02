@@ -18,8 +18,12 @@ const (
 	maxDriverName = 40
 )
 
-// driverNames are the people who drive, as the owner named them. The first is
-// the default driver.
+// defaultDriverKey is the setting with a further car's own default driver. The
+// first car's is the first of the names, which all cars share.
+const defaultDriverKey = "defaultDriver"
+
+// driverNames are the people who drive, as the owner named them, this car's
+// default driver first. A car without a default of its own has the first car's.
 func (a *api) driverNames(ctx context.Context) ([]string, error) {
 	names := []string{}
 	var text string
@@ -30,7 +34,51 @@ func (a *api) driverNames(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return names, json.Unmarshal([]byte(text), &names)
+	if err := json.Unmarshal([]byte(text), &names); err != nil || a.cars[0] == a {
+		return names, err
+	}
+	var own string
+	err = a.db.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, a.key(defaultDriverKey)).Scan(&own)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return putFirst(names, own), err
+}
+
+// putFirst moves a name to the front of the list, if it is in it.
+func putFirst(names []string, name string) []string {
+	if i := slices.Index(names, name); i > 0 {
+		return slices.Insert(slices.Delete(slices.Clone(names), i, i+1), 0, name)
+	}
+	return names
+}
+
+// saveDriverNames stores the names and this car's default, the first of them,
+// without changing the first car's default from another car.
+func (a *api) saveDriverNames(ctx context.Context, names []string) error {
+	before, err := a.cars[0].driverNames(ctx)
+	if err != nil {
+		return err
+	}
+	tx, err := a.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	const save = `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`
+	if a.cars[0] != a && len(names) > 0 {
+		if _, err := tx.Exec(ctx, save, a.key(defaultDriverKey), names[0]); err != nil {
+			return err
+		}
+		if len(before) > 0 {
+			names = putFirst(names, before[0])
+		}
+	}
+	text, _ := json.Marshal(names)
+	if _, err := tx.Exec(ctx, save, "drivers", string(text)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // cleanDrivers trims the names and reports whether the list can be stored.
@@ -51,7 +99,7 @@ func cleanDrivers(names []string) bool {
 }
 
 // handleDriverNames serves GET and PUT /api/driver-names: {"drivers": ["Alex",
-// "Robin"]}, the default driver first.
+// "Robin"]}, the car's default driver first.
 func (a *api) handleDriverNames(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if r.Method == http.MethodPut {
@@ -62,8 +110,7 @@ func (a *api) handleDriverNames(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "body must be JSON: {\"drivers\": [\"Alex\", \"Robin\"]}, with at most 8 different names of 1 to 40 characters", http.StatusBadRequest)
 			return
 		}
-		text, _ := json.Marshal(in.Drivers)
-		if _, err := a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ('drivers', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, string(text)); err != nil {
+		if err := a.saveDriverNames(ctx, in.Drivers); err != nil {
 			http.Error(w, "database error", http.StatusInternalServerError)
 			return
 		}
@@ -103,7 +150,7 @@ func (a *api) handleDriver(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "driver must be one of the names in GET /api/driver-names, or empty; "+usage, http.StatusBadRequest)
 				return
 			}
-			_, err = a.db.Exec(r.Context(), `INSERT INTO drive_drivers (start, driver) VALUES ($1, $2) ON CONFLICT (start) DO UPDATE SET driver = EXCLUDED.driver`, in.Start, in.Driver)
+			_, err = a.db.Exec(r.Context(), `INSERT INTO drive_drivers (start, driver) VALUES ($1, $2) ON CONFLICT (vin, start) DO UPDATE SET driver = EXCLUDED.driver`, in.Start, in.Driver)
 		}
 	}
 	if err != nil {

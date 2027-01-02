@@ -278,7 +278,7 @@
   "driver.makeDefault": "设为默认",
   "driver.default": "默认",
   "driver.remove": "移除{name}",
-  "driver.note": "添加两个或更多姓名后，每段行程都会显示驾驶者。在行程中另选之前，显示默认驾驶员。",
+  "driver.note": "添加两个或更多姓名后，每段行程都会显示驾驶者。在行程中另选之前，显示默认驾驶员。每辆车可以有自己的默认驾驶员。",
   "place.close": "关闭并移除图钉",
   "place.send": "发送到车",
   "place.sent": "已发送，将显示在车辆屏幕上。",

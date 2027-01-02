@@ -146,3 +146,119 @@ func TestDemoDrivers(t *testing.T) {
 		t.Errorf("%d corrections, drives by driver %v", corrections, by)
 	}
 }
+
+// ask sends a request to one car and returns the answer.
+func (a *api) ask(t *testing.T, h func(*api, http.ResponseWriter, *http.Request), method, url, body string) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h(a, rec, httptest.NewRequest(method, url, strings.NewReader(body)))
+	if rec.Code >= 300 {
+		t.Fatalf("%s %s %s: %d %s", method, url, body, rec.Code, rec.Body)
+	}
+	return rec.Body.String()
+}
+
+// Two cars can set off at the same moment, and each can have its own usual
+// driver.
+func TestEachCarHasItsOwnDriversAndLabels(t *testing.T) {
+	g := testCars(t, "CARA", "CARB")
+	now := time.Now().Truncate(time.Microsecond)
+	start := now.Add(-3 * time.Hour)
+	for _, a := range g {
+		a.put(t, trip(start, 47, 20, true)...)
+	}
+	check := func(when string, a *api, driver, label string) {
+		t.Helper()
+		drives := a.same(t, when, now.Add(-24*time.Hour), now)
+		if len(drives) != 1 || drives[0].Driver != driver || drives[0].Label != label {
+			t.Errorf("%s: %s has %+v, want driver %q and label %q", when, a.vin, drives, driver, label)
+		}
+	}
+	names := func(a *api, list string) {
+		t.Helper()
+		a.ask(t, (*api).handleDriverNames, "PUT", "/api/driver-names", `{"drivers":`+list+`}`)
+	}
+	names(g[0], `["Alex","Robin"]`)
+	check("one default", g[0], "Alex", "")
+	check("one default", g[1], "Alex", "")
+
+	names(g[1], `["Robin","Alex"]`)
+	check("its own default", g[0], "Alex", "")
+	check("its own default", g[1], "Robin", "")
+	names(g[0], `["Alex","Robin","Sam"]`)
+	check("a name added at the first car", g[1], "Robin", "")
+	if got := g[1].ask(t, (*api).handleDriverNames, "GET", "/api/driver-names", ""); strings.TrimSpace(got) != `{"drivers":["Robin","Alex","Sam"]}` {
+		t.Errorf("the second car lists %s", got)
+	}
+
+	at, _ := json.Marshal(start)
+	g[1].ask(t, (*api).handleDriver, "POST", "/api/driver", `{"start":`+string(at)+`,"driver":"Sam"}`)
+	g[1].ask(t, (*api).handleLabel, "POST", "/api/labels", `{"start":`+string(at)+`,"label":"Work"}`)
+	check("set on the second car", g[0], "Alex", "")
+	check("set on the second car", g[1], "Sam", "Work")
+	g[0].ask(t, (*api).handleLabel, "POST", "/api/labels", `{"start":`+string(at)+`,"label":"Fun"}`)
+	g[0].ask(t, (*api).handleLabel, "POST", "/api/labels", `{"start":`+string(at)+`,"label":""}`)
+	check("removed on the first car", g[1], "Sam", "Work")
+}
+
+// Labels and drivers were first stored by the drive's start alone. They go to
+// the car that made the drive, both when such a database is opened and when a
+// backup of one is brought in.
+func TestLabelsAndDriversFromBeforeTheyHadACar(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Microsecond)
+	one, two, gone := now.Add(-5*time.Hour), now.Add(-3*time.Hour), now.Add(-90*24*time.Hour)
+	check := func(a *api) {
+		t.Helper()
+		for _, table := range perDriveTables {
+			for start, want := range map[time.Time]string{one: "CARA", two: "CARB", gone: "CARA"} {
+				var vin string
+				if err := a.pool.QueryRow(ctx, `SELECT vin FROM `+table+` WHERE start = $1`, start).Scan(&vin); err != nil || vin != want {
+					t.Errorf("%s: the one from %s belongs to %q, want %s (%v)", table, now.Sub(start), vin, want, err)
+				}
+			}
+		}
+	}
+
+	g := testCars(t, "CARA", "CARB")
+	g[0].put(t, trip(one, 47, 20, true)...)
+	g[1].put(t, trip(two, 47, 20, true)...)
+	if _, err := g[0].pool.Exec(ctx, `DROP TABLE labels, drive_drivers CASCADE;
+		CREATE TABLE labels (start timestamptz PRIMARY KEY, label text NOT NULL);
+		CREATE TABLE drive_drivers (start timestamptz PRIMARY KEY, driver text NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, start := range []time.Time{one, two, gone} {
+		if _, err := g[0].pool.Exec(ctx, `WITH l AS (INSERT INTO labels VALUES ($1, 'Work')) INSERT INTO drive_drivers VALUES ($1, 'Robin')`, start); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 { // every start of the site does this
+		if _, err := g[0].pool.Exec(ctx, schema); err != nil {
+			t.Fatal(err)
+		}
+		if err := carViews(ctx, g[0].pool, []string{"CARA", "CARB"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(g[0])
+
+	var backup strings.Builder
+	for i, start := range []time.Time{one, two, gone} {
+		at, _ := json.Marshal(start)
+		backup.WriteString(`{"table":"labels","row":{"start":` + string(at) + `,"label":"Work"}}` + "\n")
+		backup.WriteString(`{"table":"drive_drivers","row":{"start":` + string(at) + `,"driver":"Robin"}}` + "\n")
+		if i < 2 {
+			for _, r := range trip(start, 47, 20, true) {
+				r.VIN = []string{"CARA", "CARB"}[i]
+				row, _ := json.Marshal(r)
+				backup.WriteString(`{"table":"readings","row":` + string(row) + "}\n")
+			}
+		}
+	}
+	fresh := testCars(t, "CARA", "CARB")
+	for range 2 {
+		fresh[0].ask(t, (*api).handleRestore, "POST", "/api/backup", backup.String())
+	}
+	check(fresh[0])
+}

@@ -103,13 +103,19 @@ CREATE TABLE IF NOT EXISTS signal_counts (
 	since   timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS labels (
-	start timestamptz PRIMARY KEY,
+	start timestamptz NOT NULL,
 	label text NOT NULL
 );
+ALTER TABLE labels ADD COLUMN IF NOT EXISTS vin text NOT NULL DEFAULT '';
+ALTER TABLE labels DROP CONSTRAINT IF EXISTS labels_pkey;
+CREATE UNIQUE INDEX IF NOT EXISTS labels_vin_start ON labels (vin, start);
 CREATE TABLE IF NOT EXISTS drive_drivers (
-	start  timestamptz PRIMARY KEY,
+	start  timestamptz NOT NULL,
 	driver text NOT NULL
 );
+ALTER TABLE drive_drivers ADD COLUMN IF NOT EXISTS vin text NOT NULL DEFAULT '';
+ALTER TABLE drive_drivers DROP CONSTRAINT IF EXISTS drive_drivers_pkey;
+CREATE UNIQUE INDEX IF NOT EXISTS drive_drivers_vin_start ON drive_drivers (vin, start);
 CREATE TABLE IF NOT EXISTS summarized (
 	vin    text PRIMARY KEY,
 	format text NOT NULL,

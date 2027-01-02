@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,10 +126,26 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 		a.refuse(w, r, http.StatusBadRequest, say("backup.unreadable"))
 		return
 	}
+	added, err := restored(ctx, tx)
+	if err != nil {
+		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
+		return
+	}
+	var fleet []string
+	for _, car := range a.cars {
+		fleet = append(fleet, car.vin)
+	}
 	other := 0
 	for _, row := range rest {
+		record, args := `$1::jsonb`, []any{[]byte(row.Row)}
+		if slices.Contains(perDriveTables, row.Table) {
+			// A backup from before these had a VIN does not say whose drive
+			// it was; the readings, in place by now, do.
+			record = `jsonb_build_object('vin', coalesce(` + droveAt(`($3::jsonb->>'start')::timestamptz`) + `, $2)) || $3::jsonb`
+			args = []any{fleet, a.vin, []byte(row.Row)}
+		}
 		// The table name comes from the fixed list, never from the file.
-		tag, err := tx.Exec(ctx, `INSERT INTO `+row.Table+` SELECT * FROM jsonb_populate_record(NULL::`+row.Table+`, $1) ON CONFLICT DO NOTHING`, []byte(row.Row))
+		tag, err := tx.Exec(ctx, `INSERT INTO `+row.Table+` SELECT * FROM jsonb_populate_record(NULL::`+row.Table+`, `+record+`) ON CONFLICT DO NOTHING`, args...)
 		if err != nil {
 			a.refuse(w, r, http.StatusBadRequest, say("backup.badRow", "table", row.Table))
 			return
@@ -143,11 +160,7 @@ func (a *api) handleRestore(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	added, err := restored(ctx, tx)
-	if err == nil {
-		err = tx.Commit(ctx)
-	}
-	if err != nil {
+	if err := tx.Commit(ctx); err != nil {
 		a.refuse(w, r, http.StatusInternalServerError, say("error.database"))
 		return
 	}

@@ -284,7 +284,7 @@
   "driver.makeDefault": "Als Standard",
   "driver.default": "Standard",
   "driver.remove": "{name} entfernen",
-  "driver.note": "Ab zwei Namen zeigt jede Fahrt, wer gefahren ist. Angezeigt wird der Standardfahrer, bis du bei der Fahrt einen anderen wählst.",
+  "driver.note": "Ab zwei Namen zeigt jede Fahrt, wer gefahren ist. Angezeigt wird der Standardfahrer, bis du bei der Fahrt einen anderen wählst. Jedes Auto kann einen eigenen Standardfahrer haben.",
   "place.close": "Schließen und Stecknadel entfernen",
   "place.send": "An Auto senden",
   "place.sent": "Gesendet. Das Ziel erscheint auf dem Bildschirm.",

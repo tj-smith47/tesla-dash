@@ -13,8 +13,20 @@ import (
 )
 
 // perCarTables hold a row per car: its readings, what is worked out from
-// them (see summaries.go), its trip plan and its share links. Everything else (places, settings, saved plans) is shared.
-var perCarTables = []string{"readings", "plan_stops", "shares", "summarized", "drive_summaries", "health_days"}
+// them (see summaries.go), its trip plan, its share links, and the labels and
+// drivers set on its drives. Everything else (places, settings, saved plans)
+// is shared.
+var perCarTables = []string{"readings", "plan_stops", "shares", "summarized", "drive_summaries", "health_days", "labels", "drive_drivers"}
+
+// perDriveTables hold what the owner set on a drive, by the drive's start.
+// They had no VIN column at first.
+var perDriveTables = []string{"labels", "drive_drivers"}
+
+// droveAt finds which of the cars in $1 set off at a time: a drive starts at
+// one of its positions.
+func droveAt(start string) string {
+	return `(SELECT r.vin FROM readings r WHERE r.vin = ANY($1) AND r.field = 'Location' AND r.ts = ` + start + ` LIMIT 1)`
+}
 
 var (
 	perCar   = regexp.MustCompile(`\b(FROM|INTO|UPDATE|JOIN) (` + strings.Join(perCarTables, "|") + `)\b`)
@@ -74,8 +86,14 @@ func (t carTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.Comman
 }
 
 // carViews makes the views for each car. Rows recorded before there was a
-// VIN column belong to the first car.
+// VIN column belong to the first car, except what was set on a drive that
+// another car made.
 func carViews(ctx context.Context, db *pgxpool.Pool, vins []string) error {
+	for _, table := range perDriveTables {
+		if _, err := db.Exec(ctx, `UPDATE `+table+` t SET vin = coalesce(`+droveAt("t.start")+`, '') WHERE vin = ''`, vins); err != nil {
+			return err
+		}
+	}
 	for _, table := range perCarTables {
 		if _, err := db.Exec(ctx, `UPDATE `+table+` SET vin = $1 WHERE vin = ''`, vins[0]); err != nil {
 			return err
