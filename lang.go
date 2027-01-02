@@ -79,6 +79,15 @@ func sentences(lang string, texts []*words) string {
 	return strings.Join(out, " ")
 }
 
+// keys names several texts without what fills them, which can be a place.
+func keys(texts []*words) string {
+	var out []string
+	for _, w := range texts {
+		out = append(out, w.Key)
+	}
+	return strings.Join(out, " ")
+}
+
 // lang is the language the owner picked, English until then.
 func (a *api) lang(ctx context.Context) string {
 	var lang string

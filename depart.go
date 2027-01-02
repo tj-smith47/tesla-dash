@@ -86,7 +86,7 @@ func (a *api) watchDeparture(ctx context.Context) {
 			continue
 		}
 		message := a.makeReady(ctx, *at)
-		slog.Info("departure", "message", sentences("en", message))
+		slog.Info("departure", "said", keys(message))
 		a.notify(ctx, message...)
 	}
 }

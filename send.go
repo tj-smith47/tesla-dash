@@ -227,6 +227,7 @@ func runSender() {
 		seed:     env("TESLA_REFRESH_TOKEN"),
 		client:   &http.Client{Timeout: 20 * time.Second},
 	}
+	log.SetOutput(hideVINs(os.Stderr, s.vins))
 	if s.signed = os.Getenv("COMMAND_API"); s.signed != "" {
 		// The proxy sits in the same pod behind its own certificate.
 		pool, _ := x509.SystemCertPool()

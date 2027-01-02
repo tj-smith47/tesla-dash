@@ -116,15 +116,15 @@ func post(ctx context.Context, url, topic, message string) *words {
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		slog.Error("message not sent", "err", err)
+		slog.Error("message not sent", "to", server(url), "err", withoutAddress(err))
 		return say("headsup.unreachable")
 	}
 	_ = res.Body.Close()
 	if res.StatusCode >= 300 {
-		slog.Error("message refused", "status", res.StatusCode)
+		slog.Error("message refused", "to", server(url), "status", res.StatusCode)
 		return say("headsup.answered", "status", strconv.Itoa(res.StatusCode))
 	}
-	slog.Info("message sent", "status", res.StatusCode)
+	slog.Info("message sent", "to", server(url), "status", res.StatusCode)
 	return nil
 }
 

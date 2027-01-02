@@ -376,7 +376,7 @@ func spread(line [][2]float64, start, end time.Time) []Point {
 func (a *api) fillGap(ctx context.Context, from, to position, lastSeen, now time.Time) {
 	leg, err := a.route(ctx, [2]float64{from.Lat, from.Lon}, [2]float64{to.Lat, to.Lon})
 	if err != nil {
-		slog.Info("gap not filled", "err", err)
+		slog.Info("gap not filled", "err", withoutAddress(err))
 		return
 	}
 	start := now.Add(-time.Duration(leg.Seconds * float64(time.Second)))

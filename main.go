@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -175,6 +176,7 @@ func main() {
 	} else {
 		fleet = vins()
 	}
+	log.SetOutput(hideVINs(os.Stderr, fleet))
 
 	db, err := pgxpool.New(ctx, env("DATABASE_URL"))
 	if err != nil {
@@ -350,7 +352,7 @@ func main() {
 	mux.Handle("GET /", http.FileServerFS(pages))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		// Only the database decides readiness: the broker client reconnects by
-		// itself and queues nothing we could lose by staying in rotation.
+		// itself and queues nothing that staying in rotation could lose.
 		if err := db.Ping(r.Context()); err != nil {
 			http.Error(w, "database unreachable", http.StatusServiceUnavailable)
 			return
