@@ -124,11 +124,22 @@ func (f photonFeature) label() (name, detail string) {
 	return name, strings.Join(where, ", ")
 }
 
+// lang is the language the owner picked for the site.
+func (g *geocoder) lang(ctx context.Context) string {
+	if g.db == nil {
+		return "en"
+	}
+	return pickedLang(g.db.QueryRow(ctx, langQuery))
+}
+
 func (g *geocoder) get(ctx context.Context, path string, query url.Values) ([]photonFeature, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.base+path+"?"+query.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
+	// Asked for with this header instead of Photon's lang parameter, which
+	// refuses a language the index does not hold; the header falls back.
+	req.Header.Set("Accept-Language", g.lang(ctx)+", en;q=0.5")
 	resp, err := g.client.Do(req)
 	if err != nil {
 		return nil, err
@@ -179,7 +190,7 @@ func (g *geocoder) known(ctx context.Context, drives []Drive) (map[[2]int]string
 // answer is stored too: open road has no address, and asking again would
 // not find one.
 func (g *geocoder) reverse(ctx context.Context, lat, lon float64) (string, error) {
-	features, err := g.get(ctx, "/reverse", url.Values{"lat": {fmt.Sprint(lat)}, "lon": {fmt.Sprint(lon)}, "limit": {"10"}, "lang": {"en"}, "radius": {"0.2"}})
+	features, err := g.get(ctx, "/reverse", url.Values{"lat": {fmt.Sprint(lat)}, "lon": {fmt.Sprint(lon)}, "limit": {"10"}, "radius": {"0.2"}})
 	if err != nil {
 		return "", err
 	}

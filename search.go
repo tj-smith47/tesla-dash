@@ -48,7 +48,7 @@ func (f photonFeature) candidate() candidate {
 // businesses table together, closest to near first. view, as
 // west,south,east,north, is the part of the map on screen.
 func (g *geocoder) search(ctx context.Context, q string, near *[2]float64, view []float64) ([]Hit, error) {
-	query := url.Values{"q": {q}, "limit": {"20"}, "lang": {"en"}}
+	query := url.Values{"q": {q}, "limit": {"20"}}
 	if near != nil {
 		query.Set("lat", fmt.Sprint(near[0]))
 		query.Set("lon", fmt.Sprint(near[1]))

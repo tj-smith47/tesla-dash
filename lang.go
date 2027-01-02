@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // catalog is one language's texts, from web/lang/<code>.json.
@@ -90,8 +92,14 @@ func keys(texts []*words) string {
 
 // lang is the language the owner picked, English until then.
 func (a *api) lang(ctx context.Context) string {
+	return pickedLang(a.db.QueryRow(ctx, langQuery))
+}
+
+const langQuery = `SELECT value FROM settings WHERE key = 'pref.lang'`
+
+func pickedLang(row pgx.Row) string {
 	var lang string
-	_ = a.db.QueryRow(ctx, `SELECT value FROM settings WHERE key = 'pref.lang'`).Scan(&lang)
+	_ = row.Scan(&lang)
 	if _, ok := catalogs[lang]; !ok {
 		return "en"
 	}

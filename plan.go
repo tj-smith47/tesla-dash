@@ -269,7 +269,7 @@ func (a *api) chargersIn(ctx context.Context, box [4]float64) ([]Hit, error) {
 		return out, nil
 	}
 	features, err := a.geo.get(ctx, "/api", url.Values{
-		"q": {"Tesla Supercharger"}, "osm_tag": {"amenity:charging_station"}, "limit": {"100"}, "lang": {"en"},
+		"q": {"Tesla Supercharger"}, "osm_tag": {"amenity:charging_station"}, "limit": {"100"},
 		"bbox": {fmt.Sprintf("%f,%f,%f,%f", box[0], box[1], box[2], box[3])},
 		"lat":  {fmt.Sprint((box[1] + box[3]) / 2)}, "lon": {fmt.Sprint((box[0] + box[2]) / 2)},
 	})
