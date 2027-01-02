@@ -279,10 +279,10 @@ func (a *api) writeGPX(w http.ResponseWriter, r *http.Request, from, to time.Tim
 	}
 }
 
-// settings are the owner's switches, each stored as "true" or "false".
-
+// setting is one of the owner's switches, stored as "true" or "false". One
+// never touched is off, except holding on to a sent destination.
 func (a *api) setting(ctx context.Context, key string) bool {
-	var on bool
+	on := key == holdKey
 	_ = a.db.QueryRow(ctx, `SELECT value = 'true' FROM settings WHERE key = $1`, key).Scan(&on)
 	return on
 }

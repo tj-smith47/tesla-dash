@@ -109,6 +109,11 @@ function notifications(setup, on) {
   ];
 }
 
+const holding = (on) => [
+  switchRow(t("hold.switch"), on.holdDestination, (want) => put("api/settings", { holdDestination: want }).then((s) => !!s.holdDestination).catch(() => {})),
+  empty(t("hold.note")),
+];
+
 // The people who drive, the default first.
 function driverList(names) {
   const box = el(`<div class="drivers"></div>`), status = statusLine();
@@ -232,6 +237,7 @@ export async function openSettings(wizard) {
     section(t("units.title"), units(state.prefs || {})),
     section(t("theme.title"), theme()),
     section(t("notify.title"), notifications(setup, switches)),
+    !wizard && !SHARED && state.can?.nav && section(t("hold.title"), holding(switches)),
     drivers && section(t("drivers.title"), [driverList(drivers.drivers)]),
     !wizard && !SHARED && section(t("headsup.title"), headsUps(setup)),
     used?.lines?.length && section(t("usage.title"), usage(used)),

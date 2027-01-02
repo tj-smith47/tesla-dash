@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -51,5 +54,47 @@ func TestHoldDecision(t *testing.T) {
 		if got := holdDecision(c.rec, now, c.to, c.car, c.parked, c.gearAt); got != c.want {
 			t.Errorf("%s: got %d, want %d", name, got, c.want)
 		}
+	}
+}
+
+// A sent destination is repeated unless the owner turned that off.
+func TestHoldSwitch(t *testing.T) {
+	ctx := context.Background()
+	sent := 0
+	sender := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent++ }))
+	defer sender.Close()
+	a := testCars(t, "CARA")[0]
+	a.sender = sender.URL
+	other := &position{Lat: 47.30, Lon: -100.40}
+	replaced := func(want int, when string) {
+		t.Helper()
+		sent = 0
+		if _, err := a.db.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, a.key(sentKey),
+			`{"req":{"lat":47.25,"lon":-100.44},"at":"`+time.Now().Add(-time.Minute).Format(time.RFC3339)+`"}`); err != nil {
+			t.Fatal(err)
+		}
+		a.hold(ctx, other, nil)
+		if sent != want {
+			t.Errorf("%s: sent %d times, want %d", when, sent, want)
+		}
+	}
+	remembered := func() (n int) {
+		if err := a.db.QueryRow(ctx, `SELECT count(*) FROM settings WHERE key = $1`, a.key(sentKey)).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	replaced(1, "never set")
+	a.ask(t, (*api).handleSettings, "PUT", "/api/settings", `{"holdDestination":false}`)
+	replaced(0, "off")
+	a.remember(ctx, SendRequest{Lat: 47.25, Lon: -100.44})
+	if n := remembered(); n != 0 {
+		t.Error("a destination is remembered while this is off")
+	}
+	a.ask(t, (*api).handleSettings, "PUT", "/api/settings", `{"holdDestination":true}`)
+	replaced(1, "on")
+	a.remember(ctx, SendRequest{Lat: 47.25, Lon: -100.44})
+	if n := remembered(); n != 1 {
+		t.Error("a destination is not remembered while this is on")
 	}
 }

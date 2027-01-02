@@ -16,6 +16,8 @@ import (
 // again with the car picking its own destination, so one repeat is not enough.
 
 const (
+	// holdKey is the switch for all of this, on unless the owner turns it off.
+	holdKey = "holdDestination"
 	sentKey = "lastSent"
 	// sentLife is how long a sent destination is still meant.
 	sentLife = 12 * time.Hour
@@ -88,6 +90,10 @@ var holdMu sync.Mutex
 
 // remember keeps a destination that was just sent.
 func (a *api) remember(ctx context.Context, req SendRequest) {
+	if !a.setting(ctx, holdKey) {
+		a.saveSent(ctx, nil)
+		return
+	}
 	rec := sentRecord{Req: req, At: time.Now()}
 	var from position
 	var text string
@@ -119,6 +125,10 @@ func (a *api) hold(ctx context.Context, to, car *position) {
 	var text string
 	var rec sentRecord
 	if a.db.QueryRow(ctx, `SELECT value FROM settings WHERE key = $1`, a.key(sentKey)).Scan(&text) != nil || json.Unmarshal([]byte(text), &rec) != nil {
+		return
+	}
+	if !a.setting(ctx, holdKey) {
+		a.saveSent(ctx, nil)
 		return
 	}
 	var gear string

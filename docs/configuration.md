@@ -64,6 +64,37 @@ Each control is shown only when the Tesla login in use is allowed to do it:
 | `vehicle_charging_cmds` or `vehicle_cmds`, with the command proxy | Charge limit, current, schedules, start and stop |
 | none, or no sender | A read-only site |
 
+## Destinations the car replaces
+
+A Tesla can pick a destination of its own when somebody gets in, which replaces one you
+sent earlier. tesla-dash remembers the last destination sent to each car and sends it
+again when the car reports another one, or none. This is on by default. Turn it off for
+all cars under Settings, "Sent destinations", or with:
+
+```bash
+curl -X PUT localhost:8080/api/settings -d '{"holdDestination":false}'
+```
+
+The site cannot tell a destination the car picked from one the driver picked on the
+car's screen. While it is on, a destination chosen in the car is replaced by the sent one
+in these cases:
+
+- the car is parked, or
+- the car is less than 800 m from where it was when the destination was sent, or
+- it is not known where the car was, and the drive began less than 3 minutes ago.
+
+It stops for that destination, and the car keeps its own, when one of these happens:
+
+| Limit | Value |
+|---|---|
+| The car gets close to the sent destination | 300 m |
+| The destination was sent too long ago | 12 hours |
+| It has been sent again too often | 10 times |
+| The destination changes farther into the drive than the cases above | 800 m, or 3 minutes |
+
+After each sending the site waits 20 seconds before it looks at what the car reports. The
+values are constants in [`hold.go`](../hold.go).
+
 ## Tesla usage
 
 Tesla bills Fleet API use per request and per streamed signal. `GET /api/usage`

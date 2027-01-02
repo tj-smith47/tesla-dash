@@ -81,7 +81,8 @@ curl -X POST localhost:8080/api/driver -d '{"start":"2026-12-29T08:00:00Z","driv
 - Route and stops drawn on the map, with drive time and arrival battery per leg
 - Charging stops added when a leg is longer than the range
 - Schedule a departure to precondition the cabin and send the first stop
-- Re-sends your destination if the car replaces it
+- [Re-sends your destination](docs/configuration.md#destinations-the-car-replaces) if the
+  car replaces it
 
 ![The Plan tab: a three-stop trip with drive times and arrival battery, and the route on the map](docs/images/plan.png)
 

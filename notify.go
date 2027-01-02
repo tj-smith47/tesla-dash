@@ -19,7 +19,7 @@ const (
 	alertUnplugged = "alertUnplugged"
 )
 
-var settingKeys = []string{alertTire, alertSentry, alertUpdate, alertUnlocked, alertUnplugged}
+var settingKeys = []string{alertTire, alertSentry, alertUpdate, alertUnlocked, alertUnplugged, holdKey}
 
 // unlockedFor is how long the car may sit unlocked away from home before
 // its owner is told.
