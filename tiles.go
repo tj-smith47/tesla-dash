@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/protomaps/go-pmtiles/pmtiles"
@@ -273,8 +272,7 @@ func (t *tiles) fetch(name, bbox string, maxZoom int8) {
 func (t *tiles) download(ctx context.Context, name, bbox string, maxZoom int8) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	var disk syscall.Statfs_t
-	if err := syscall.Statfs(t.dir, &disk); err == nil && disk.Bavail*uint64(disk.Bsize) < minFreeBytes {
+	if free, ok := freeBytes(t.dir); ok && free < minFreeBytes {
 		return fmt.Errorf("under %d MB free on the tiles volume", minFreeBytes>>20)
 	}
 	build, err := t.latestBuild(ctx)

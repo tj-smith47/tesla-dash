@@ -44,7 +44,11 @@ task test    # go vet, go test, and a syntax check of the page's modules
 task test-db # the tests that need Postgres too, on a throwaway one (needs Docker)
 task lint    # golangci-lint
 task build
+task build-all # compile for Linux, macOS, Windows, FreeBSD and OpenBSD
 ```
+
+Releases are container images for Linux. On Windows and the BSDs the site does not know
+how much room is left on the tiles volume, so it downloads tiles without checking.
 
 To run it you need Postgres and an MQTT broker; `deploy/compose/` starts both. You can
 work on the page without a car by publishing readings to the broker yourself:

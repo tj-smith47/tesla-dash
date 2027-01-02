@@ -18,6 +18,11 @@ tasks:
     desc: Compile the service
     cmds:
       - go build ./...
+  build-all:
+    desc: Compile the service for every system it supports
+    cmds:
+      - for: [linux, darwin, windows, freebsd, openbsd]
+        cmd: GOOS={{.ITEM}} go build -o /dev/null .
   test:
     desc: Vet and run the tests
     cmds:
