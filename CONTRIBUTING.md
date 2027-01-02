@@ -51,11 +51,13 @@ Releases are container images for Linux. On Windows and the BSDs the site does n
 how much room is left on the tiles volume, so it downloads tiles without checking.
 
 To run it you need Postgres and an MQTT broker; `deploy/compose/` starts both. You can
-work on the page without a car by publishing readings to the broker yourself:
+work on the page without a car by publishing readings to the broker yourself. Its port is
+not published in Compose, so run the command inside its container:
 
 ```bash
-mosquitto_pub -t telemetry/<VIN>/v/BatteryLevel -m 61
-mosquitto_pub -t telemetry/<VIN>/v/Location -m '{"latitude":47.6,"longitude":-122.33}'
+cd deploy/compose
+docker compose exec broker mosquitto_pub -t telemetry/<VIN>/v/BatteryLevel -m 61
+docker compose exec broker mosquitto_pub -t telemetry/<VIN>/v/Location -m '{"latitude":47.6,"longitude":-122.33}'
 ```
 
 ## Standards
@@ -123,7 +125,8 @@ request.
 ## Releases
 
 Every push to `master` is tagged and released by the `AutoTag` and `release`
-workflows. The commit message picks the version:
+workflows. The message of the newest commit in the push picks the version; earlier
+commits in the same push are not read:
 
 | In the message | Result |
 |---|---|
