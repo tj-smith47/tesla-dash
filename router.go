@@ -42,7 +42,7 @@ const (
 	// A charging stop fills the car to its charge limit, or to this when
 	// the limit is set lower for daily use.
 	tripCharge = 80.0
-	// ponytail: one average power for every Supercharger session; a charge
+	// Limit: one average power for every Supercharger session; a charge
 	// curve per battery level if the time estimate needs to be closer.
 	chargerKW = 100.0
 	// A road is about this much longer than the straight line between its
@@ -109,7 +109,7 @@ func (a *api) addCharging(ctx context.Context) {
 			out, from = append(out, s), [2]float64{s.Lat, s.Lon}
 			continue
 		}
-		// ponytail: at most eight charges between two stops, about 1,500
+		// Limit: at most eight charges between two stops, about 1,500
 		// miles; raise it for a car with less range.
 		for range 8 {
 			leg, err := a.route(ctx, from, [2]float64{s.Lat, s.Lon})

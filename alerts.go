@@ -141,7 +141,7 @@ func (a *api) notify(ctx context.Context, message ...*words) {
 // handleLabel serves POST /api/labels: {"start": "<drive start>", "label":
 // "Work"}. An empty label removes it.
 //
-// ponytail: a label hangs on the drive's start time, so a drive that is
+// Limit: a label hangs on the drive's start time, so a drive that is
 // later split or merged by new readings loses it. Give drives stored ids if
 // that ever happens in practice.
 func (a *api) handleLabel(w http.ResponseWriter, r *http.Request) {

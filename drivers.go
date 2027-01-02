@@ -127,7 +127,7 @@ func (a *api) handleDriverNames(w http.ResponseWriter, r *http.Request) {
 // "Robin"}. An empty driver removes the correction. Like a label, it hangs on
 // the drive's start time.
 //
-// ponytail: the default driver is applied when drives are read, so changing
+// Limit: the default driver is applied when drives are read, so changing
 // the default also changes past drives without a correction. Store the driver
 // at the end of each drive once a presence source decides it.
 func (a *api) handleDriver(w http.ResponseWriter, r *http.Request) {

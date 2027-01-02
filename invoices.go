@@ -90,7 +90,7 @@ func (a *api) pullInvoices(ctx context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	// ponytail: at most 20 pages a pull, 500 sessions. A longer history
+	// Limit: at most 20 pages a pull, 500 sessions. A longer history
 	// fills in over later pulls only if nothing new has been billed since.
 	for page := 1; page <= 20; page++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.sender+"/invoices?page="+strconv.Itoa(page), nil)

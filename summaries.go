@@ -43,7 +43,7 @@ const (
 // summarizing lets one request at a time store drives. The others wait and
 // find them there.
 //
-// ponytail: one lock for all cars, so a car's first build, some seconds per
+// Limit: one lock for all cars, so a car's first build, some seconds per
 // year of driving, holds up the others. Use one per car if that is felt.
 var summarizing sync.Mutex
 

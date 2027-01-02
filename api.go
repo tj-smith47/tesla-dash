@@ -190,7 +190,7 @@ func (a *api) settled(ctx context.Context, p position, at time.Time) position {
 // with no names. The last gear and destination before from are included so
 // the state at the start of the range is known.
 //
-// ponytail: a drive that crosses from or to is cut at the boundary.
+// Limit: a drive that crosses from or to is cut at the boundary.
 func (a *api) cut(ctx context.Context, from, to time.Time) ([]Drive, error) {
 	// Two positions of a destination matter from before the range: the last
 	// one, which the next name may go with, and the one that went with the

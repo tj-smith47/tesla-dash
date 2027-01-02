@@ -238,7 +238,7 @@ func backupReadings(in *bufio.Reader, rest *[]tableRow) func() (reading, error) 
 // by their headers: TeslaFi's export (a "Date" column, miles, local time)
 // and TeslaMate's positions table (a "date" column, kilometers, UTC).
 //
-// ponytail: brings in where the car was, its drives, battery, range and
+// Limit: brings in where the car was, its drives, battery, range and
 // temperatures. Charging sessions are not rebuilt from either layout.
 func csvReadings(in io.Reader) func() (reading, error) {
 	rows := csv.NewReader(in)
