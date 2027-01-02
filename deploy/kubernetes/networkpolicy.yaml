@@ -13,14 +13,15 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # Traefik and kubelet probes both arrive with a node address as source.
+    # Kubelet probes arrive with a node address as source, and so do requests
+    # from an ingress controller on the host network.
     - ports:
         - port: 8080
   egress:
     # This pod holds a history of where the car has been. It may reach its
     # database, the car's broker, the geocoder, the router, the sender, DNS, and the
     # public internet over HTTPS to download map tiles for areas the car
-    # visits. On the home network only Home Assistant's webhook port is
+    # visits. On a private network only your notification receiver is
     # reachable.
     - to:
         - podSelector:
@@ -52,8 +53,9 @@ spec:
               app: tesla-dash-router
       ports:
         - port: 5000
-    # Home Assistant's webhook endpoint, for arrival and departure alerts.
-    # It is the one address on the home network this pod can reach.
+    # Your notification receiver, the host and port in ALERT_URL. Change both
+    # to its own; leave this rule out when it is on the public internet and
+    # uses HTTPS, or when you have none.
     - to:
         - ipBlock:
             cidr: 192.0.2.10/32

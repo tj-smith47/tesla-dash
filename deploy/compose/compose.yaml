@@ -21,12 +21,23 @@ services:
       MQTT_USER: site
       MQTT_PASSWORD: unused
       TILES_DIR: /tiles
-      TZ: ${TZ:-UTC}
+      TZ: ${TZ:?set TZ in .env to the car's time zone, such as Europe/Berlin}
       SENDER_URL: ${SENDER_URL:-}
       GEOCODER_URL: ${GEOCODER_URL:-}
       ROUTER_URL: ${ROUTER_URL:-}
       ALERT_URL: ${ALERT_URL:-}
+      ALERT_TOPIC: ${ALERT_TOPIC:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      PLUG_REMINDER_HOUR: ${PLUG_REMINDER_HOUR:-}
       HASS_DISCOVERY: ${HASS_DISCOVERY:-}
+      HASS_DISCOVERY_PREFIX: ${HASS_DISCOVERY_PREFIX:-}
+      TILES_SOURCE: ${TILES_SOURCE:-}
+      TILES_COVER: ${TILES_COVER:-}
+      CAR_MODEL: ${CAR_MODEL:-}
+      CAR_COLOR: ${CAR_COLOR:-}
+      CAR_YEAR: ${CAR_YEAR:-}
+      THEME: ${THEME:-}
+      THEME_ACCENT: ${THEME_ACCENT:-}
       PASSWORD: ${PASSWORD:-}
     volumes:
       - tiles:/tiles
@@ -55,7 +66,7 @@ services:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
 
   # Tesla's server the car streams to. It needs a certificate for the public
-  # name the car was told to connect to; see the README for that setup.
+  # name the car was told to connect to; see docs/install.md.
   telemetry:
     image: tesla/fleet-telemetry:v0.9.5
     restart: unless-stopped
@@ -78,6 +89,8 @@ services:
       TESLA_CLIENT_ID: ${TESLA_CLIENT_ID:-}
       TESLA_REFRESH_TOKEN: ${TESLA_REFRESH_TOKEN:-}
       STATE_DIR: /state
+      TESLA_API: ${TESLA_API:-}
+      TESLA_TOKEN_URL: ${TESLA_TOKEN_URL:-}
       COMMAND_API: https://signer:4443
       COMMAND_CA: /signing/tls-cert.pem
     volumes:
@@ -85,7 +98,8 @@ services:
       - ${SIGNING_DIR:-./signing}:/signing:ro
 
   # Tesla's proxy that signs commands with your key. Its certificate must
-  # name "signer".
+  # name "signer", and user 65532 must be able to read its files. See
+  # "Commands" in docs/install.md.
   signer:
     profiles: [controls]
     image: tesla/vehicle-command:0.4.1

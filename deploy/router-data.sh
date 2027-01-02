@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Builds the router's road data and copies it onto the router's volume.
 #
-#   ./router-data.sh us/washington us/oregon
+#   ./router-data.sh europe/germany/berlin europe/germany/brandenburg
 #   NAMESPACE=cars ./router-data.sh canada/alberta
 #
-# Regions are paths under https://download.geofabrik.de/north-america/.
-# Needs docker, kubectl and about 9 GB of free memory for the build.
+# Regions are paths under https://download.geofabrik.de/, as on that page:
+# a continent, a country, a state. Without a continent first, north-america/
+# is put in front. Needs docker and kubectl, and free memory for the build:
+# two US states took about 9 GB, a large country takes several times that.
 set -euo pipefail
 
 regions=("$@")
-[ ${#regions[@]} -gt 0 ] || { echo "usage: $0 REGION..., such as us/washington canada/alberta" >&2; exit 2; }
+[ ${#regions[@]} -gt 0 ] || { echo "usage: $0 REGION..., such as europe/denmark or us/washington" >&2; exit 2; }
 ns=${NAMESPACE:-tesla-dash}
 osrm=ghcr.io/project-osrm/osrm-backend:v26.11.0-debian@sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b
 work=${ROUTER_WORK:-$HOME/.cache/tesla-dash-router}
@@ -20,8 +22,14 @@ mkdir -p "$work"
 if [ ! -f "$work/region.osrm.properties" ]; then
   files=()
   for r in "${regions[@]}"; do
-    f=$(basename "$r").osm.pbf
-    curl -sSfL -o "$work/$f" "https://download.geofabrik.de/north-america/$r-latest.osm.pbf"
+    case $r in
+      africa* | antarctica | asia* | australia-oceania* | central-america* | europe* | north-america* | russia* | south-america*) ;;
+      *) r=north-america/$r ;;
+    esac
+    # Two countries can have a region of the same name, so the whole path
+    # names the file.
+    f=${r//\//-}.osm.pbf
+    curl -sSfL -o "$work/$f" "https://download.geofabrik.de/$r-latest.osm.pbf"
     files+=("$f")
   done
   docker run --rm -v "$work:/data" -w /data public.ecr.aws/docker/library/debian:stable-slim sh -c \

@@ -12,7 +12,8 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      # The North America index. All of it can be downloaded again.
+      # The North America index. Set INDEX_URL on the container for another
+      # region. All of it can be downloaded again.
       storage: 60Gi
 ---
 apiVersion: apps/v1
@@ -59,7 +60,7 @@ spec:
             failureThreshold: 360
           readinessProbe:
             httpGet:
-              path: /api?q=seattle&limit=1
+              path: /status
               port: http
             periodSeconds: 30
             timeoutSeconds: 10

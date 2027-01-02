@@ -22,7 +22,7 @@ The site and recorder (`tesla-dash`):
 | `HASS_DISCOVERY` | no | Any value makes each car appear in Home Assistant through MQTT discovery. The broker user needs to write to `homeassistant/#`, and Home Assistant must use the same broker |
 | `HASS_DISCOVERY_PREFIX` | no | The discovery prefix, when Home Assistant is not using `homeassistant` |
 | `PLUG_REMINDER_HOUR` | no | The hour, 0 to 23, after which a car at home and unplugged triggers a notification. Default `21` |
-| `TZ` | no | The time zone for that hour and for daily figures |
+| `TZ` | no | The car's time zone, such as `Europe/Berlin`, for that hour, daily figures and the times in a TeslaFi import. Default: UTC. The Compose example requires it. One zone covers every car; see [Limits](limits.md) |
 | `CAR_MODEL`, `CAR_COLOR` | no | Override the model label and the `#rrggbb` the car is drawn in. Default: read from the car |
 | `CAR_YEAR` | no | How the model year, read from the VIN, is shown before the model: `short` for '26 (the default), `full` for 2026, `off` for none. Not added to a model given in `CAR_MODEL` |
 | `THEME` | no | The default theme, a Tesla paint: `deep-blue`, `marine-blue`, `glacier-blue`, `ultra-red`, `red-multi-coat`, `midnight-cherry-red`, `solid-black`, `diamond-black`, `midnight-silver`, `stealth-grey`, `quicksilver`, `lunar-silver`, `stainless-steel` or `pearl-white`. Unset, it is the paint nearest the car's own. Each device can pick its own in Settings |
@@ -34,12 +34,21 @@ The sender (`tesla-dash sender`):
 |---|---|---|
 | `VIN` | yes | The same VIN, or list of VINs, as the site |
 | `TESLA_CLIENT_ID` | yes | Your Fleet API app's client id |
-| `TESLA_REFRESH_TOKEN` | yes | From one sign-in. Renewed and kept in `STATE_DIR` from then on |
+| `TESLA_REFRESH_TOKEN` | yes | From one sign-in; see [Commands](install.md#commands). Renewed and kept in `STATE_DIR` from then on |
 | `STATE_DIR` | yes | A directory that survives restarts. Holds the renewed login and the request counts |
 | `LISTEN` | no | The address to serve on. Default `:8081` |
-| `TESLA_API` | no | Fleet API address for your region. Default: North America |
+| `TESLA_API` | no | Fleet API address for your region, from the table below. Default: North America and Asia-Pacific |
 | `TESLA_TOKEN_URL` | no | Default: Tesla's token endpoint |
 | `COMMAND_API`, `COMMAND_CA` | no | Tesla's vehicle-command proxy and its certificate. Without them only navigation can be sent |
+
+| Region | `TESLA_API` |
+|---|---|
+| North America, Asia-Pacific except China | `https://fleet-api.prd.na.vn.cloud.tesla.com` |
+| Europe, Middle East, Africa | `https://fleet-api.prd.eu.vn.cloud.tesla.com` |
+| China, with an account on tesla.cn | `https://fleet-api.prd.cn.vn.cloud.tesla.cn` |
+
+Tesla keeps this list under
+[Regions and countries](https://developer.tesla.com/docs/fleet-api/getting-started/regions-countries).
 
 The businesses loader (`places/`):
 

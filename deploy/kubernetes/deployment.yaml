@@ -46,8 +46,12 @@ spec:
               value: http://tesla-dash-sender.tesla-dash.svc:8081
             - name: ROUTER_URL
               value: http://tesla-dash-router.tesla-dash.svc:5000
+            # The car's time zone, such as Europe/Berlin.
+            - name: TZ
+              value: Etc/UTC
             # Optional: an area to hold at street level from the start, as
-            # west,south,east,north (here Washington). Elsewhere the map follows the car.
+            # west,south,east,north. This example is the state of Washington.
+            # Elsewhere the map follows the car.
             - name: TILES_COVER
               value: "-124.9,45.5,-116.9,49.1"
           envFrom:

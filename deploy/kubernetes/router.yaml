@@ -2,9 +2,9 @@
 # own volume. A route is worked out here, so no position leaves the cluster.
 # It knows the roads of the regions deploy/router-data.sh was run with; a
 # route outside them has no answer and tesla-dash carries on without one.
-# Building the routing files takes about 9 GB of memory, more than a node
-# here can spare, so router-data.sh builds them on a workstation and copies
-# them onto the volume.
+# Building the routing files takes far more memory than serving them, about
+# 9 GB for two US states, so router-data.sh builds them on a workstation and
+# copies them onto the volume.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -17,7 +17,8 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      # The routing files, about 3.5 GB. All of it can be built again.
+      # The routing files, about 3.5 GB for two US states. All of it can be
+      # built again. A larger region needs more here and more memory below.
       storage: 5Gi
 ---
 apiVersion: apps/v1

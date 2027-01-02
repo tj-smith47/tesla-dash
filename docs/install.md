@@ -63,15 +63,77 @@ published to `ghcr.io/tj-smith47/tesla-dash` on each release.
 
 ```bash
 cd deploy/compose
-cp .env.example .env        # VIN, a database password, your time zone
+cp .env.example .env        # fill in VIN, DB_PASSWORD and TZ, the car's time zone
 docker compose up -d        # the site is on 127.0.0.1:8080
-docker compose --profile controls up -d   # with commands
+docker compose --profile controls up -d   # with commands, see below
 ```
+
+The variables in [Configuration](configuration.md) go in `.env`.
 
 The telemetry server needs the certificate for the public name your car connects to,
 as `certs/tls.crt` and `certs/tls.key`; Tesla's fleet-telemetry guide covers issuing it
 and pointing the car at it. Photon and OSRM are optional. Give their addresses in `.env` if you
 run them.
+
+## Commands
+
+Sending a destination or a command needs a key the car has accepted, a certificate
+between the sender and Tesla's command proxy, and one sign-in with your Tesla account.
+
+**1. The key pair.** Commands are signed with the private half.
+
+```bash
+mkdir -p signing && cd signing
+openssl ecparam -name prime256v1 -genkey -noout -out private-key.pem
+openssl ec -in private-key.pem -pubout -out public-key.pem
+```
+
+Keep `private-key.pem` secret. Serve `public-key.pem` at
+`https://<your domain>/.well-known/appspecific/com.tesla.3p.public-key.pem`, where the
+domain is the one you gave your Fleet API app, and
+[register the domain](https://developer.tesla.com/docs/fleet-api/endpoints/partner-endpoints)
+with Tesla. If you did this for fleet-telemetry already, use that key pair.
+
+**2. The proxy's certificate.** The sender reaches the proxy as `signer` in Compose and
+as `localhost` in Kubernetes. This certificate names both:
+
+```bash
+openssl req -x509 -nodes -newkey ec \
+  -pkeyopt ec_paramgen_curve:secp384r1 -pkeyopt ec_param_enc:named_curve \
+  -subj '/CN=signer' -addext 'subjectAltName = DNS:signer, DNS:localhost' \
+  -addext 'extendedKeyUsage = serverAuth' \
+  -addext 'keyUsage = digitalSignature, keyCertSign, keyAgreement' \
+  -keyout tls-key.pem -out tls-cert.pem -sha256 -days 3650
+```
+
+In Compose, keep the files in `deploy/compose/signing`, or set `SIGNING_DIR`. The proxy
+runs as user 65532 and stops with "permission denied" unless that user can read both
+private keys: `sudo chown 65532 private-key.pem tls-key.pem`. In Kubernetes, paste the
+three files into the `tesla-dash-sender-signing` secret.
+
+**3. The sign-in.** Follow Tesla's page on
+[third-party tokens](https://developer.tesla.com/docs/fleet-api/authentication/third-party-tokens)
+once, with the Tesla account that has the car. Ask for these scopes:
+
+```
+openid offline_access vehicle_device_data vehicle_location vehicle_cmds vehicle_charging_cmds
+```
+
+`audience` in the second request is the `TESLA_API` address of
+[your region](configuration.md). Put the `refresh_token` of the answer in
+`TESLA_REFRESH_TOKEN`. Each refresh token works once and expires after three months. The
+sender renews it and keeps the newest in `STATE_DIR`, so do not use the same one in
+another program.
+
+**4. The pairing.** On the phone with the Tesla app, open
+`https://tesla.com/_ak/<your domain>` and approve the key for the car.
+
+**5. The sender.** In Compose, set `SENDER_URL=http://sender:8081` in `.env` and start the
+`controls` profile. `tesla-dash check` then shows what the login allows.
+
+Tesla's pages on [the app and its key](https://developer.tesla.com/docs/fleet-api/getting-started/what-is-fleet-api),
+[pairing](https://developer.tesla.com/docs/fleet-api/virtual-keys/developer-guide) and the
+[command proxy](https://github.com/teslamotors/vehicle-command) have the details.
 
 ## Checking your setup
 
@@ -101,6 +163,14 @@ has been offline for a day also fails the telemetry check.
 `deploy/kubernetes/` is a working example to adapt: the site, the sender, Photon, OSRM
 and the monthly businesses load, each with a network policy.
 
+It expects these to exist already, and does not include them:
+
+| What | Where |
+|---|---|
+| Postgres, on port 5432 | Namespace `tesla-dash`, pods labeled `app: postgres` |
+| An MQTT broker, on port 1883 | Namespace `tesla-dash`, pods labeled `app: mqtt` |
+| Tesla's fleet-telemetry, publishing to that broker | Anywhere |
+
 ```bash
 # 1. Build and push the three images to your registry, or skip this and use the
 #    released ones: ghcr.io/tj-smith47/tesla-dash, tesla-dash-places, tesla-dash-photon.
@@ -117,8 +187,9 @@ cp deploy/kubernetes/secrets.example.yaml deploy/kubernetes/secrets.yaml
 # 4. Apply.
 kubectl apply -k deploy/kubernetes
 
-# 5. Give the router its roads (needs docker and about 9 GB of memory, once).
-deploy/router-data.sh us/washington us/oregon
+# 5. Give the router its roads, once. Regions are paths on download.geofabrik.de,
+#    such as europe/denmark. Needs docker; these two took about 9 GB of memory.
+deploy/router-data.sh north-america/us/washington north-america/us/oregon
 
 # 6. Load businesses now instead of waiting for the monthly run.
 kubectl -n tesla-dash create job --from=cronjob/tesla-dash-places tesla-dash-places-now
@@ -126,7 +197,15 @@ kubectl -n tesla-dash create job --from=cronjob/tesla-dash-places tesla-dash-pla
 
 Things to change for your cluster:
 
-- The network policies select Postgres by `app: postgres` and the broker by `app: mqtt`.
+- `TZ` in `deployment.yaml` is the car's time zone. The example has UTC.
+- `TESLA_API` in `sender.yaml` is for North America and Asia-Pacific.
+  [Configuration](configuration.md) lists the other regions.
+- `networkpolicy.yaml` finds Postgres and the broker by the labels above, in the site's own
+  namespace. If yours are elsewhere, add a `namespaceSelector` or an address to those rules.
+- The same file lets the site reach one private address for notifications. It is a
+  placeholder, `192.0.2.10:8123`: put in the address and port of your own receiver, such as
+  ntfy, Apprise or Home Assistant. One on the public internet over HTTPS needs no rule.
+- The volume and memory in `router.yaml` fit two US states. A larger region needs more.
 - `PLACES_BOXES` in `places.yaml` and `TILES_COVER` in `deployment.yaml` hold example areas.
 - Photon downloads a North America index (about 16 GB) on first start. Set `INDEX_URL`
   for another region.

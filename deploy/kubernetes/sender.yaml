@@ -1,8 +1,7 @@
-# The sender is the only part of the site that holds a Tesla login. All it
-# does with it is put a destination on the car's screen and read the tire
-# pressures. Keeping it apart
-# from the web pod means a flaw in the website cannot be turned into
-# commands to the car.
+# The sender is the only part of the site that holds a Tesla login. It sends
+# destinations and commands to the car, and reads from Tesla what the car does
+# not stream, such as its alerts and charging history. Keeping it apart from
+# the web pod keeps the login out of the process that serves the page.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -58,6 +57,8 @@ spec:
             - name: http
               containerPort: 8081
           env:
+            # The Fleet API address of the region the car is registered in. See
+            # docs/configuration.md for the others.
             - name: TESLA_API
               value: https://fleet-api.prd.na.vn.cloud.tesla.com
             - name: TESLA_TOKEN_URL
@@ -156,7 +157,7 @@ spec:
       ports:
         - port: 8081
   egress:
-    # Tesla's servers and nothing inside the house.
+    # Tesla's servers and nothing on a private network.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
